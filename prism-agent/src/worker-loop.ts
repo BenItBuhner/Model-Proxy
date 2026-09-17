@@ -178,6 +178,11 @@ export class WorkerLoop {
           this.sandboxReady = false;
           this.lastSandboxAt = 0;
         }
+        // Backend 5xx (sandbox proxy healthz / restore_start gateway errors):
+        // force a fresh sandbox on the next readiness pass.
+        if (!result.ok && /^prism_backend_50[234]$/.test(String(result.error.code ?? ""))) {
+          this.lastSandboxAt = 0;
+        }
       } catch (err) {
         log.warn("claim loop error", { slot, message: (err as Error).message });
         await sleep(2000);

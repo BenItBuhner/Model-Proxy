@@ -23,6 +23,21 @@ import type { PrismJob, SandboxPublish, TurnExecutor, WorkerResult } from "./typ
 
 const CLIENT_TOOL_PREFIX = "__client_tool__";
 
+/**
+ * True when Prism's inner error points at the sandbox rather than the model or
+ * session: backend 5xx from `codex_v2_restore_start`, or an explicit failure of
+ * the sandbox proxy (`…/sandboxes/proxy/codex/healthz` 502). Model rejections
+ * (`prism_unsupported_model`, backend 400) are never retried.
+ */
+export function isDeadSandboxError(result: WorkerResult): boolean {
+  if (result.ok) return false;
+  const code = String(result.error.code ?? "");
+  const message = String(result.error.message ?? "");
+  if (/^prism_backend_50[234]$/.test(code)) return true;
+  if (code === "sandbox_reconnecting") return true;
+  return /\/sandboxes\/proxy\/|healthz/i.test(message);
+}
+
 interface PageTurnArgs {
   endpoints: { start: string; status: string; stop: string };
   body: Record<string, unknown>;
@@ -957,11 +972,16 @@ export class PrismBrowserExecutor implements TurnExecutor {
     this.turnInFlight = true;
     const q = job.request;
     const metadata: Record<string, unknown> = { ...(q.metadata ?? {}) };
-    // Merge freshest sandbox creds if the provider metadata lacked them.
-    if (this.cachedSandbox !== undefined) {
-      if (metadata["sandbox_url"] === undefined) metadata["sandbox_url"] = this.cachedSandbox.sandbox_url;
-      if (metadata["sandbox_token"] === undefined) metadata["sandbox_token"] = this.cachedSandbox.sandbox_token;
-    }
+    // The provider embeds the broker's *live* sandbox, which is whatever ANY
+    // worker published last (possibly a dead one from another worker). This
+    // worker completed the /api/y + wait-for-sync handshake only for its own
+    // sandbox, so always prefer it; fall back to the job's creds otherwise.
+    const applySandbox = (m: Record<string, unknown>): void => {
+      if (this.cachedSandbox === undefined) return;
+      m["sandbox_url"] = this.cachedSandbox.sandbox_url;
+      m["sandbox_token"] = this.cachedSandbox.sandbox_token;
+    };
+    applySandbox(metadata);
     if (!metadata["projectId"] && this.cfg.projectId) metadata["projectId"] = this.cfg.projectId;
     if (!metadata["model"] && q.model) metadata["model"] = q.model;
     if (!metadata["frontend_origin"]) metadata["frontend_origin"] = this.cfg.prismOrigin;
@@ -1024,8 +1044,7 @@ export class PrismBrowserExecutor implements TurnExecutor {
       metaKeys: Object.keys(metadata).slice(0, 20),
       inputItems: Array.isArray(q.input) ? q.input.length : 0,
     });
-    try {
-      const turnDeadline = Math.min(deadlineMs, 150_000);
+    const runOnce = async (turnDeadline: number): Promise<WorkerResult> => {
       const turnP = page.evaluate(pageTurn, {
         endpoints: job.prism_endpoints,
         body,
@@ -1048,6 +1067,26 @@ export class PrismBrowserExecutor implements TurnExecutor {
         ),
       );
       return await Promise.race([turnP, capP]);
+    };
+    try {
+      const startedAt = Date.now();
+      const turnDeadline = Math.min(deadlineMs, 150_000);
+      const first = await runOnce(turnDeadline);
+      if (first.ok || !isDeadSandboxError(first)) return first;
+      // The sandbox behind our creds is gone (backend healthz 5xx). Provision a
+      // fresh one and retry exactly once within the remaining budget.
+      const remaining = deadlineMs - (Date.now() - startedAt);
+      if (remaining < 20_000) return first;
+      log.warn("sandbox appears dead; re-provisioning and retrying turn once", {
+        jobId: job.id,
+        code: first.error.code,
+      });
+      const fresh = await this.ensureSandbox(true);
+      if (fresh === undefined) return first;
+      applySandbox(metadata);
+      const second = await runOnce(Math.min(remaining, 150_000));
+      log.info("sandbox retry result", { jobId: job.id, ok: second.ok, code: second.ok ? null : second.error.code });
+      return second;
     } catch (err) {
       const message = (err as Error).message ?? String(err);
       log.warn("runTurn evaluate threw; recreating api page", { message });
