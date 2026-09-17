@@ -1075,17 +1075,39 @@ export class PrismBrowserExecutor implements TurnExecutor {
       if (first.ok || !isDeadSandboxError(first)) return first;
       // The sandbox behind our creds is gone (backend healthz 5xx). Provision a
       // fresh one and retry exactly once within the remaining budget.
+      // Bounded: a globally degraded Prism must still fail fast for callers.
+      const REPROVISION_CAP_MS = 45_000;
+      const RETRY_TURN_CAP_MS = 60_000;
       const remaining = deadlineMs - (Date.now() - startedAt);
-      if (remaining < 20_000) return first;
+      if (remaining < REPROVISION_CAP_MS + 20_000) return first;
       log.warn("sandbox appears dead; re-provisioning and retrying turn once", {
         jobId: job.id,
         code: first.error.code,
       });
-      const fresh = await this.ensureSandbox(true);
-      if (fresh === undefined) return first;
+      const reprovisionT0 = Date.now();
+      const fresh = await Promise.race([
+        this.ensureSandbox(true),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), REPROVISION_CAP_MS)),
+      ]);
+      if (fresh === undefined) {
+        log.warn("sandbox re-provision did not complete in time; returning original error", {
+          jobId: job.id,
+          waitedMs: Date.now() - reprovisionT0,
+        });
+        return first;
+      }
       applySandbox(metadata);
-      const second = await runOnce(Math.min(remaining, 150_000));
-      log.info("sandbox retry result", { jobId: job.id, ok: second.ok, code: second.ok ? null : second.error.code });
+      const retryBudget = Math.min(deadlineMs - (Date.now() - startedAt), RETRY_TURN_CAP_MS);
+      if (retryBudget < 15_000) return first;
+      const second = await runOnce(retryBudget);
+      log.info("sandbox retry result", {
+        jobId: job.id,
+        ok: second.ok,
+        code: second.ok ? null : second.error.code,
+        reprovisionMs: Date.now() - reprovisionT0,
+      });
+      // If the retry merely timed out, the original diagnosis is more useful to callers.
+      if (!second.ok && second.error.code === "deadline_exceeded") return first;
       return second;
     } catch (err) {
       const message = (err as Error).message ?? String(err);

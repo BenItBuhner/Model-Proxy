@@ -176,11 +176,39 @@ Unblocked path for Sol remains green. Astra is a **hard Prism entitlement blocke
 
 ## Last probe
 
-- **When:** 2026-09-17T11:56:15Z (2026-09-17 06:56 CDT)
-- **Fable (`fable-astra-debug` / `claude-fable-5-1-high`):** still running (no restart)
-- **prism-agent:** systemd active; headless_online=True, sandbox_ready=True
-- **Sol `gpt-5.6-sol`:** HTTP 503 in 9.00s — All routes failed; journal Prism start HTTP 200 completed + inner error:unknown **502 Bad Gateway**
-- **Astra `gpt-6-astra` xhigh:** HTTP 503 in 8.32s — All routes failed; same Prism **502 Bad Gateway** pattern (not the prior 400 Unsupported assistant model this run)
-- **Astra `gpt-6-astra` medium:** HTTP 503 in 8.41s — same Prism **502 Bad Gateway**
-- **Statsig:** still Sol+Terra only (no Astra); ruleID=default; lcut=1789633201956 unchanged; free_model=gpt-5.5; `/api/ff/initialize` astra=0
-- **Note:** Broader Prism degradation this probe — Sol no longer green (was PONG earlier; now 502 alongside Astra). Entitlement still blocks Astra when backend is healthy. No notify (no improvement / no Fable death).
+- **When:** 2026-09-17T15:16:34Z (2026-09-17 10:16 CDT)
+- **Fable (`fable-astra-debug` / `claude-fable-5-1-high`):** still running (reconnect loop to api2.cursor.sh; PID alive; no restart)
+- **prism-agent:** was active but Sol hung `deadline_exceeded` on stale sandbox; **restarted** unit; post-restart `headless_online=True`, `sandbox_ready=True`, `signed_in=True` (worker_count=2); sandbox reprovisioned (`syncReady=true`, proxyStatus still 503 on provision log)
+- **Sol `gpt-5.6-sol`:** HTTP 200 GREEN in ~11.18s — `PONG` (after restart; pre-restart attempts timed out / deadline_exceeded)
+- **Astra `gpt-6-astra` xhigh:** HTTP 503 in ~2.00s — journal `error:prism_unsupported_model` (`400: Unsupported assistant model`)
+- **Astra `gpt-6-astra` medium:** HTTP 503 in ~3.81s — same unsupported_model class
+- **Statsig:** still Sol+Terra only (no Astra); Fable notes NetworkNotModified on `prism_codex_models`; lcut=1789633201956; maint=degraded_banner
+- **Note:** No Astra entitlement recovery. No Fable death. No notify (Sol green + Astra still 503 + Fable up).
+
+
+## Recheck timeline (UTC, 2026-09-17) — temporary-outage watch
+
+Each row: Statsig `prism_codex_models` ids · `/api/maintenance` · one direct `gpt-6-astra` start (backend message) · Sol via `:9876`.
+
+| Time | Statsig models | maintenance | Astra start | Sol |
+|---|---|---|---|---|
+| 09:55Z | sol, terra | — | inner 400 (unknown) | PONG |
+| 11:06Z | sol, terra (lcut 08:20Z) | — | `400: Unsupported assistant model` | PONG (probe) |
+| 11:27–11:56Z | sol, terra | — | inner **502 Bad Gateway** (backend flap; Sol 502 too) | **502** |
+| 12:13Z | sol, terra | — | `400: Unsupported assistant model` | PONG |
+| 12:18Z | sol, terra | — | `400: Unsupported assistant model` | PONG (hl_3893a31d) |
+| 12:22Z | sol, terra | banner: "Prism service is degraded, you may see some disconnection." | `400: Unsupported assistant model` | PONG (hl_3893a31d) |
+| 13:02Z | sol, terra | banner: degraded | `400: Unsupported assistant model` | PONG |
+| 13:37Z | sol, terra | degraded banner | Prism **502** (crixet healthz) | **502** |
+| 14:07Z | sol, terra | degraded banner | Prism **502** (crixet healthz) | **502** |
+| 14:38Z | sol, terra | degraded_banner | 503/unsupported_model | GREEN/PONG |
+| 12:40Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | **503** (sandbox healthz 502) |
+| 12:57Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | PONG (hl_2957ad70) |
+| 13:15Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | **503** (sandbox healthz 502) |
+| 13:33Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | **503** (sandbox healthz 502) |
+| 13:51Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | PONG (hl_2957ad70) |
+| 14:09Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | **503** |
+| 14:26Z | sol, terra | banner (degraded) | `400: Unsupported assistant model` | **503** |
+| 14:41Z | — | — | — | agent `hl_4ded1053` restarted on own-sandbox + retry-once fix; Sol x4 + Terra x1 → PONG |
+
+Sol 503s in this window all decode (via the new `[rootCause: …]` detail) to `GET …/sandboxes/proxy/codex/healthz failed (502 Bad Gateway)` — the worker's sandbox proxy is disconnected (the degraded banner), not a routing or session fault. Two fixes landed at 14:40Z: turns always run on the worker's *own* synced sandbox (2/20 local turns had been carrying the remote worker's token), and a dead-sandbox 5xx triggers one re-provision + retry.
