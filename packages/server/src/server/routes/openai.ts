@@ -89,6 +89,49 @@ function routingErrorStatus(err: RoutingError): {
   return { status: 503, type: "service_unavailable" };
 }
 
+/**
+ * Resolve a RoutingError to the client-facing status/type/message/code. When
+ * every route failure collapses to one actionable cause (e.g. a Prism
+ * session/usage rejection or an oversized payload), surface that specific
+ * error verbatim so clients like OpenCode show the real reason instead of an
+ * opaque "all routes failed" 503 with a null code (the silent-empty symptom).
+ */
+function resolveRoutingErrorResponse(
+  err: RoutingError,
+  model: string,
+): { status: ContentfulStatusCode; type: string; message: string; code: string | undefined } {
+  const dominant = err.dominantError();
+  if (dominant !== undefined) {
+    return {
+      status: dominant.status as ContentfulStatusCode,
+      type: STATUS_TYPE_MAP[dominant.status] ?? "api_error",
+      message: dominant.message,
+      code: dominant.code,
+    };
+  }
+  const { status, type } = routingErrorStatus(err);
+  return {
+    status,
+    type,
+    message: `All routes failed for model '${model}': ${err.summary()}`,
+    code: undefined,
+  };
+}
+
+const STATUS_TYPE_MAP: Record<number, string> = {
+  400: "invalid_request_error",
+  401: "authentication_error",
+  403: "permission_error",
+  404: "not_found_error",
+  408: "timeout_error",
+  413: "request_too_large",
+  422: "invalid_request_error",
+  429: "rate_limit_error",
+  502: "bad_gateway",
+  503: "service_unavailable",
+  504: "gateway_timeout",
+};
+
 
 /**
  * Build the full chat-message array that should be stored for a response:
@@ -481,9 +524,16 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
           });
           emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
         } catch (err) {
-          const status = err instanceof RoutingError ? routingErrorStatus(err).status : err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500;
-          const message = err instanceof Error ? err.message : String(err);
-          safeEnqueue(`event: error\ndata: ${JSON.stringify({ type: "error", error: { message } })}\n\n`);
+          const resolved =
+            err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
+          const status =
+            resolved?.status ??
+            (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
+          const message =
+            resolved?.message ?? (err instanceof Error ? err.message : String(err));
+          safeEnqueue(
+            `event: error\ndata: ${JSON.stringify({ type: "error", error: { message, ...(resolved?.type !== undefined ? { type: resolved.type } : {}), ...(resolved?.code !== undefined ? { code: resolved.code } : {}) } })}\n\n`,
+          );
           try {
             controller.close();
           } catch {
@@ -543,11 +593,16 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: Math.round(performance.now() - started) });
     return c.json(response);
   } catch (err) {
-    const status = err instanceof RoutingError ? routingErrorStatus(err).status : err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500;
-    const message = err instanceof Error ? err.message : String(err);
+    const resolved =
+      err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
+    const status =
+      resolved?.status ??
+      (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
+    const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
+    const type = resolved?.type ?? (status >= 500 ? "api_error" : "invalid_request_error");
     recordRequestFinish({ requestId, responseStatus: status, responseTimeMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
     emit({ type: "request.finished", at: nowIso(), status, totalMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
-    return c.json(formatOpenAIError(status, message, status >= 500 ? "api_error" : "invalid_request_error"), status as ContentfulStatusCode);
+    return c.json(formatOpenAIError(status, message, type, resolved?.code), status as ContentfulStatusCode);
   }
 }
 
@@ -700,6 +755,44 @@ async function handleResponsesFusion(
   });
 }
 
+
+/** Normalize inbound chat tools[] so Zod + Prism always see function tools. */
+function normalizeChatToolsForParse(tools: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object" || Array.isArray(tool)) continue;
+    const rec = tool as Record<string, unknown>;
+    const type = typeof rec["type"] === "string" ? rec["type"] : "function";
+    if (type === "custom") {
+      const custom =
+        rec["custom"] && typeof rec["custom"] === "object" && !Array.isArray(rec["custom"])
+          ? (rec["custom"] as Record<string, unknown>)
+          : rec;
+      const name = custom["name"];
+      if (typeof name !== "string" || name.length === 0) continue;
+      const fn: Record<string, unknown> = { name };
+      if (typeof custom["description"] === "string") fn["description"] = custom["description"];
+      else if (typeof rec["description"] === "string") fn["description"] = rec["description"];
+      const params = custom["parameters"] ?? custom["input_schema"] ?? custom["format"];
+      if (params !== undefined) fn["parameters"] = params;
+      out.push({ type: "function", function: fn });
+      continue;
+    }
+    if (rec["function"] && typeof rec["function"] === "object" && !Array.isArray(rec["function"])) {
+      out.push({ type: "function", function: rec["function"] });
+      continue;
+    }
+    if (typeof rec["name"] === "string" && rec["name"].length > 0) {
+      const fn: Record<string, unknown> = { name: rec["name"] };
+      if (typeof rec["description"] === "string") fn["description"] = rec["description"];
+      if (rec["parameters"] !== undefined) fn["parameters"] = rec["parameters"];
+      out.push({ type: "function", function: fn });
+      continue;
+    }
+  }
+  return out;
+}
+
 async function handleChatCompletions(
   c: Context,
   endpointPath: string,
@@ -716,6 +809,17 @@ async function handleChatCompletions(
       formatOpenAIError(400, "Invalid JSON body", "invalid_request_error"),
       400,
     );
+  }
+
+  // Normalize tools[] before Zod: OpenCode may send Responses `custom` tools
+  // (or flat `{name,...}` / top-level `.name` on custom) as a 12th skill tool.
+  // Chat schema requires `{type:"function",function:{name}}`; without this,
+  // clients see opaque 400s / OpenAI-shaped `tools[i].custom.name` errors.
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    const rec = body as Record<string, unknown>;
+    if (Array.isArray(rec["tools"])) {
+      rec["tools"] = normalizeChatToolsForParse(rec["tools"]);
+    }
   }
 
   const parsed = OpenAIChatCompletionRequest.safeParse(body);
@@ -916,12 +1020,14 @@ async function handleChatCompletions(
                 usage: usageResult.usage,
               });
             } catch (err) {
-              const routingStatus = err instanceof RoutingError ? routingErrorStatus(err) : undefined;
-              const status = routingStatus?.status ?? 500;
-              const type = routingStatus?.type ?? "internal_server_error";
+              const resolved =
+                err instanceof RoutingError ? resolveRoutingErrorResponse(err, request.model) : undefined;
+              const status = resolved?.status ?? 500;
+              const type = resolved?.type ?? "internal_server_error";
               const message =
-                err instanceof Error ? err.message : `Streaming error: ${String(err)}`;
-              const errorPayload = formatOpenAIError(status, message, type);
+                resolved?.message ??
+                (err instanceof Error ? err.message : `Streaming error: ${String(err)}`);
+              const errorPayload = formatOpenAIError(status, message, type, resolved?.code);
               safeEnqueue(`data: ${JSON.stringify(errorPayload)}\n\n`);
               safeEnqueue("data: [DONE]\n\n");
               try {
@@ -1022,15 +1128,14 @@ async function handleChatCompletions(
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);
       if (err instanceof RoutingError) {
-        const message = `All routes failed for model '${request.model}': ${err.summary()}`;
-        const { status, type } = routingErrorStatus(err);
+        const { status, type, message, code } = resolveRoutingErrorResponse(err, request.model);
         recordRequestFinish({
           requestId,
           responseStatus: status,
           responseTimeMs: totalMs,
           errorMessage: message,
           errorType: err.name,
-          responseBody: formatOpenAIError(status, message, type),
+          responseBody: formatOpenAIError(status, message, type, code),
         });
         emit({
           type: "request.finished",
@@ -1040,7 +1145,7 @@ async function handleChatCompletions(
           errorType: err.name,
           errorMessage: message,
         });
-        return c.json(formatOpenAIError(status, message, type), status);
+        return c.json(formatOpenAIError(status, message, type, code), status);
       }
       if (err instanceof RouteExecutionError) {
         const status = (err.statusCode ?? 502) as ContentfulStatusCode;

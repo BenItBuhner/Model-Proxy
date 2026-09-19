@@ -30,6 +30,26 @@ export function extractStatusCode(err: unknown): number | undefined {
   return undefined;
 }
 
+/**
+ * Best-effort machine-readable error code for a provider failure. Prefers a
+ * top-level `code` (e.g. `PrismError.code`), then the `code` inside an
+ * OpenAI-shaped JSON body (`{error:{code}}`). Returns undefined when none.
+ */
+export function extractErrorCode(err: unknown): string | undefined {
+  const topLevel = (err as { code?: unknown } | null)?.code;
+  if (typeof topLevel === "string" && topLevel.length > 0) return topLevel;
+  if (err instanceof ProviderAPIError && typeof err.body === "string" && err.body.length > 0) {
+    try {
+      const parsed = JSON.parse(err.body) as { error?: { code?: unknown } };
+      const code = parsed?.error?.code;
+      if (typeof code === "string" && code.length > 0) return code;
+    } catch {
+      /* body is not JSON */
+    }
+  }
+  return undefined;
+}
+
 export function isAbortLikeError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AbortError") return true;

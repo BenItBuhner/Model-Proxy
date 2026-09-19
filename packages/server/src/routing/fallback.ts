@@ -38,6 +38,7 @@ import {
   fixMissingToolResultsAnthropic,
 } from "./tool-response-fixer.ts";
 import {
+  extractErrorCode,
   extractStatusCode,
   formatErrorForLog,
   isAbortLikeError,
@@ -1432,6 +1433,10 @@ export class FallbackRouter {
     const errStatus = extractStatusCode(err);
     const errMessage = err instanceof Error ? err.message : String(err);
     const errType = err instanceof Error ? err.name : "Unknown";
+    // Preserve the provider's machine-readable code (e.g. Prism
+    // `prism_session_expired`) so a single-route failure can surface a
+    // specific, actionable client error instead of a generic wrapper.
+    const errCode = extractErrorCode(err);
     const errorInfo = {
       attempt: attemptNumber,
       provider: route.provider,
@@ -1439,6 +1444,7 @@ export class FallbackRouter {
       error: errMessage,
       error_type: errType,
       ...(errStatus !== undefined ? { status_code: errStatus } : {}),
+      ...(errCode !== undefined ? { error_code: errCode } : {}),
     };
 
     if (action === "fallback_no_cooldown") {

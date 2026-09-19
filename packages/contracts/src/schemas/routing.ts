@@ -149,6 +149,45 @@ export class RoutingError extends Error {
     );
   }
 
+  /**
+   * When every recorded route failure collapses to a single actionable cause
+   * (same specific status across all attempts, or a lone attempt), return that
+   * cause so callers can surface the provider's real message/status/code to
+   * the client instead of a generic "all routes failed" wrapper. This keeps
+   * conditions like a Prism session/usage rejection (401/403) or a payload
+   * that is too large (413) visible to clients such as OpenCode rather than
+   * flattening them into an opaque 503 with a null code (the silent-empty
+   * stream symptom). Returns undefined when the failures are heterogeneous or
+   * carry no specific status.
+   */
+  dominantError():
+    | { message: string; status: number; code: string | undefined; type: string | undefined }
+    | undefined {
+    if (this.errors.length === 0) return undefined;
+    const withStatus = this.errors.filter(
+      (e) => typeof e["status_code"] === "number",
+    );
+    if (withStatus.length !== this.errors.length) return undefined;
+    const statuses = new Set(withStatus.map((e) => e["status_code"] as number));
+    if (statuses.size !== 1) return undefined;
+    const status = withStatus[0]!["status_code"] as number;
+    // Only surface specific, actionable client/upstream conditions. Generic
+    // 500/502 stay wrapped so unrelated flakiness is not mistaken for a
+    // definitive client-actionable failure.
+    const ACTIONABLE = new Set([400, 401, 403, 404, 408, 413, 422, 429, 503, 504]);
+    if (!ACTIONABLE.has(status)) return undefined;
+    const codes = new Set(
+      withStatus
+        .map((e) => (typeof e["error_code"] === "string" ? (e["error_code"] as string) : undefined))
+        .filter((c): c is string => c !== undefined),
+    );
+    const code = codes.size === 1 ? [...codes][0] : undefined;
+    const last = withStatus[withStatus.length - 1]!;
+    const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
+    const type = typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    return { message, status, code, type };
+  }
+
   toJSON(): Record<string, unknown> {
     return {
       logical_model: this.logicalModel,

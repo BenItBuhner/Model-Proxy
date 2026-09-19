@@ -21,6 +21,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { resetProxyState } from "../src/providers/egress-proxy-manager.ts";
 import { providerConfigLoader } from "../src/config/provider-loader.ts";
 import { FallbackRouter } from "../src/routing/fallback.ts";
+import { RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
 import { clearImageDescriptionCache } from "../src/routing/image-describer.ts";
 import type { Principal } from "../src/storage/identity-store.ts";
 
@@ -1952,4 +1953,58 @@ describe("FallbackRouter", () => {
     expect(FakeProvider.calls[2]?.ctx.egressProxyUrl).toBe("http://proxy-one:8080");
   });
 
+});
+
+describe("RoutingError.dominantError", () => {
+  const mk = (errors: Array<Record<string, unknown>>) =>
+    new RoutingError("gpt-5.6-sol", [], errors, "All routes failed");
+
+  test("surfaces a lone actionable failure with status/code", () => {
+    const d = mk([
+      {
+        attempt: 1,
+        error: "Prism temporarily limited AI use on this account (429). Wait and retry.",
+        error_type: "PrismError",
+        status_code: 429,
+        error_code: "prism_usage_limited",
+      },
+    ]).dominantError();
+    expect(d).toBeDefined();
+    expect(d?.status).toBe(429);
+    expect(d?.code).toBe("prism_usage_limited");
+    expect(d?.message).toContain("limited AI use");
+  });
+
+  test("collapses homogeneous statuses to one actionable cause", () => {
+    const d = mk([
+      { attempt: 1, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
+      { attempt: 2, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
+    ]).dominantError();
+    expect(d?.status).toBe(401);
+    expect(d?.code).toBe("prism_session_expired");
+  });
+
+  test("stays generic for heterogeneous statuses", () => {
+    const d = mk([
+      { attempt: 1, error: "a", error_type: "X", status_code: 401 },
+      { attempt: 2, error: "b", error_type: "Y", status_code: 502 },
+    ]).dominantError();
+    expect(d).toBeUndefined();
+  });
+
+  test("stays generic for non-actionable status (500/502)", () => {
+    const d = mk([
+      { attempt: 1, error: "boom", error_type: "X", status_code: 502 },
+    ]).dominantError();
+    expect(d).toBeUndefined();
+  });
+
+  test("drops the code when codes disagree but status matches", () => {
+    const d = mk([
+      { attempt: 1, error: "x", error_type: "X", status_code: 503, error_code: "sandbox_reconnecting" },
+      { attempt: 2, error: "y", error_type: "Y", status_code: 503, error_code: "prism_transient" },
+    ]).dominantError();
+    expect(d?.status).toBe(503);
+    expect(d?.code).toBeUndefined();
+  });
 });
