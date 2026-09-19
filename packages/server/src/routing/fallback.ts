@@ -512,11 +512,19 @@ export class FallbackRouter {
     return { apiKey: key, envVar: "(auto)" };
   }
 
-  private shouldSkipRoute(
+  /**
+   * Returns a human-readable skip reason when the route cannot be attempted
+   * (e.g. every API key or egress proxy is in cooldown), or undefined when it
+   * is attemptable. Callers surface the reason so a fully-cooled single route
+   * yields an actionable client error instead of an empty "0 routes / 0
+   * errors" wrapper (the silent-empty symptom after a Prism usage-limit cools
+   * the only key).
+   */
+  private routeSkipReason(
     routeConfig: RouteConfig,
     tracker: KeyCycleTracker,
     proxyTracker: ProxyCycleTracker | undefined,
-  ): boolean {
+  ): string | undefined {
     if (
       routeConfig.api_key_env === undefined &&
       routeConfig.auth_mode !== "public" &&
@@ -526,16 +534,24 @@ export class FallbackRouter {
         provider: routeConfig.provider,
         total: tracker.totalKeys,
       });
-      return true;
+      return `All ${tracker.totalKeys} API key(s) for provider '${routeConfig.provider}' are in cooldown (recent failure/rate-limit); retry after the cooldown elapses.`;
     }
     if (proxyTracker !== undefined && proxyTracker.totalProxies > 0 && proxyTracker.allProxiesInCooldown()) {
       log.info("skipping provider (all egress proxies in cooldown)", {
         provider: routeConfig.provider,
         total: proxyTracker.totalProxies,
       });
-      return true;
+      return `All ${proxyTracker.totalProxies} egress proxies for provider '${routeConfig.provider}' are in cooldown; retry after the cooldown elapses.`;
     }
-    return false;
+    return undefined;
+  }
+
+  private shouldSkipRoute(
+    routeConfig: RouteConfig,
+    tracker: KeyCycleTracker,
+    proxyTracker: ProxyCycleTracker | undefined,
+  ): boolean {
+    return this.routeSkipReason(routeConfig, tracker, proxyTracker) !== undefined;
   }
 
   private hedgedConfigFor(logicalModel: string): HedgedRoutingConfig | undefined {
@@ -1659,7 +1675,18 @@ export class FallbackRouter {
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
-      if (this.shouldSkipRoute(routeConfig, tracker, routeProxyTracker)) {
+      const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
+      if (skipReason !== undefined) {
+        // Record WHY the only/first route was skipped so a fully-cooled route
+        // surfaces an actionable client error instead of "0 routes / 0 errors".
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: skipReason,
+          error_type: "RouteEligibilityError",
+          status_code: 503,
+        });
         continue;
       }
 
@@ -1903,7 +1930,18 @@ export class FallbackRouter {
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
-      if (this.shouldSkipRoute(routeConfig, tracker, routeProxyTracker)) {
+      const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
+      if (skipReason !== undefined) {
+        // Record WHY the only/first route was skipped so a fully-cooled route
+        // surfaces an actionable client error instead of "0 routes / 0 errors".
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: skipReason,
+          error_type: "RouteEligibilityError",
+          status_code: 503,
+        });
         continue;
       }
 
