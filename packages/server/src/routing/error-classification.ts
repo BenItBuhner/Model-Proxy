@@ -47,6 +47,12 @@ export function extractErrorCode(err: unknown): string | undefined {
       /* body is not JSON */
     }
   }
+  // The executor wraps provider errors in RouteExecutionError; the concrete
+  // provider error (e.g. PrismError carrying `prism_usage_limited`) survives as
+  // `originalError`. Unwrap it so the specific code still reaches the client.
+  if (err instanceof RouteExecutionError && err.originalError !== undefined) {
+    return extractErrorCode(err.originalError);
+  }
   return undefined;
 }
 

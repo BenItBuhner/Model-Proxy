@@ -1955,6 +1955,25 @@ describe("FallbackRouter", () => {
 
 });
 
+describe("extractErrorCode", () => {
+  test("reads a top-level code, a body code, and unwraps RouteExecutionError", async () => {
+    const { extractErrorCode } = await import("../src/routing/error-classification.ts");
+    const { RouteExecutionError, ProviderAPIError } = await import("../src/providers/errors.ts");
+    expect(extractErrorCode({ code: "prism_usage_limited" })).toBe("prism_usage_limited");
+    const apiErr = new ProviderAPIError("nope", 429, {
+      provider: "prism-astra",
+      body: JSON.stringify({ error: { message: "nope", type: "rate_limit_error", code: "prism_usage_limited" } }),
+    });
+    expect(extractErrorCode(apiErr)).toBe("prism_usage_limited");
+    const wrapped = new RouteExecutionError("Provider prism-astra/gpt-5.6-sol failed: nope", {
+      statusCode: 429,
+      cause: apiErr,
+    });
+    expect(extractErrorCode(wrapped)).toBe("prism_usage_limited");
+    expect(extractErrorCode(new Error("plain"))).toBeUndefined();
+  });
+});
+
 describe("RoutingError.dominantError", () => {
   const mk = (errors: Array<Record<string, unknown>>) =>
     new RoutingError("gpt-5.6-sol", [], errors, "All routes failed");
