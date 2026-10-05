@@ -21,7 +21,18 @@ export class WorkerLoop {
   private readonly workerId: string;
   private signedIn = false;
   private sandboxReady = false;
+  /**
+   * Last time the sandbox was PROVISIONED or PROVEN ALIVE by a completed turn.
+   * Live Prism/crixet expires an idle sandbox after ~10 min (every post-idle
+   * turn used to pay a 502 + ~9–19s re-provision). Only real provisions and
+   * successful turns may bump this — returning the cached creds must not, or
+   * the idle refresh never fires (that was the bug that kept this path dead).
+   */
   private lastSandboxAt = 0;
+  private idleRefreshes = 0;
+  /** Set on backend 5xx; cleared after a successful provision or ok turn. */
+  private sandboxNeedsRefresh = false;
+  private lastProvisionAt = 0;
   private readonly activeJobIds = new Set<string>();
   private stopping = false;
   private loggedAwaitingBootstrap = false;
@@ -81,14 +92,52 @@ export class WorkerLoop {
     }
     this.loggedAwaitingBootstrap = false;
 
-    const stale = Date.now() - this.lastSandboxAt > this.cfg.sandboxRefreshMs;
-    const creds = await this.executor.ensureSandbox(stale || !this.sandboxReady);
+    const idleMs = this.lastSandboxAt > 0 ? Date.now() - this.lastSandboxAt : this.cfg.sandboxRefreshMs + 1;
+    const stale = idleMs > this.cfg.sandboxRefreshMs || this.sandboxNeedsRefresh;
+    const force = stale || !this.sandboxReady;
+    if (force && this.sandboxReady && this.activeJobIds.size > 0) {
+      // A turn is using the sandbox right now; its completion proves liveness
+      // and bumps lastSandboxAt. Never swap creds under an in-flight job.
+      return;
+    }
+    // Rate-limit provisions so a 502 storm cannot mint a new sandbox every ~10s.
+    const sinceProv = Date.now() - this.lastProvisionAt;
+    if (
+      force &&
+      this.sandboxReady &&
+      this.lastProvisionAt > 0 &&
+      sinceProv < this.cfg.minProvisionIntervalMs
+    ) {
+      log.info("sandbox refresh deferred (min provision interval)", {
+        sinceProvMs: sinceProv,
+        minIntervalMs: this.cfg.minProvisionIntervalMs,
+        needsRefresh: this.sandboxNeedsRefresh,
+      });
+      return;
+    }
+    if (force && this.sandboxReady) {
+      this.idleRefreshes += 1;
+      log.info("sandbox idle refresh: re-provisioning before Prism expires it", {
+        idleMs,
+        refreshMs: this.cfg.sandboxRefreshMs,
+        idleRefreshes: this.idleRefreshes,
+        needsRefresh: this.sandboxNeedsRefresh,
+      });
+    }
+    const creds = await this.executor.ensureSandbox(force);
     if (creds !== undefined) {
       await this.publishSandbox(creds);
       this.sandboxReady = true;
-      this.lastSandboxAt = Date.now();
+      // Only a REAL provision resets the idle clock; a cached return does not.
+      if (force) {
+        this.lastSandboxAt = Date.now();
+        this.lastProvisionAt = Date.now();
+        this.sandboxNeedsRefresh = false;
+      }
     } else if (!this.sandboxReady) {
       log.warn("sandbox not ready yet; will retry");
+    } else if (force) {
+      log.warn("sandbox idle refresh failed; keeping current creds", { idleMs });
     }
   }
 
@@ -170,18 +219,37 @@ export class WorkerLoop {
         await this.proxy.complete(job.id, result);
         const summary = result.ok ? "ok" : `error:${result.error.code}`;
         log.info("completed job", { slot, jobId: job.id, result: summary });
+        // A turn that Prism accepted proves the sandbox is alive (and the
+        // dead-sandbox retry inside runTurn provisions a fresh one) — either
+        // way the idle clock restarts now.
+        if (result.ok) {
+          this.lastSandboxAt = Date.now();
+          this.sandboxNeedsRefresh = false;
+        }
         if (!result.ok && result.error.code === "prism_session_expired") {
           this.signedIn = false;
           this.sandboxReady = false;
         }
         if (!result.ok && result.error.code === "sandbox_reconnecting") {
           this.sandboxReady = false;
-          this.lastSandboxAt = 0;
+          this.sandboxNeedsRefresh = true;
+          this.lastSandboxAt = Date.now() - this.cfg.sandboxRefreshMs - 1;
         }
         // Backend 5xx (sandbox proxy healthz / restore_start gateway errors):
-        // force a fresh sandbox on the next readiness pass.
+        // mark for refresh on the next readiness pass WITHOUT zeroing
+        // lastSandboxAt (that made idleMs≈Date.now() and thrashed provision).
         if (!result.ok && /^prism_backend_50[234]$/.test(String(result.error.code ?? ""))) {
-          this.lastSandboxAt = 0;
+          this.sandboxNeedsRefresh = true;
+          // Age the clock just past the idle threshold so force=true once,
+          // but keep idleMs in a sane range for logs/metrics.
+          if (this.lastSandboxAt > 0) {
+            this.lastSandboxAt = Math.min(
+              this.lastSandboxAt,
+              Date.now() - this.cfg.sandboxRefreshMs - 1,
+            );
+          } else {
+            this.lastSandboxAt = Date.now() - this.cfg.sandboxRefreshMs - 1;
+          }
         }
       } catch (err) {
         log.warn("claim loop error", { slot, message: (err as Error).message });

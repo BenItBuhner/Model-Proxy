@@ -120,16 +120,91 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   const START_HANG_MS = 30000;
   const MAX_RECONNECT = 2;
 
+  /**
+   * Mint a fresh `openai-sentinel-token` exactly like the UI's header provider
+   * (`Z()` in live bundle `24fr0eqvgn5yi.js`, 2026-09-19): reuse
+   * `window.SentinelSDK` or lazy-load it from sentinel.openai.com (10 s), then
+   * `token("prism_inference")` under a 10 s cap. On ANY failure the UI still
+   * sends `{"e":"prism_sdk_unavailable","flow":"prism_inference"}` — so do we,
+   * rather than a bare start (which is answered completed+403). The UI attaches
+   * this header ONLY to `response_with_tools_start`; status/stop go without.
+   * Logs carry length/timing only — never any slice of the token value.
+   */
+  const SENTINEL_FLOW = "prism_inference";
+  const SENTINEL_SDK_URL = "https://sentinel.openai.com/backend-api/sentinel/sdk.js";
+  const SENTINEL_TIMEOUT_MS = 10000;
+  let sentinelSdkLoad: Promise<any> | undefined;
+  const loadSentinelSdk = (): Promise<any> => {
+    const w: any = window as any;
+    if (w.SentinelSDK && typeof w.SentinelSDK.token === "function") return Promise.resolve(w.SentinelSDK);
+    if (sentinelSdkLoad) return sentinelSdkLoad;
+    sentinelSdkLoad = new Promise<any>((resolve, reject) => {
+      const s = document.createElement("script");
+      const fail = (): void => {
+        clearTimeout(timer);
+        s.remove();
+        sentinelSdkLoad = undefined;
+        reject(new Error("Sentinel SDK unavailable"));
+      };
+      const timer = setTimeout(fail, SENTINEL_TIMEOUT_MS);
+      s.async = true;
+      s.src = SENTINEL_SDK_URL;
+      s.onerror = fail;
+      s.onload = (): void => {
+        if (w.SentinelSDK && typeof w.SentinelSDK.token === "function") {
+          clearTimeout(timer);
+          resolve(w.SentinelSDK);
+        } else fail();
+      };
+      document.head.appendChild(s);
+    });
+    return sentinelSdkLoad;
+  };
+  const mintSentinelToken = async (): Promise<string> => {
+    const t0 = Date.now();
+    let timer: any;
+    try {
+      const tok: unknown = await Promise.race([
+        loadSentinelSdk().then((sdk: any) => sdk.token(SENTINEL_FLOW)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Sentinel SDK timeout")), SENTINEL_TIMEOUT_MS);
+        }),
+      ]);
+      if (!tok) throw new Error("Sentinel SDK returned no token");
+      const value = typeof tok === "string" ? tok : JSON.stringify(tok);
+      let flow: unknown = null;
+      try { flow = JSON.parse(value).flow; } catch {}
+      try { console.log("[prism-agent] sentinel minted", JSON.stringify({ len: value.length, flow, ms: Date.now() - t0 })); } catch {}
+      return value;
+    } catch (err) {
+      try {
+        console.log("[prism-agent] sentinel fallback", JSON.stringify({ err: String((err as any)?.message || err).slice(0, 120), ms: Date.now() - t0 }));
+      } catch {}
+      return JSON.stringify({ e: "prism_sdk_unavailable", flow: SENTINEL_FLOW });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const prismPost = async (
     url: string,
     payload: unknown,
     timeoutMs?: number,
+    withSentinel?: boolean,
   ): Promise<{ ok: boolean; status: number; json: any }> => {
     const ms = typeof timeoutMs === "number" ? timeoutMs : 30000;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: "application/json",
+    };
+    // Fresh openai-sentinel-token on `response_with_tools_start` only (UI wire
+    // shape; status/stop polls never carry it). Without it Prism answers
+    // completed+403 even with a valid session (2026-09-19 prove).
+    if (withSentinel) headers["openai-sentinel-token"] = await mintSentinelToken();
     const fetchP = fetch(url, {
       method: "POST",
       credentials: "include",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers,
       body: JSON.stringify(payload),
     }).then(async (res) => {
       const text = await res.text();
@@ -611,6 +686,61 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       });
     }
   };
+
+  // Reasoning summaries are only on `codex_live_progress.reasoningSummaries`
+  // while the turn is pending. The completed envelope's output is message-only
+  // and drops them, same as native tool calls. Keep the summary text (never
+  // encrypted_content) and put it back on the envelope the proxy reads.
+  const seenReasoningTexts: string[] = [];
+  const summaryTextOf = (entry: any): string => {
+    if (typeof entry === "string") return entry;
+    if (!entry || typeof entry !== "object") return "";
+    if (entry.type === "encrypted_content" || entry.type === "reasoning_text") return "";
+    if (typeof entry.encrypted_content === "string" && typeof entry.text !== "string") return "";
+    return typeof entry.text === "string" ? entry.text : "";
+  };
+  const progressSummaryTexts = (env: any): string[] => {
+    const progress = liveProgress(env);
+    if (!progress) return [];
+    const raw = progress.reasoningSummaries || progress.reasoning_summaries;
+    if (!Array.isArray(raw)) return [];
+    const texts: string[] = [];
+    for (const entry of raw) {
+      const text = summaryTextOf(entry);
+      if (text.length > 0) texts.push(text);
+    }
+    return texts;
+  };
+  /** What the proxy reads: top-level progress wins over `response.codex_live_progress`. */
+  const proxyVisibleProgress = (env: any): any => {
+    if (env && env.codex_live_progress && typeof env.codex_live_progress === "object") return env.codex_live_progress;
+    const response = env && env.response;
+    if (response && response.codex_live_progress && typeof response.codex_live_progress === "object") return response.codex_live_progress;
+    return undefined;
+  };
+  const textsOfProgress = (progress: any): string[] => {
+    if (!progress || typeof progress !== "object") return [];
+    const raw = progress.reasoningSummaries || progress.reasoning_summaries;
+    if (!Array.isArray(raw)) return [];
+    const texts: string[] = [];
+    for (const entry of raw) {
+      const text = summaryTextOf(entry);
+      if (text.length > 0) texts.push(text);
+    }
+    return texts;
+  };
+  const rememberReasoningSummaries = (env: any): void => {
+    const next = progressSummaryTexts(env);
+    if (next.length === 0) return;
+    // Polls are snapshots. Keep the most complete text, like streamed tool args.
+    // An empty or shorter poll must not wipe a fuller mid-poll summary.
+    const nextJoined = next.join('\n\n');
+    const prevJoined = seenReasoningTexts.join('\n\n');
+    if (nextJoined.length < prevJoined.length) return;
+    seenReasoningTexts.length = 0;
+    for (const text of next) seenReasoningTexts.push(text);
+  };
+
   let reconnectTries = 0;
   let n = 0;
   const MAX_START_ATTEMPTS = 5;
@@ -623,9 +753,38 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     if (listenSnapshot !== null && listenSnapshot !== undefined) out.codex_listen_snapshot = listenSnapshot;
     if (previousResponseId) out.previous_response_id = previousResponseId;
     if ((out.turn_state === undefined || out.turn_state === null) && turnState !== null && turnState !== undefined) out.turn_state = turnState;
+    // Capture this envelope before tool-call retention replaces top-level progress.
+    rememberReasoningSummaries(out);
     if (seenNativeCalls.length > 0 && progressToolCalls(out).length === 0) {
       out.codex_live_progress = Object.assign({}, out.codex_live_progress || {}, { toolCalls: seenNativeCalls.slice() });
     }
+    const visibleProgress = proxyVisibleProgress(out);
+    const visibleTexts = textsOfProgress(visibleProgress);
+    const visibleJoined = visibleTexts.join('\n\n');
+    const rememberedJoined = seenReasoningTexts.join('\n\n');
+    const best = rememberedJoined.length >= visibleJoined.length ? seenReasoningTexts : visibleTexts;
+    const bestJoined = best.join('\n\n');
+    const visibleRaw = visibleProgress && (visibleProgress.reasoningSummaries || visibleProgress.reasoning_summaries);
+    const visibleHasEncrypted = Array.isArray(visibleRaw) && visibleRaw.some((entry: any) =>
+      !!entry && typeof entry === "object" && (typeof entry.encrypted_content === "string" || entry.type === "encrypted_content"));
+    let attachedSummaries = false;
+    // Publish text-only summaries where the proxy looks first. A toolCalls-only
+    // top-level progress object would hide response.codex_live_progress.
+    // Rewrite when the kept text differs, or to drop encrypted_content.
+    if (best.length > 0 && (bestJoined !== visibleJoined || visibleHasEncrypted)) {
+      out.codex_live_progress = Object.assign({}, out.codex_live_progress || {}, {
+        reasoningSummaries: best.map((text) => ({ text })),
+      });
+      attachedSummaries = true;
+    }
+
+    jlog("reasoning-summaries", {
+      remembered: seenReasoningTexts.length,
+      rememberedChars: rememberedJoined.length,
+      visibleChars: visibleJoined.length,
+      attached: attachedSummaries,
+      preview: bestJoined.slice(0, 80),
+    });
     return out;
   };
 
@@ -640,7 +799,7 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     const attemptT0 = Date.now();
     try {
       try { console.log("[prism-agent] posting start", endpoints.start, "attempt", n); } catch {}
-      sr = await prismPost(endpoints.start, body, Math.min(START_HANG_MS, remaining()));
+      sr = await prismPost(endpoints.start, body, Math.min(START_HANG_MS, remaining()), true);
     } catch (err) {
       jlog("start-threw", {
         attempt: n,
@@ -679,6 +838,7 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     turnState = start.turn_state;
     if (start.codex_listen_snapshot !== undefined && start.codex_listen_snapshot !== null) listenSnapshot = start.codex_listen_snapshot;
     rememberNativeCalls(start);
+    rememberReasoningSummaries(start);
     if (looksReconnecting(start)) {
       reconnectTries++;
       if (pastDeadline() || reconnectTries > MAX_RECONNECT) {
@@ -782,6 +942,7 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       if (s.codex_listen_snapshot !== undefined && s.codex_listen_snapshot !== null) listenSnapshot = s.codex_listen_snapshot;
       if (typeof s.conversation_id === "string" && s.conversation_id) conversationId = s.conversation_id;
       rememberNativeCalls(s);
+      rememberReasoningSummaries(s);
       if (clientToolsMode) {
         const natives = allNativeFunctionCalls(s);
         if (natives.length) {
@@ -1105,16 +1266,150 @@ export class PrismBrowserExecutor implements TurnExecutor {
     }
   }
 
-  /** Navigate the dedicated API page to Prism origin (same-origin cookies). */
+  /** Navigate the dedicated API page to Prism (prefer project SPA for SentinelSDK). */
   private async navigateApi(page: Page): Promise<void> {
-    // Prefer bare origin so the heavy project SPA is not what we evaluate against.
-    const target = `${this.cfg.prismOrigin}/`;
+    // Project SPA is required for Sentinel to self-load; bare `/` never exposes SentinelSDK
+    // on headless. ensureSentinelReady also injects scripts as a hard fallback.
+    const pid = this.cfg.projectId;
+    const target = pid
+      ? `${this.cfg.prismOrigin}/?u=${encodeURIComponent(pid)}`
+      : `${this.cfg.prismOrigin}/`;
     try {
       await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45_000 });
       await page.waitForTimeout(1500);
     } catch (err) {
       log.warn("api page navigation issue (continuing)", { message: (err as Error).message });
     }
+  }
+
+  /**
+   * Ensure window.SentinelSDK.token is available on the API page.
+   * Headless bare `/` never loads the SPA's sentinel scripts — inject the
+   * URLs the headed UI uses (2026-09-19 capture), wait for token(), optionally
+   * init("prism_inference"). Never logs token values.
+   */
+  private async ensureSentinelReady(page: Page): Promise<boolean> {
+    const SENTINEL_SCRIPT_URLS = [
+      "https://sentinel.openai.com/backend-api/sentinel/sdk.js",
+      "https://sentinel.openai.com/sentinel/20260219f9f6/sdk.js",
+    ];
+    const hasSdk = async (): Promise<boolean> => {
+      try {
+        return await page.evaluate(() => {
+          const sdk = (window as any).SentinelSDK;
+          return !!(sdk && typeof sdk.token === "function");
+        });
+      } catch {
+        return false;
+      }
+    };
+    const pageDiag = async (): Promise<Record<string, unknown>> => {
+      try {
+        return await page.evaluate(() => {
+          const keys = Object.keys(window).filter((k) => /sentinel|Sentinel/i.test(k));
+          const scripts = [...document.scripts]
+            .map((s) => s.src)
+            .filter((s) => /sentinel/i.test(s));
+          return {
+            href: String(location.href).slice(0, 120),
+            title: document.title.slice(0, 80),
+            readyState: document.readyState,
+            sentinelKeys: keys.slice(0, 10),
+            sentinelScripts: scripts.slice(0, 5),
+            typeofSDK: typeof (window as any).SentinelSDK,
+          };
+        });
+      } catch (err) {
+        return { diagError: String((err as Error).message || err).slice(0, 120) };
+      }
+    };
+    if (await hasSdk()) {
+      log.info("SentinelSDK already present", await pageDiag());
+      return true;
+    }
+    // Prefer project SPA (SPA may self-inject), then force-inject both SDK URLs.
+    const pid = this.cfg.projectId;
+    const target = pid
+      ? `${this.cfg.prismOrigin}/?u=${encodeURIComponent(pid)}`
+      : `${this.cfg.prismOrigin}/`;
+    const cur = (() => {
+      try {
+        return page.url();
+      } catch {
+        return "";
+      }
+    })();
+    const onProject = pid ? cur.includes("u=" + pid) || cur.includes("u%3D" + pid) : cur.startsWith(this.cfg.prismOrigin);
+    if (!onProject) {
+      log.info("SentinelSDK missing; navigating to Prism project before inject", {
+        hasProjectId: !!pid,
+        path: pid ? "/?u=…" : "/",
+      });
+      try {
+        await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45_000 });
+        await page.waitForTimeout(1000);
+      } catch (err) {
+        log.warn("SentinelSDK project navigate failed", { message: (err as Error).message });
+      }
+    }
+    if (await hasSdk()) {
+      log.info("SentinelSDK ready after project navigate", await pageDiag());
+      return true;
+    }
+    log.info("injecting Sentinel SDK scripts", {
+      urls: SENTINEL_SCRIPT_URLS.map((u) => u.replace(/https:\/\/sentinel\.openai\.com/, "sentinel:")),
+      before: await pageDiag(),
+    });
+    for (const url of SENTINEL_SCRIPT_URLS) {
+      try {
+        await page.addScriptTag({ url });
+      } catch (err) {
+        // Fallback: createElement (addScriptTag can fail on cross-origin quirks).
+        try {
+          await page.evaluate((src) => {
+            return new Promise<void>((resolve, reject) => {
+              const existing = [...document.scripts].some((s) => s.src === src);
+              if (existing) {
+                resolve();
+                return;
+              }
+              const el = document.createElement("script");
+              el.src = src;
+              el.async = true;
+              el.onload = () => resolve();
+              el.onerror = () => reject(new Error("script load failed: " + src.slice(0, 80)));
+              document.head.appendChild(el);
+            });
+          }, url);
+        } catch (err2) {
+          log.warn("Sentinel script inject failed", {
+            urlTail: url.slice(-40),
+            message: String((err2 as Error).message || err || "").slice(0, 160),
+          });
+        }
+      }
+    }
+    const t0 = Date.now();
+    while (Date.now() - t0 < 20_000) {
+      if (await hasSdk()) {
+        // Optional init — UI probe showed init("prism_inference") returns null but is safe.
+        try {
+          await page.evaluate(async () => {
+            const sdk = (window as any).SentinelSDK;
+            if (sdk && typeof sdk.init === "function") {
+              try {
+                await sdk.init("prism_inference");
+              } catch {}
+            }
+          });
+        } catch {}
+        log.info("SentinelSDK ready after inject", { waitedMs: Date.now() - t0, ...(await pageDiag()) });
+        return true;
+      }
+      await page.waitForTimeout(250);
+    }
+    log.warn("SentinelSDK still missing after inject", { waitedMs: Date.now() - t0, ...(await pageDiag()) });
+    return false;
   }
 
   private async ensureApiPage(): Promise<Page> {
@@ -1262,6 +1557,8 @@ export class PrismBrowserExecutor implements TurnExecutor {
     const projectId = this.cfg.projectId;
     const page = await this.ensureApiPage();
     try {
+      // Load SentinelSDK before minting sandboxes (same gate as chat starts).
+      await this.ensureSentinelReady(page).catch(() => false);
       const healthzTimeoutMs = this.cfg.codexHealthzTimeoutMs;
       const result = await page.evaluate(
         async (args: { pid: string; healthzTimeoutMs: number }): Promise<{
@@ -1319,9 +1616,21 @@ export class PrismBrowserExecutor implements TurnExecutor {
           };
 
           try {
+            // Sandbox mint also requires openai-sentinel-token (2026-09-20:
+            // without it Prism returns 403 {"error":"Request verification failed"}).
+            let sentinelHdr: Record<string, string> = {};
+            try {
+              const sdk: any = (window as any).SentinelSDK;
+              if (sdk && typeof sdk.token === "function") {
+                const tok = await sdk.token("prism_inference");
+                const value = typeof tok === "string" ? tok : JSON.stringify(tok);
+                if (value && value.length > 20) sentinelHdr["openai-sentinel-token"] = value;
+              }
+            } catch {}
             const res = await fetch("/api/backend/1/new", {
               method: "POST",
               credentials: "include",
+              headers: sentinelHdr,
               signal: ctrl.signal,
             });
             const text = await res.text();
@@ -1361,10 +1670,11 @@ export class PrismBrowserExecutor implements TurnExecutor {
                   sandbox_token: tok,
                   sandbox_session_id: sessionId,
                 };
+                const rtHeaders: Record<string, string> = { "content-type": "application/json", ...sentinelHdr };
                 const rt = await fetch(`/api/projects/${encodeURIComponent(pid)}/sandbox/resources-token`, {
                   method: "POST",
                   credentials: "include",
-                  headers: { "content-type": "application/json" },
+                  headers: rtHeaders,
                   body: JSON.stringify(rtBody),
                   signal: ctrl.signal,
                 });
@@ -1543,27 +1853,39 @@ export class PrismBrowserExecutor implements TurnExecutor {
               while (Date.now() < hzDeadline) {
                 const path = paths[Math.min(pathIdx, paths.length - 1)]!;
                 try {
-                  const headers: Record<string, string> = {};
-                  if (tok) headers["authorization"] = "Bearer " + tok;
-                  const hz = await fetch(sandboxUrl + path + "?prism_cache_bust=" + Date.now(), {
-                    method: "GET",
-                    credentials: "include",
-                    headers,
-                    signal: AbortSignal.timeout(8000),
-                  });
-                  healthzStatus = hz.status;
-                  await hz.text().catch(() => "");
-                  if (hz.status === 200) {
+                  const headerVariants: Record<string, string>[] = [];
+                  if (tok) {
+                    headerVariants.push({ authorization: "Bearer " + tok });
+                    headerVariants.push({ "x-crixet-sandbox-token": tok });
+                  } else {
+                    headerVariants.push({});
+                  }
+                  let hzStatus = 0;
+                  for (const headers of headerVariants) {
+                    const hz = await fetch(sandboxUrl + path + "?prism_cache_bust=" + Date.now(), {
+                      method: "GET",
+                      credentials: "include",
+                      headers,
+                      signal: AbortSignal.timeout(8000),
+                    });
+                    hzStatus = hz.status;
+                    await hz.text().catch(() => "");
+                    if (hz.status === 200) break;
+                  }
+                  healthzStatus = hzStatus;
+                  if (hzStatus === 200) {
                     healthzOk = true;
                     break;
                   }
-                  if (hz.status === 404 || hz.status === 501) {
+                  // 401/404/501: probe auth or route missing — do not block readiness
+                  // once sync is compiled (2026-09-20: healthz 401 with Bearer blocked claims).
+                  if (hzStatus === 401 || hzStatus === 404 || hzStatus === 501) {
                     if (pathIdx < paths.length - 1) {
                       pathIdx += 1;
                       continue;
                     }
                     healthzUnsupported = true;
-                    healthzOk = true; // cannot probe — do not block readiness
+                    healthzOk = true;
                     break;
                   }
                   // 502/503/etc: Codex not ready yet; keep polling same path.
@@ -1939,6 +2261,22 @@ export class PrismBrowserExecutor implements TurnExecutor {
       snapshot: snapshotSummary,
     });
     const runOnce = async (turnDeadline: number): Promise<WorkerResult> => {
+      const sentinelOk = await this.ensureSentinelReady(page);
+      if (!sentinelOk) {
+        log.warn("SentinelSDK unavailable; refusing turn (would 403 without openai-sentinel-token)", {
+          jobId: job.id,
+        });
+        return {
+          ok: false,
+          error: {
+            message:
+              "Prism SentinelSDK failed to load in headless page; cannot mint openai-sentinel-token",
+            type: "worker_error",
+            code: "prism_sentinel_missing",
+            status: 502,
+          },
+        };
+      }
       const turnP = page.evaluate(pageTurn, {
         endpoints: job.prism_endpoints,
         body,

@@ -1,0 +1,36 @@
+{
+  "logical_name": "gpt-6-astra",
+  "timeout_seconds": 900,
+  "default_cooldown_seconds": 5,
+  "context_window": 400000,
+  "model_routings": [
+    {
+      "wire_protocol": "openai",
+      "provider": "prism-astra",
+      "model": "gpt-6-astra",
+      "timeout_seconds": 900,
+      "cooldown_seconds": 5,
+      "capabilities": {
+        "multimodal": false
+      },
+      "pricing": {
+        "user_cost": {
+          "input_per_1m": 0,
+          "output_per_1m": 0,
+          "cache_read_per_1m": 0,
+          "cache_creation_per_1m": 0
+        },
+        "typical_cost": {
+          "input_per_1m": 0,
+          "output_per_1m": 0,
+          "cache_read_per_1m": 0
+        },
+        "pricing_source": {
+          "url": "https://prism.openai.com",
+          "basis": "Prism browser session; no per-token billing exposed."
+        }
+      }
+    }
+  ],
+  "fallback_model_routings": []
+}

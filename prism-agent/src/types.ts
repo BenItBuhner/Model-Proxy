@@ -15,8 +15,23 @@ export interface PrismJobRequest {
   input: unknown[];
   metadata: Record<string, unknown>;
   tool_mode: "client_tools" | "chat";
+  /** `response.payload.id` of the previous turn when continuing a conversation. */
   previous_response_id: string | null;
+  /** Prism `cdx1_…` conversation to continue; `null` starts a new one. */
   conversation_id: string | null;
+  /**
+   * Latest `codexListenSnapshot` from the previous turn (object). The agent
+   * stringifies it into `metadata.codex_listen_snapshot`, exactly as the
+   * Prism UI does, so the server resumes the SAME codex session.
+   */
+  listen_snapshot?: unknown;
+  /**
+   * When `conversation_id` is null: register a real project conversation via
+   * Prism's `createProjectConversation` server action before the first turn.
+   * Only registered conversations get server-side session snapshots, i.e.
+   * only they can be continued. Defaults to true.
+   */
+  register_conversation?: boolean;
 }
 
 export interface PrismJob {
@@ -49,6 +64,8 @@ export interface TurnExecutor {
   ensureSandbox(force: boolean): Promise<SandboxPublish | undefined>;
   /** Fulfil one Prism turn. */
   runTurn(job: PrismJob, deadlineMs: number): Promise<WorkerResult>;
+  /** Best-effort deletion of Prism conversations the proxy has expired. */
+  deleteConversations?(conversationIds: string[]): Promise<void>;
   /** Human-readable transport label for logs/status. */
   readonly label: string;
 }

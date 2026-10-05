@@ -6,10 +6,7 @@
  */
 
 import { isObject } from "../shared/utils.ts";
-import {
-  asReasoningEffort,
-  reasoningEffortFromReasoningObject,
-} from "@model-proxy/contracts/schemas/reasoning.ts";
+import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 
 function asString(value: unknown): string {
   if (typeof value === "string") return value;
@@ -205,6 +202,24 @@ function convertResponsesTools(tools: unknown): ConvertedResponsesTools {
       continue;
     }
 
+    // Responses API `custom` tools (and malformed top-level `.name` variants
+    // from OpenCode skill / 12th tool): normalize to chat `function` so Prism
+    // client_tools and Chat Completions never see `tools[i].name` under a
+    // custom type (OpenAI rejects that with tools[i].custom.name required).
+    if (type === "custom") {
+      const custom = isObject(rawTool["custom"]) ? rawTool["custom"] : rawTool;
+      const name = asString(custom["name"] || rawTool["name"]);
+      if (name.length === 0) continue;
+      identities.set(name, { name });
+      const shaped: Record<string, unknown> = { ...custom, name };
+      if (shaped["parameters"] === undefined) {
+        const params = custom["parameters"] ?? custom["input_schema"] ?? custom["format"];
+        if (params !== undefined) shaped["parameters"] = params;
+      }
+      converted.push(responseFunctionToChat(shaped, name, rawTool["description"]));
+      continue;
+    }
+
     // There is no generic Chat representation for provider-hosted built-ins.
     // Keep them intact and let the configured upstream accept or reject them.
     converted.push(rawTool);
@@ -374,9 +389,13 @@ export function responsesRequestToChat(
     chat["response_format"] = text["format"];
   }
   if (request["reasoning"] !== undefined) chat["reasoning"] = request["reasoning"];
+  // Opaque string, same as Chat Completions. asReasoningEffort dropped
+  // xhigh/max before openai_body_defaults merged, so explicit `max` became
+  // the model default (xhigh on gpt-6.1-sol). Clamp stays in the provider.
+  const reasoning = request["reasoning"];
   const effort =
-    reasoningEffortFromReasoningObject(request["reasoning"]) ??
-    asReasoningEffort(request["reasoning_effort"]);
+    (isObject(reasoning) ? forwardedReasoningEffort(reasoning["effort"]) : undefined) ??
+    forwardedReasoningEffort(request["reasoning_effort"]);
   if (effort !== undefined) chat["reasoning_effort"] = effort;
 
   const maxOut = request["max_output_tokens"] ?? request["max_tokens"];
@@ -417,6 +436,12 @@ function finishReasonToStatus(finishReason: unknown): string {
   const reason = asString(finishReason);
   if (reason === "length" || reason === "max_tokens") return "incomplete";
   return "completed";
+}
+
+/** Public reasoning summary parts. Empty when there is no summary text. */
+function summaryPartsForText(text: string): Array<{ type: "summary_text"; text: string }> {
+  if (text.length === 0) return [];
+  return [{ type: "summary_text", text }];
 }
 
 export function chatResponseToResponses(
@@ -461,7 +486,7 @@ export function chatResponseToResponses(
       type: "reasoning",
       id: newId("rsn"),
       status: status === "incomplete" ? "incomplete" : "completed",
-      summary: [],
+      summary: summaryPartsForText(reasoning),
       content: [{ type: "reasoning_text", text: reasoning }],
     });
   }
@@ -762,6 +787,12 @@ function emitReasoningDelta(
     content_index: 0,
     delta,
   }, out);
+  pushEvent(state, "response.reasoning_summary_text.delta", {
+    item_id: state.reasoningItemId,
+    output_index: state.outputIndex,
+    summary_index: 0,
+    delta,
+  }, out);
 }
 
 function emitTextDelta(
@@ -1056,7 +1087,7 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
         type: "reasoning",
         id: state.reasoningItemId,
         status: "completed",
-        summary: [],
+        summary: summaryPartsForText(state.reasoningText),
         content: [{ type: "reasoning_text", text: state.reasoningText }],
       },
     }, out);
@@ -1141,7 +1172,7 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
       type: "reasoning",
       id: state.reasoningItemId,
       status: status === "incomplete" ? "incomplete" : "completed",
-      summary: [],
+      summary: summaryPartsForText(state.reasoningText),
       content: [{ type: "reasoning_text", text: state.reasoningText }],
     });
   }

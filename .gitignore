@@ -67,3 +67,8 @@ deploy/bluegreen-state.env
 # Keep these tracked (negations):
 !config/providers/.gitkeep
 !config/models/.gitkeep
+# Prism Astra ships as a sample provider + effort-variant models
+!config/providers/prism-astra.json
+!config/models/gpt-6-astra.json
+!config/models/gpt-6-astra-*.json
+backups/

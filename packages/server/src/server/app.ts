@@ -9,6 +9,7 @@ import { createAnthropicRoutes } from "./routes/anthropic.ts";
 import { createAudioRoutes } from "./routes/audio.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createOpenAIRoutes } from "./routes/openai.ts";
+import { createPrismWorkerRoutes } from "./routes/prism-worker.ts";
 import { createStaticUIRoutes } from "./routes/static-ui.ts";
 import { isDraining } from "./lifecycle.ts";
 
@@ -43,6 +44,7 @@ export function createApp(): Hono {
   app.route("/", createAudioRoutes());
   app.route("/", createAccountRoutes());
   app.route("/", createAdminRoutes());
+  app.route("/", createPrismWorkerRoutes());
   // Mounted last: serves the admin UI for every non-API path, including `/`.
   app.route("/", createStaticUIRoutes());
 

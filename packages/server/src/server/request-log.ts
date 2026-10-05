@@ -1,3 +1,4 @@
+import { estimateRequestTokens as estimateContextTokens } from "../observability/context-estimate.ts";
 import { parsePositiveInt as parseOptionalPositiveInt } from "../shared/utils.ts";
 import { requestLogRingBuffer, type RequestLogRecord } from "../observability/ring-buffer.ts";
 import { recordCacheMatch, type CacheMatchResult } from "../observability/cache-matcher.ts";
@@ -313,10 +314,8 @@ export function requestLogCount(): number {
 }
 
 export function estimateRequestTokens(input: unknown): number | undefined {
-  const charCount = countChars(input, new Set());
-  if (charCount === 0) return undefined;
-  // A cheap, content-free approximation. It stores only the count, never text.
-  return Math.max(1, Math.ceil(charCount / 4));
+  // Same full-body estimator Prism reports as usage.prompt_tokens.
+  return estimateContextTokens(input);
 }
 
 export function resetRequestLogForTests(): void {
@@ -419,24 +418,6 @@ function persistRequestMetric(record: RequestLogRecord): void {
       err: err instanceof Error ? err.message : String(err),
     });
   }
-}
-
-function countChars(value: unknown, seen: Set<object>): number {
-  if (typeof value === "string") return value.length;
-  if (typeof value === "number" || typeof value === "boolean" || value === null) {
-    return String(value).length;
-  }
-  if (typeof value !== "object" || value === undefined) return 0;
-  if (seen.has(value)) return 0;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.reduce((sum, item) => sum + countChars(item, seen) + 4, 0);
-  }
-  let total = 0;
-  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    total += key.length + countChars(nested, seen) + 2;
-  }
-  return total;
 }
 
 function pruneStaleInflight(): void {

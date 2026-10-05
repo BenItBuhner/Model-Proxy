@@ -119,6 +119,64 @@ export function extractAssistantText(envelope: unknown): string {
   return "";
 }
 
+function textFromSummaryPart(part: unknown): string | undefined {
+  if (typeof part === "string") return part.length > 0 ? part : undefined;
+  if (!isRecord(part)) return undefined;
+  // Encrypted chain-of-thought is not a client-visible summary.
+  const type = part["type"];
+  if (type === "encrypted_content" || type === "reasoning_text") return undefined;
+  if (typeof part["encrypted_content"] === "string" && typeof part["text"] !== "string") return undefined;
+  if (typeof part["text"] !== "string" || part["text"].length === 0) return undefined;
+  if (type !== undefined && type !== "summary_text" && type !== "summary" && type !== "text") return undefined;
+  return part["text"];
+}
+
+/**
+ * Summary strings from Prism `reasoning` output items (`summary_text`, or any
+ * equivalent text on the summary). Items that only carry `encrypted_content`
+ * are ignored — raw chain-of-thought is not forwarded.
+ * When the completed output has no summary, falls back to
+ * `codex_live_progress.reasoningSummaries` already present on this envelope.
+ * That does not change the poll loop.
+ */
+export function extractReasoningSummaries(envelope: unknown): string[] {
+  const parts: string[] = [];
+  const push = (text: string | undefined): void => {
+    if (text !== undefined && text.length > 0) parts.push(text);
+  };
+  for (const item of extractOutputItems(envelope)) {
+    if (!isRecord(item) || item["type"] !== "reasoning") continue;
+    const summary = item["summary"];
+    if (typeof summary === "string") {
+      push(summary);
+      continue;
+    }
+    if (Array.isArray(summary)) {
+      for (const part of summary) push(textFromSummaryPart(part));
+    }
+  }
+  if (parts.length > 0) return parts;
+
+  if (!isRecord(envelope)) return parts;
+  let progress: unknown = envelope["codex_live_progress"];
+  if (!isRecord(progress) && isRecord(envelope["response"])) {
+    progress = envelope["response"]["codex_live_progress"];
+  }
+  if (!isRecord(progress)) return parts;
+  const raw = progress["reasoningSummaries"] ?? progress["reasoning_summaries"];
+  if (!Array.isArray(raw)) return parts;
+  for (const entry of raw) {
+    if (typeof entry === "string") push(entry);
+    else if (isRecord(entry) && typeof entry["text"] === "string") push(entry["text"]);
+  }
+  return parts;
+}
+
+/** Joined reasoning summary for `reasoning` / `reasoning_content`. */
+export function extractReasoningSummary(envelope: unknown): string {
+  return extractReasoningSummaries(envelope).join("\n\n");
+}
+
 /** Native `function_call` output items as `{call_id,name,arguments}`. */
 export function extractFunctionCalls(envelope: unknown): PrismFunctionCall[] {
   const calls: PrismFunctionCall[] = [];
@@ -255,7 +313,7 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
       "prism_usage_limited",
     );
   }
-  // Model allowlist / unsupported: must NOT fall through to transient classifier.
+    // Model allowlist / unsupported: must NOT fall through to transient classifier.
   if (
     code === "prism_unsupported_model" ||
     /unsupported assistant model/i.test(message) ||
@@ -278,6 +336,7 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
       "prism_backend_400",
     );
   }
+
   if (status === 401 || status === 403 || /\b40[13]\b|unauthori[sz]ed|session expired|prism_session_expired/.test(haystack)) {
     const limited = /limit AI use|temporarily/i.test(message) || /limit AI use|temporarily/i.test(haystack);
     const detail =

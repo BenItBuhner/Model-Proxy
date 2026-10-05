@@ -13,6 +13,7 @@
  * a bounded number of repair turns before the request fails closed.
  */
 
+import { estimateContextUsage, estimateTokensFromText, XHIGH_REASONING_RESERVE_PER_TURN } from "../../observability/context-estimate.ts";
 import { createLogger } from "../../observability/logger.ts";
 import { substituteEnvVars } from "../../shared/utils.ts";
 import { AbstractProvider, type OpenAICallArgs, type ProviderCallContext } from "../base.ts";
@@ -36,6 +37,7 @@ import {
 import {
   extractAllFunctionCalls,
   extractAssistantText,
+  extractReasoningSummary,
   interpretWorkerResult,
   PrismError,
   type InterpretedWorkerResult,
@@ -236,16 +238,18 @@ export function resolveReasoningEffort(
 }
 
 /**
- * Prism silently falls back to `low` for any effort outside a model's real
- * vocabulary (verified live: Sol/Terra accept low|medium|high|xhigh; `max`,
- * `minimal`, `none` and garbage all run as `low`). Clamp the requested effort
- * to the nearest value the model actually supports so `-max` on a Sol/Terra
- * id means "the most reasoning available" instead of the least:
- *   - already supported → unchanged
- *   - known effort above/below the supported range → nearest supported bound
- *   - known effort between supported values → next lower supported value
- *   - unknown vocabulary → the provider default when supported, else lowest
- * An empty/undefined `supported` list disables clamping (pass-through).
+ * Prism silently falls back to `low` for any effort outside the page
+ * allowlist. The live page bundle (2026-10-03) only accepts
+ * low|medium|high|xhigh. Client `max` sent as metadata.reasoning_effort is
+ * echoed as turn_state.reasoning_effort `low` (gpt-6.1-sol). xhigh is the
+ * highest effort Prism actually applies, so `max` is never put on the wire:
+ * it clamps to xhigh, or to the nearest lower supported effort when xhigh
+ * is not in the model list.
+ *   - already supported -> unchanged (max is not an applied effort)
+ *   - known effort above/below the supported range -> nearest supported bound
+ *   - known effort between supported values -> next lower supported value
+ *   - unknown vocabulary -> the provider default when supported, else lowest
+ * An empty/undefined supported list passes through, except max -> xhigh.
  */
 export function clampEffortToSupported(
   effort: string,
@@ -253,8 +257,14 @@ export function clampEffortToSupported(
   fallback: string,
 ): { applied: string; clamped: boolean } {
   const normalized = normalizeEffort(effort) ?? DEFAULT_PRISM_REASONING_EFFORT;
-  const allowed = (supported ?? []).map((value) => normalizeEffort(value)).filter((v): v is string => v !== undefined);
-  if (allowed.length === 0 || allowed.includes(normalized)) return { applied: normalized, clamped: false };
+  const listed = (supported ?? []).map((value) => normalizeEffort(value)).filter((v): v is string => v !== undefined);
+  // "max" is not in the Prism page allowlist; the API rewrites it to low.
+  const allowed = listed.filter((value) => value !== "max");
+  if (allowed.length === 0) {
+    if (normalized === "max") return { applied: "xhigh", clamped: true };
+    return { applied: normalized, clamped: false };
+  }
+  if (allowed.includes(normalized)) return { applied: normalized, clamped: false };
   const order = PRISM_REASONING_EFFORTS as readonly string[];
   const rank = order.indexOf(normalized);
   const ranked = allowed
@@ -454,14 +464,12 @@ export function resumeFallbackWorthwhile(error: PrismError): boolean {
   return true;
 }
 
-function estimateTokensFromChars(chars: number): number {
-  return Math.max(0, Math.ceil(chars / 4));
-}
-
 const toolChoiceNote = toolChoiceReminderNote;
 
 interface TurnReading {
   text: string;
+  /** Prism summary text only. Empty when the turn had no summary. */
+  reasoning: string;
   nativeCalls: PrismFunctionCall[];
   requestId: string | undefined;
   conversationId: string | undefined;
@@ -492,6 +500,7 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
     const completedSnapshot = payloadObj?.["codexListenSnapshot"];
     return {
       text: extractAssistantText(envelope),
+      reasoning: extractReasoningSummary(envelope),
       nativeCalls: extractAllFunctionCalls(envelope),
       requestId: typeof envelope["request_id"] === "string" ? envelope["request_id"] : undefined,
       conversationId:
@@ -511,6 +520,8 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
   const first = isRecord(choices[0]) ? choices[0] : {};
   const message = isRecord(first["message"]) ? first["message"] : {};
   const text = contentToText(message["content"]);
+  const reasoningRaw = message["reasoning_content"] ?? message["reasoning"];
+  const reasoning = typeof reasoningRaw === "string" ? reasoningRaw : "";
   const nativeCalls: PrismFunctionCall[] = [];
   const rawCalls = Array.isArray(message["tool_calls"]) ? message["tool_calls"] : [];
   for (const raw of rawCalls) {
@@ -536,6 +547,7 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
   }
   return {
     text,
+    reasoning,
     nativeCalls,
     requestId: undefined,
     conversationId: undefined,
@@ -796,7 +808,9 @@ export class PrismAstraProvider extends AbstractProvider {
     /** True when THIS attempt carries the continuity ledger (resume deltas only). */
     let ledgerSentThisTurn = plan !== undefined && continuityLedger !== undefined;
     const metadata = this.buildMetadata(prismModel, effort, { clientTools: clientToolsMode });
-    const promptChars = JSON.stringify(plan ? deltaItems : items).length;
+    // OpenCode treats usage.prompt_tokens as the whole history. Count the full
+    // client body (same estimator as the route skip), never the resume delta.
+    const contextUsage = estimateContextUsage(args);
     if (plan) {
       log.info("prism continuity restored", {
         provider: this.providerName,
@@ -1000,7 +1014,7 @@ export class PrismAstraProvider extends AbstractProvider {
         systemSent: systemSentThisTurn,
         systemReanchorReason,
         ledgerSent: ledgerSentThisTurn,
-        promptChars,
+        promptTokens: contextUsage.promptTokens,
         inputBytes: wireBytes,
         transcriptCompacted: fitted.report.compacted,
         startedAt,
@@ -1015,7 +1029,7 @@ export class PrismAstraProvider extends AbstractProvider {
         if (cleanTurn && continuity) {
           rememberContinuity({ fingerprint: assistantContentFingerprint(reading.text) }, continuity);
         }
-        return this.completion(args.model, { content: reading.text, toolCalls: [], finishReason: "stop" }, {
+        return this.completion(args.model, { content: reading.text, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning }, {
           ...base,
           toolMode,
           source: reading.text.length > 0 ? "text" : "empty",
@@ -1035,7 +1049,7 @@ export class PrismAstraProvider extends AbstractProvider {
         }
         return this.completion(
           args.model,
-          { content: null, toolCalls: classification.calls, finishReason: "tool_calls" },
+          { content: null, toolCalls: classification.calls, finishReason: "tool_calls", reasoning: reading.reasoning },
           { ...base, toolMode, source: classification.source },
         );
       }
@@ -1045,7 +1059,7 @@ export class PrismAstraProvider extends AbstractProvider {
         }
         return this.completion(
           args.model,
-          { content: classification.content, toolCalls: [], finishReason: "stop" },
+          { content: classification.content, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning },
           { ...base, toolMode, source: classification.source },
         );
       }
@@ -1092,7 +1106,7 @@ export class PrismAstraProvider extends AbstractProvider {
             }
             return this.completion(
               args.model,
-              { content: softened.content, toolCalls: [], finishReason: "stop" },
+              { content: softened.content, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning },
               { ...base, toolMode, source: softened.source },
             );
           }
@@ -1109,7 +1123,7 @@ export class PrismAstraProvider extends AbstractProvider {
             }
             return this.completion(
               args.model,
-              { content: null, toolCalls: softened.calls, finishReason: "tool_calls" },
+              { content: null, toolCalls: softened.calls, finishReason: "tool_calls", reasoning: reading.reasoning },
               { ...base, toolMode, source: softened.source },
             );
           }
@@ -1197,7 +1211,7 @@ export class PrismAstraProvider extends AbstractProvider {
 
   private completion(
     model: string,
-    body: { content: string | null; toolCalls: ClientToolCall[]; finishReason: "stop" | "tool_calls" },
+    body: { content: string | null; toolCalls: ClientToolCall[]; finishReason: "stop" | "tool_calls"; reasoning?: string },
     meta: {
       jobId: string;
       attempt: number;
@@ -1217,7 +1231,7 @@ export class PrismAstraProvider extends AbstractProvider {
       systemReanchorReason?: string;
       /** True when this turn's wire carried the continuity ledger. */
       ledgerSent?: boolean;
-      promptChars: number;
+      promptTokens: number;
       /** Serialized wire input actually sent to Prism (UTF-8 bytes). */
       inputBytes?: number;
       /** True when the transcript was trimmed to the transport budget. */
@@ -1236,6 +1250,10 @@ export class PrismAstraProvider extends AbstractProvider {
       role: "assistant",
       content: body.content !== null && body.content.length > 0 ? body.content : null,
     };
+    if (typeof body.reasoning === "string" && body.reasoning.length > 0) {
+      message["reasoning_content"] = body.reasoning;
+      message["reasoning"] = body.reasoning;
+    }
     if (body.toolCalls.length > 0) {
       message["tool_calls"] = body.toolCalls.map((call) => ({
         id: call.id,
@@ -1243,10 +1261,18 @@ export class PrismAstraProvider extends AbstractProvider {
         function: { name: call.name, arguments: call.arguments },
       }));
     }
-    const completionChars =
-      (body.content?.length ?? 0) + body.toolCalls.reduce((sum, call) => sum + call.name.length + call.arguments.length, 0);
-    const promptTokens = estimateTokensFromChars(meta.promptChars);
-    const completionTokens = estimateTokensFromChars(completionChars);
+    const completionText = [
+      body.content ?? "",
+      body.reasoning ?? "",
+      ...body.toolCalls.flatMap((call) => [call.name, call.arguments]),
+    ].join("");
+    const outputTokens = estimateTokensFromText(completionText);
+    // This turn's xhigh reasoning is not in the request body yet, so the
+    // 25000 reserve is added only to completion_tokens. Historical assistant
+    // turns are not folded into prompt_tokens.
+    const reasoningTokens = meta.effortSent === "xhigh" ? XHIGH_REASONING_RESERVE_PER_TURN : 0;
+    const promptTokens = meta.promptTokens;
+    const completionTokens = outputTokens + reasoningTokens;
     log.info("prism turn completed", {
       provider: this.providerName,
       jobId: meta.jobId,
@@ -1278,6 +1304,9 @@ export class PrismAstraProvider extends AbstractProvider {
         completion_tokens: completionTokens,
         total_tokens: promptTokens + completionTokens,
         estimated: true,
+        ...(reasoningTokens > 0
+          ? { completion_tokens_details: { reasoning_tokens: reasoningTokens } }
+          : {}),
       },
       prism: {
         job_id: meta.jobId,
@@ -1342,6 +1371,8 @@ export function* synthesizeChatCompletionStream(
   const first = isRecord(choices[0]) ? choices[0] : {};
   const message = isRecord(first["message"]) ? first["message"] : {};
   const content = typeof message["content"] === "string" ? message["content"] : "";
+  const reasoningRaw = message["reasoning_content"] ?? message["reasoning"];
+  const reasoning = typeof reasoningRaw === "string" ? reasoningRaw : "";
   const toolCalls = Array.isArray(message["tool_calls"]) ? message["tool_calls"] : [];
   const finishReason = typeof first["finish_reason"] === "string" ? first["finish_reason"] : "stop";
 
@@ -1355,6 +1386,10 @@ export function* synthesizeChatCompletionStream(
     })}\n\n`;
 
   yield chunk({ role: "assistant", content: "" });
+  for (let offset = 0; offset < reasoning.length; offset += SSE_CONTENT_PIECE_CHARS) {
+    const piece = reasoning.slice(offset, offset + SSE_CONTENT_PIECE_CHARS);
+    yield chunk({ reasoning_content: piece, reasoning: piece });
+  }
   for (let offset = 0; offset < content.length; offset += SSE_CONTENT_PIECE_CHARS) {
     yield chunk({ content: content.slice(offset, offset + SSE_CONTENT_PIECE_CHARS) });
   }

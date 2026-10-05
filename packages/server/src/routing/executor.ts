@@ -32,7 +32,7 @@ import {
 } from "../providers/errors.ts";
 import { providerRegistry } from "../providers/registry.ts";
 import { isObject } from "../shared/utils.ts";
-import { asReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
+import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/routing.ts";
 
 const log = createLogger("routing.executor");
@@ -96,6 +96,14 @@ function openaiArgsFromRequest(
     chat_template_kwargs: request["chat_template_kwargs"] as
       | Record<string, unknown>
       | undefined,
+    // Prism (OpenAI Prism / Codex) conversation continuity. Clients that
+    // round-trip the `prism` block (or the flat ids) from a previous
+    // completion resume the SAME upstream conversation instead of replaying
+    // the whole transcript into a fresh one. Ignored by every other provider.
+    ...(request["prism"] !== undefined ? { prism: request["prism"] } : {}),
+    ...(request["conversation_id"] !== undefined ? { conversation_id: request["conversation_id"] } : {}),
+    ...(request["previous_response_id"] !== undefined ? { previous_response_id: request["previous_response_id"] } : {}),
+    ...(request["codex_listen_snapshot"] !== undefined ? { codex_listen_snapshot: request["codex_listen_snapshot"] } : {}),
   };
 }
 
@@ -197,10 +205,12 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (request["response_format"] !== undefined) responses["text"] = { format: request["response_format"] };
   // The Responses API only understands `effort`/`summary` inside `reasoning`;
   // forwarding chat-style objects verbatim (e.g. OpenRouter's `max_tokens`)
-  // would 400 upstream, so whitelist the known keys.
+  // would 400 upstream, so whitelist the known keys. Effort is an opaque
+  // string (including xhigh/max), matching Chat Completions.
   const reasoningObject = isObject(request["reasoning"]) ? request["reasoning"] : undefined;
   const reasoningEffort =
-    asReasoningEffort(reasoningObject?.["effort"]) ?? asReasoningEffort(request["reasoning_effort"]);
+    forwardedReasoningEffort(reasoningObject?.["effort"]) ??
+    forwardedReasoningEffort(request["reasoning_effort"]);
   const reasoningSummary =
     typeof reasoningObject?.["summary"] === "string" ? reasoningObject["summary"] : undefined;
   if (reasoningEffort !== undefined || reasoningSummary !== undefined) {
@@ -284,13 +294,35 @@ function responseParallelToolCalls(request: Record<string, unknown> | undefined)
 function responsesToOpenaiResponse(response: Record<string, unknown>, modelName: string): Record<string, unknown> {
   const output = Array.isArray(response["output"]) ? response["output"] : [];
   const textParts: string[] = [];
+  const reasoningParts: string[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
 
   for (const item of output) {
     if (typeof item !== "object" || item === null) continue;
     const obj = item as Record<string, unknown>;
 
-    if (obj["type"] === "message") {
+    if (obj["type"] === "reasoning") {
+      const bits: string[] = [];
+      const summary = obj["summary"];
+      if (Array.isArray(summary)) {
+        for (const part of summary) {
+          if (typeof part !== "object" || part === null) continue;
+          const summaryPart = part as Record<string, unknown>;
+          if (summaryPart["type"] === "encrypted_content" || summaryPart["type"] === "reasoning_text") continue;
+          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0) bits.push(summaryPart["text"]);
+        }
+      }
+      if (bits.length === 0 && Array.isArray(obj["content"])) {
+        for (const part of obj["content"]) {
+          if (typeof part !== "object" || part === null) continue;
+          const contentPart = part as Record<string, unknown>;
+          if (contentPart["type"] === "reasoning_text" && typeof contentPart["text"] === "string" && contentPart["text"].length > 0) {
+            bits.push(contentPart["text"]);
+          }
+        }
+      }
+      reasoningParts.push(...bits);
+    } else if (obj["type"] === "message") {
       const content = obj["content"];
       if (Array.isArray(content)) {
         for (const part of content) {
@@ -327,6 +359,12 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
         message: {
           role: "assistant",
           content: textParts.join("") || null,
+          ...(reasoningParts.length > 0
+            ? {
+                reasoning_content: reasoningParts.join("\n\n"),
+                reasoning: reasoningParts.join("\n\n"),
+              }
+            : {}),
           ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
         },
         finish_reason: response["status"] === "incomplete" ? "length" : "stop",

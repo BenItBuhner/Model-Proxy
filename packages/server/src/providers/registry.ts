@@ -7,6 +7,7 @@ import { CodexProvider } from "./codex-provider.ts";
 import { GeminiOpenAIProvider } from "./gemini-provider.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 import { OpenCodeProvider } from "./opencode-provider.ts";
+import { PrismAstraProvider } from "./prism/prism-astra-provider.ts";
 import { SuperGrokProvider } from "./supergrok-provider.ts";
 
 type ProviderFactory = () => BaseProvider;
@@ -24,6 +25,7 @@ const typeFactories: Record<ProviderType, (name: string) => BaseProvider> = {
   opencode: (name) => new OpenCodeProvider(name),
   codex: (name) => new CodexProvider(name),
   supergrok: (name) => new SuperGrokProvider(name),
+  "prism-astra": (name) => new PrismAstraProvider(name),
 };
 
 /** Well-known names keep their specialty adapters when `type` is omitted. */
@@ -33,6 +35,7 @@ const inferredTypeByName: Record<string, ProviderType> = {
   opencode: "opencode",
   codex: "codex",
   supergrok: "supergrok",
+  "prism-astra": "prism-astra",
 };
 
 const customFactories = new Map<string, ProviderFactory>();

@@ -113,6 +113,7 @@ export const ProviderTypeSchema = z.enum([
   "opencode",
   "codex",
   "supergrok",
+  "prism-astra",
 ]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
@@ -129,6 +130,12 @@ export const ProviderConfigSchema = z
     request_config: RequestConfigSchema.default({}),
     rate_limiting: RateLimitingSchema.default({}),
     models: z.record(z.unknown()).default({}),
+    /**
+     * Set to `false` for upstreams that have no `GET /v1/models` (browser
+     * session transports, job brokers). Context windows then come from
+     * `models.<id>.context_length` or the route/model config.
+     */
+    model_discovery: z.boolean().optional(),
     default_pricing: PricingConfigSchema.optional(),
     error_handling: z.record(ErrorActionSchema).default({}),
     proxy_support: z

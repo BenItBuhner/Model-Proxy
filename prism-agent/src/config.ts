@@ -32,10 +32,38 @@ export interface AgentConfig {
   heartbeatMs: number;
   /** Re-check the Prism session at least this often (ms). */
   sessionCheckMs: number;
-  /** Proactively refresh the sandbox at least this often (ms). */
+  /**
+   * Re-provision the sandbox once it has been IDLE (no provision, no
+   * completed turn) this long (ms). Live Prism expires idle sandboxes after
+   * ~10 min; refreshing before that removes the 502 + re-provision tax from
+   * the first request after a quiet period.
+   */
   sandboxRefreshMs: number;
   /** Per-turn wall-clock ceiling if the job carries no deadline (ms). */
   defaultTurnDeadlineMs: number;
+  /** Hard cap on one in-page Prism turn regardless of job deadline (ms). */
+  turnCapMs: number;
+  /**
+   * Floor between sandbox provisions (ms). Prevents thrashing Prism when
+   * codex_v2_restore_start flaps — rapid /api/backend/1/new made launch
+   * failures worse (idleMs≈1.79e12 after lastSandboxAt=0).
+   */
+  minProvisionIntervalMs: number;
+  /** Max wait for GET {sandbox}/codex/healthz after provision (ms). */
+  codexHealthzTimeoutMs: number;
+  /**
+   * Turn bodies at/above this many UTF-8 bytes that fail with "Failed to
+   * launch Codex in sandbox" are reported as `prism_request_too_large` (413,
+   * request-class: no retry, no re-provision, no quarantine). Live crixet
+   * cliff ≈128 KB (2026-09-18); Model-Proxy compacts transcripts well below it.
+   */
+  payloadLimitBytes: number;
+  /**
+   * Optional Chromium remote-debugging port bound to 127.0.0.1 so an
+   * operator can `connectOverCDP` into the agent's OWN signed-in context
+   * (inspect Prism API responses without cloning cookies). 0 = disabled.
+   */
+  debugCdpPort: number;
 }
 
 function envStr(name: string, fallback = ""): string {
@@ -80,8 +108,13 @@ export function loadConfig(): AgentConfig {
     nextWaitMs: envInt("PRISM_AGENT_NEXT_WAIT_MS", 25_000),
     heartbeatMs: envInt("PRISM_AGENT_HEARTBEAT_MS", 10_000),
     sessionCheckMs: envInt("PRISM_AGENT_SESSION_CHECK_MS", 60_000),
-    sandboxRefreshMs: envInt("PRISM_AGENT_SANDBOX_REFRESH_MS", 240_000),
+    sandboxRefreshMs: envInt("PRISM_AGENT_SANDBOX_REFRESH_MS", 300_000),
     defaultTurnDeadlineMs: envInt("PRISM_AGENT_TURN_DEADLINE_MS", 180_000),
+    turnCapMs: envInt("PRISM_AGENT_TURN_CAP_MS", 600_000),
+    minProvisionIntervalMs: envInt("PRISM_AGENT_MIN_PROVISION_INTERVAL_MS", 45_000),
+    codexHealthzTimeoutMs: envInt("PRISM_AGENT_CODEX_HEALTHZ_TIMEOUT_MS", 45_000),
+    payloadLimitBytes: envInt("PRISM_AGENT_PAYLOAD_LIMIT_BYTES", 120_000),
+    debugCdpPort: envInt("PRISM_AGENT_DEBUG_CDP_PORT", 0),
   };
 }
 
@@ -100,5 +133,10 @@ export function describeConfig(cfg: AgentConfig): Record<string, unknown> {
     heartbeatMs: cfg.heartbeatMs,
     sessionCheckMs: cfg.sessionCheckMs,
     sandboxRefreshMs: cfg.sandboxRefreshMs,
+    turnCapMs: cfg.turnCapMs,
+    minProvisionIntervalMs: cfg.minProvisionIntervalMs,
+    codexHealthzTimeoutMs: cfg.codexHealthzTimeoutMs,
+    payloadLimitBytes: cfg.payloadLimitBytes,
+    debugCdpPort: cfg.debugCdpPort || null,
   };
 }

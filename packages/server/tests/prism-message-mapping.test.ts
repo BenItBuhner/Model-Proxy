@@ -5,6 +5,8 @@ import {
   extractAssistantText,
   extractFunctionCalls,
   extractProgressToolCalls,
+  extractReasoningSummaries,
+  extractReasoningSummary,
   innerErrorReason,
   interpretWorkerResult,
   PrismError,
@@ -420,6 +422,59 @@ describe("Prism envelope parsing", () => {
     };
     expect(extractProgressToolCalls(pending)).toHaveLength(2);
     expect(extractAllFunctionCalls(pending).map((call) => call.call_id)).toEqual(["call_x", "call_p"]);
+  });
+
+  test("extracts reasoning summary_text and ignores encrypted-only chain of thought", () => {
+    const withReasoning = {
+      status: "completed",
+      response: {
+        output: [
+          {
+            type: "reasoning",
+            id: "rs_1",
+            summary: [
+              { type: "summary_text", text: "Checked the file list." },
+              { type: "summary_text", text: "Nothing matched." },
+            ],
+            encrypted_content: "ciphertext-not-for-clients",
+          },
+          { type: "reasoning", id: "rs_enc", encrypted_content: "only-secret" },
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "No matches." }] },
+        ],
+      },
+    };
+    expect(extractAssistantText(withReasoning)).toBe("No matches.");
+    expect(extractReasoningSummaries(withReasoning)).toEqual([
+      "Checked the file list.",
+      "Nothing matched.",
+    ]);
+    expect(extractReasoningSummary(withReasoning)).toBe("Checked the file list.\n\nNothing matched.");
+    expect(extractReasoningSummary(withReasoning)).not.toContain("ciphertext");
+    expect(extractReasoningSummary(withReasoning)).not.toContain("only-secret");
+  });
+
+  test("uses end-of-turn reasoningSummaries only when output has no summary text", () => {
+    const envelope = {
+      status: "completed",
+      response: {
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+      },
+      codex_live_progress: {
+        reasoningSummaries: [{ text: "live summary" }, { text: "" }, { encrypted_content: "nope" }],
+      },
+    };
+    expect(extractReasoningSummary(envelope)).toBe("live summary");
+    const both = {
+      status: "completed",
+      response: {
+        output: [
+          { type: "reasoning", summary: [{ type: "summary_text", text: "final summary" }] },
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] },
+        ],
+      },
+      codex_live_progress: { reasoningSummaries: [{ text: "live summary" }] },
+    };
+    expect(extractReasoningSummary(both)).toBe("final summary");
   });
 
   test("falls back to top-level text fields and handles empty envelopes", () => {
