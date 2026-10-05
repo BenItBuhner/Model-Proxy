@@ -27,6 +27,10 @@ export type PrismErrorCode =
   | "prism_transient"
   /** Serialized turn exceeded the crixet transport limit (~128 KB); request-class, never retried. */
   | "prism_request_too_large"
+  /** Prism rejected the assistant model id (allowlist / unsupported). Never retry or substitute. */
+  | "prism_unsupported_model"
+  /** Generic Prism backend 400 that is not a known oversized/transient class. */
+  | "prism_backend_400"
   | "prism_config";
 
 const TRANSIENT_WORKER_ERROR_RE =
@@ -249,6 +253,29 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
       `Prism temporarily limited AI use on this account (429). Wait for the limit to reset and retry; ${message}`,
       429,
       "prism_usage_limited",
+    );
+  }
+  // Model allowlist / unsupported: must NOT fall through to transient classifier.
+  if (
+    code === "prism_unsupported_model" ||
+    /unsupported assistant model/i.test(message) ||
+    /unsupported assistant model/i.test(haystack)
+  ) {
+    return new PrismError(
+      "Prism rejected this model as unsupported (not on the current Prism Codex allowlist). " +
+        "No fallback or substitute model was attempted. Keep the logical model configured; retry when OpenAI restores it. " +
+        `(detail: ${message})`,
+      400,
+      "prism_unsupported_model",
+    );
+  }
+  if (code === "prism_backend_400") {
+    return new PrismError(
+      "Prism rejected the turn with HTTP 400. No alternate model was substituted. " +
+        "If this model was recently removed from Prism allowlist, wait for restore or switch clients to an allowlisted model. " +
+        `(detail: ${message})`,
+      400,
+      "prism_backend_400",
     );
   }
   if (status === 401 || status === 403 || /\b40[13]\b|unauthori[sz]ed|session expired|prism_session_expired/.test(haystack)) {
