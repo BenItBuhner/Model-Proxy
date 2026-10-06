@@ -29,6 +29,9 @@
           "url": "https://prism.openai.com",
           "basis": "Prism browser session; no per-token billing exposed."
         }
+      },
+      "openai_body_defaults": {
+        "reasoning_effort": "xhigh"
       }
     }
   ],

@@ -41,7 +41,7 @@
         "xhigh",
         "max"
       ],
-      "note": "context_length is an assumption (GPT-5.x class); adjust once Prism publishes a figure."
+      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire."
     },
     "gpt-5.6-sol": {
       "context_length": 400000,
@@ -50,7 +50,8 @@
         "medium",
         "high",
         "xhigh"
-      ]
+      ],
+      "note": "Prism page allowlist low|medium|high|xhigh. Client max/none/minimal clamp per clampEffortToSupported."
     },
     "gpt-5.6-terra": {
       "context_length": 400000,
@@ -59,7 +60,8 @@
         "medium",
         "high",
         "xhigh"
-      ]
+      ],
+      "note": "Prism page allowlist low|medium|high|xhigh. Client max/none/minimal clamp per clampEffortToSupported."
     },
     "gpt-6.1-sol": {
       "context_length": 400000,
@@ -70,7 +72,7 @@
         "xhigh",
         "max"
       ],
-      "note": "context_length is an assumption (GPT-6 class); adjust once Prism publishes a figure."
+      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire."
     },
     "gpt-6-luna": {
       "context_length": 400000,
@@ -81,7 +83,7 @@
         "xhigh",
         "max"
       ],
-      "note": "context_length is an assumption (GPT-6 class); adjust once Prism publishes a figure."
+      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire."
     }
   },
   "error_handling": {
