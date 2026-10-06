@@ -23,7 +23,9 @@ import {
   responsesRequestToChat,
   responsesInputItemsForStorage,
   normalizeResponsesResponse,
-  responseFromTerminalResponsesEvent,
+  aggregateResponsesSseEvent,
+  createResponsesSseAggregateState,
+  finalizeAggregatedResponses,
 } from "../../format/responses.ts";
 import {
   getGlobalResponseStore,
@@ -221,7 +223,10 @@ function responsesResponseToChatResponse(
   };
 }
 
-function completedResponseFromSseChunk(chunk: string): Record<string, unknown> | undefined {
+function foldResponsesSseChunk(
+  state: ReturnType<typeof createResponsesSseAggregateState>,
+  chunk: string,
+): void {
   for (const line of chunk.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("data:")) continue;
@@ -229,15 +234,11 @@ function completedResponseFromSseChunk(chunk: string): Record<string, unknown> |
     if (payload.length === 0 || payload === "[DONE]") continue;
     try {
       const parsed = JSON.parse(payload) as Record<string, unknown>;
-      const response = responseFromTerminalResponsesEvent(parsed);
-      if (response !== undefined) {
-        return normalizeResponsesResponse(response);
-      }
+      aggregateResponsesSseEvent(state, parsed);
     } catch {
       // Partial or provider-specific SSE frames are ignored here.
     }
   }
-  return undefined;
 }
 
 function clientRequestedUsageChunks(request: Record<string, unknown>): boolean {
@@ -489,6 +490,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
           }
         };
         let completed: Record<string, unknown> | undefined;
+        const aggregate = createResponsesSseAggregateState();
         const started = performance.now();
         try {
           const generator = fallback.streamWithFallback({
@@ -500,9 +502,12 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
             ...(p !== undefined ? { principal: p } : {}),
           });
           for await (const chunk of generator) {
-            completed = completedResponseFromSseChunk(chunk) ?? completed;
+            foldResponsesSseChunk(aggregate, chunk);
             if (!safeEnqueue(chunk)) break;
             recordRequestProgress({ requestId, streamBytes: Buffer.byteLength(chunk, "utf8"), streamChunkCount: 1 });
+          }
+          if (aggregate.terminal !== undefined) {
+            completed = finalizeAggregatedResponses(aggregate);
           }
           if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
             const chatRequest = responsesRequestToChat(requestDict);

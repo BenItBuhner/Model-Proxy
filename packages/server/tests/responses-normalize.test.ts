@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  aggregateResponsesSseEvent,
+  createResponsesSseAggregateState,
   extractResponsesOutputText,
+  finalizeAggregatedResponses,
   normalizeResponsesResponse,
   responseFromTerminalResponsesEvent,
 } from "../src/format/responses.ts";
@@ -62,5 +65,81 @@ describe("Responses output normalization", () => {
         response: { id: "resp_4" },
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("Responses SSE aggregation", () => {
+  test("rebuilds empty terminal output from output_item.done events", () => {
+    const state = createResponsesSseAggregateState();
+    aggregateResponsesSseEvent(state, {
+      type: "response.output_item.done",
+      output_index: 0,
+      item: { type: "reasoning", summary: [] },
+    });
+    aggregateResponsesSseEvent(state, {
+      type: "response.output_item.done",
+      output_index: 1,
+      item: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Paris" }],
+      },
+    });
+    aggregateResponsesSseEvent(state, {
+      type: "response.output_text.delta",
+      delta: "Par",
+    });
+    aggregateResponsesSseEvent(state, {
+      type: "response.output_text.delta",
+      delta: "is",
+    });
+    // Terminal incomplete with empty output — still rebuild from items.
+    aggregateResponsesSseEvent(state, {
+      type: "response.incomplete",
+      response: {
+        id: "resp_empty",
+        status: "incomplete",
+        output_text: null,
+        output: [],
+        model: "any-responses-model",
+      },
+    });
+    const finalized = finalizeAggregatedResponses(state);
+    expect(Array.isArray(finalized.output) && finalized.output.length).toBe(2);
+    expect(finalized.output_text).toBe("Paris");
+    expect(finalized.model).toBe("any-responses-model");
+  });
+
+  test("prefers non-empty terminal output over collected items", () => {
+    const state = createResponsesSseAggregateState();
+    aggregateResponsesSseEvent(state, {
+      type: "response.output_item.done",
+      output_index: 0,
+      item: {
+        type: "message",
+        content: [{ type: "output_text", text: "from-item" }],
+      },
+    });
+    aggregateResponsesSseEvent(state, {
+      type: "response.completed",
+      response: {
+        id: "resp_ok",
+        status: "completed",
+        output_text: null,
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "from-terminal" }],
+          },
+        ],
+      },
+    });
+    const finalized = finalizeAggregatedResponses(state);
+    expect(finalized.output_text).toBe("from-terminal");
+  });
+
+  test("throws when stream ends without a terminal event", () => {
+    const state = createResponsesSseAggregateState();
+    expect(() => finalizeAggregatedResponses(state)).toThrow(/terminal response event/);
   });
 });

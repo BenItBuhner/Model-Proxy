@@ -1283,3 +1283,88 @@ export function normalizeResponsesResponse(
   }
   return { ...response, output_text: text };
 }
+
+
+/** Mutable state for aggregating a Responses SSE stream into one response. */
+export interface ResponsesSseAggregateState {
+  terminal: Record<string, unknown> | undefined;
+  /** output_index -> completed output item from output_item.done */
+  itemsByIndex: Map<number, Record<string, unknown>>;
+  /** Concatenated response.output_text.delta payloads */
+  textDeltas: string;
+}
+
+export function createResponsesSseAggregateState(): ResponsesSseAggregateState {
+  return {
+    terminal: undefined,
+    itemsByIndex: new Map(),
+    textDeltas: "",
+  };
+}
+
+/**
+ * Fold one parsed Responses SSE `data:` payload into aggregate state.
+ * Collects terminal response objects, completed output items, and text deltas
+ * so callers can rebuild an empty terminal `output` array.
+ */
+export function aggregateResponsesSseEvent(
+  state: ResponsesSseAggregateState,
+  parsed: Record<string, unknown>,
+): void {
+  const type = parsed["type"];
+  if (typeof type !== "string") return;
+
+  const fromTerminal = responseFromTerminalResponsesEvent(parsed);
+  if (fromTerminal !== undefined) {
+    state.terminal = fromTerminal;
+  }
+
+  if (type === "response.output_item.done") {
+    const item = parsed["item"];
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      const indexRaw = parsed["output_index"];
+      const index = typeof indexRaw === "number" ? indexRaw : state.itemsByIndex.size;
+      state.itemsByIndex.set(index, item as Record<string, unknown>);
+    }
+    return;
+  }
+
+  if (type === "response.output_text.delta") {
+    const delta = parsed["delta"];
+    if (typeof delta === "string" && delta.length > 0) {
+      state.textDeltas += delta;
+    }
+  }
+}
+
+/**
+ * Produce the final Responses object from aggregate state.
+ * Prefer the terminal event's `output` when non-empty; otherwise rebuild from
+ * collected output_item.done events. Always fill `output_text` when possible.
+ */
+export function finalizeAggregatedResponses(
+  state: ResponsesSseAggregateState,
+): Record<string, unknown> {
+  if (state.terminal === undefined) {
+    throw new Error("Responses stream ended without a terminal response event");
+  }
+  let response: Record<string, unknown> = { ...state.terminal };
+  const existing = response["output"];
+  const hasOutput = Array.isArray(existing) && existing.length > 0;
+  if (!hasOutput && state.itemsByIndex.size > 0) {
+    const indexes = [...state.itemsByIndex.keys()].sort((a, b) => a - b);
+    response = {
+      ...response,
+      output: indexes.map((i) => state.itemsByIndex.get(i)!),
+    };
+  }
+  const normalized = normalizeResponsesResponse(response);
+  if (
+    (typeof normalized["output_text"] !== "string" || normalized["output_text"].length === 0) &&
+    state.textDeltas.length > 0
+  ) {
+    return { ...normalized, output_text: state.textDeltas };
+  }
+  return normalized;
+}
+

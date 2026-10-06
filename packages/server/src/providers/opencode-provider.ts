@@ -6,8 +6,9 @@ import type {
 import { OpenAIProvider } from "./openai-provider.ts";
 import { buildAuthHeaders } from "./provider-helpers.ts";
 import {
-  normalizeResponsesResponse,
-  responseFromTerminalResponsesEvent,
+  aggregateResponsesSseEvent,
+  createResponsesSseAggregateState,
+  finalizeAggregatedResponses,
 } from "../format/responses.ts";
 
 /**
@@ -406,8 +407,9 @@ export class OpenCodeProvider extends OpenAIProvider {
     const shaped = shapeResponsesArgsForZen(args);
     // Zen free-tier requires stream:true; buffer SSE into the terminal
     // response payload (completed OR incomplete -- budget exhaustion ends as
-    // incomplete).
-    let terminal: Record<string, unknown> | undefined;
+    // incomplete). Also rebuild `output` from streamed item events when the
+    // terminal payload leaves output empty (observed on some gateways).
+    const collected = createResponsesSseAggregateState();
     for await (const frame of super.streamResponses(shaped, ctx)) {
       for (const line of frame.split(/\r?\n/)) {
         const trimmed = line.trim();
@@ -416,10 +418,7 @@ export class OpenCodeProvider extends OpenAIProvider {
         if (payload === "" || payload === "[DONE]") continue;
         try {
           const parsed = JSON.parse(payload) as Record<string, unknown>;
-          const fromEvent = responseFromTerminalResponsesEvent(parsed);
-          if (fromEvent !== undefined) {
-            terminal = fromEvent;
-          }
+          aggregateResponsesSseEvent(collected, parsed);
           // Only treat top-level SSE error events as failures -- nested
           // response.error:null on created/completed payloads is normal.
           if (parsed["type"] === "error") {
@@ -438,12 +437,7 @@ export class OpenCodeProvider extends OpenAIProvider {
         }
       }
     }
-    if (terminal === undefined) {
-      throw new Error(
-        `${this.providerName} Responses stream ended without a terminal response event`,
-      );
-    }
-    return normalizeResponsesResponse(terminal);
+    return finalizeAggregatedResponses(collected);
   }
 
   override async *streamResponses(
