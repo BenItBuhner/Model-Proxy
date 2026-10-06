@@ -178,6 +178,14 @@ export function resolveErrorAction(
     ) {
       return { action: "provider_cooldown", cooldownSeconds: 30 };
     }
+    // OpenRouter "agentic harness" gate on some :free models — not a bad key.
+    if (
+      body.includes("only available on agentic harnesses") ||
+      body.includes("gate free endpoints by agentic harness") ||
+      (body.includes("failed_routing_step") && body.includes("agentic"))
+    ) {
+      return { action: "fallback_no_cooldown" };
+    }
   }
 
   // OpenRouter (and similar) retire :free slugs with a stable 404 message.
