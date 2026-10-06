@@ -187,9 +187,9 @@ export function shapeResponsesArgsForZen(
     tools,
   };
 
-  if (injected && args.tool_choice === undefined && args.tools === undefined) {
-    shaped.tool_choice = "none";
-  }
+  // Responses free models reject tool_choice="none" / required / named;
+  // only "auto" is accepted, so never set tool_choice for sentinel tools.
+  void injected;
 
   return shaped;
 }
