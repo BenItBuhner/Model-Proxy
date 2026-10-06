@@ -5,10 +5,13 @@ import {
   openaiToAnthropicResponse,
 } from "../format/converters.ts";
 import {
+  aggregateResponsesSseEvent,
   anthropicStreamChunkToResponsesEvents,
   chatResponseToResponses,
   chatStreamChunkToResponsesEvents,
+  createResponsesSseAggregateState,
   createResponsesStreamState,
+  finalizeAggregatedResponses,
   finalizeResponsesStream,
   chatToolsToResponsesTools,
   normalizeResponsesResponse,
@@ -804,27 +807,181 @@ export async function* executeStream({
       route,
     );
     const sourceStream = streamProvider(provider, sourceProtocol, converted, route, signal);
-    if (targetProtocol !== "responses" || sourceProtocol === "responses") {
+    const modelName =
+      typeof requestData["model"] === "string" ? (requestData["model"] as string) : route.model;
+
+    // Same-protocol streams pass through unchanged.
+    if (sourceProtocol === targetProtocol) {
       yield* sourceStream;
       return;
     }
 
-    const state = createResponsesStreamState(
-      typeof requestData["model"] === "string" ? requestData["model"] : route.model,
-      undefined,
-      Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
-    );
-    for await (const chunk of sourceStream) {
-      const events = sourceProtocol === "anthropic"
-        ? anthropicStreamChunkToResponsesEvents(chunk, state)
-        : chatStreamChunkToResponsesEvents(chunk, state);
-      for (const event of events) yield event;
+    // Chat/Anthropic upstream -> Responses client.
+    if (targetProtocol === "responses") {
+      const state = createResponsesStreamState(
+        modelName,
+        undefined,
+        Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
+      );
+      for await (const chunk of sourceStream) {
+        const events = sourceProtocol === "anthropic"
+          ? anthropicStreamChunkToResponsesEvents(chunk, state)
+          : chatStreamChunkToResponsesEvents(chunk, state);
+        for (const event of events) yield event;
+      }
+      for (const event of finalizeResponsesStream(state)) yield event;
+      return;
     }
-    for (const event of finalizeResponsesStream(state)) yield event;
+
+    // Responses upstream -> Chat Completions client. Aggregate the Responses
+    // SSE (gateways often leave output_text null / incomplete terminals) then
+    // emit an OpenAI chat.completion.chunk stream. Event-by-event conversion
+    // can be added later; correctness for every responses-routed model first.
+    if (sourceProtocol === "responses" && targetProtocol === "openai") {
+      const aggregate = createResponsesSseAggregateState();
+      for await (const frame of sourceStream) {
+        for (const line of frame.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice("data:".length).trim();
+          if (payload === "" || payload === "[DONE]") continue;
+          try {
+            aggregateResponsesSseEvent(
+              aggregate,
+              JSON.parse(payload) as Record<string, unknown>,
+            );
+          } catch {
+            // ignore partial / non-JSON frames
+          }
+        }
+      }
+      const finalized = finalizeAggregatedResponses(aggregate);
+      const chat = responsesToOpenaiResponse(finalized, modelName);
+      yield* synthesizeChatCompletionStream(chat);
+      return;
+    }
+
+    // Responses -> Anthropic: convert via chat then anthropic response stream.
+    if (sourceProtocol === "responses" && targetProtocol === "anthropic") {
+      const aggregate = createResponsesSseAggregateState();
+      for await (const frame of sourceStream) {
+        for (const line of frame.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice("data:".length).trim();
+          if (payload === "" || payload === "[DONE]") continue;
+          try {
+            aggregateResponsesSseEvent(
+              aggregate,
+              JSON.parse(payload) as Record<string, unknown>,
+            );
+          } catch {
+            // ignore
+          }
+        }
+      }
+      const finalized = finalizeAggregatedResponses(aggregate);
+      const chat = responsesToOpenaiResponse(finalized, modelName);
+      const anthropic = openaiToAnthropicResponse(chat, modelName);
+      yield* synthesizeAnthropicMessageStream(anthropic);
+      return;
+    }
+
+    // Fallback: pass through (should be unreachable for supported pairs).
+    yield* sourceStream;
   } catch (err) {
     if (err instanceof RouteExecutionError) throw err;
     throw wrapExecError(err, route);
   }
+}
+
+
+async function* synthesizeChatCompletionStream(
+  completion: Record<string, unknown>,
+): AsyncGenerator<string, void, unknown> {
+  const model = typeof completion["model"] === "string" ? completion["model"] : "unknown";
+  const id = typeof completion["id"] === "string" ? completion["id"] : `chatcmpl_${Date.now()}`;
+  const created = typeof completion["created"] === "number"
+    ? completion["created"]
+    : Math.floor(Date.now() / 1000);
+  const choices = Array.isArray(completion["choices"]) ? completion["choices"] : [];
+  const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
+  const message = (first["message"] as Record<string, unknown> | undefined) ?? {};
+  const content = typeof message["content"] === "string" ? message["content"] : "";
+  const toolCalls = Array.isArray(message["tool_calls"]) ? message["tool_calls"] : undefined;
+  const finish = typeof first["finish_reason"] === "string" ? first["finish_reason"] : "stop";
+
+  const delta: Record<string, unknown> = { role: "assistant" };
+  if (content.length > 0) delta["content"] = content;
+  if (toolCalls !== undefined) delta["tool_calls"] = toolCalls;
+  if (typeof message["reasoning"] === "string") delta["reasoning"] = message["reasoning"];
+  if (typeof message["reasoning_content"] === "string") {
+    delta["reasoning_content"] = message["reasoning_content"];
+  }
+
+  const chunk: Record<string, unknown> = {
+    id,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta, finish_reason: null }],
+  };
+  yield `data: ${JSON.stringify(chunk)}\n\n`;
+
+  const end: Record<string, unknown> = {
+    id,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta: {}, finish_reason: finish }],
+  };
+  if (typeof completion["usage"] === "object" && completion["usage"] !== null) {
+    end["usage"] = completion["usage"];
+  }
+  yield `data: ${JSON.stringify(end)}\n\n`;
+  yield "data: [DONE]\n\n";
+}
+
+async function* synthesizeAnthropicMessageStream(
+  message: Record<string, unknown>,
+): AsyncGenerator<string, void, unknown> {
+  // Minimal Anthropic SSE: message_start, content deltas, message_stop.
+  const id = typeof message["id"] === "string" ? message["id"] : `msg_${Date.now()}`;
+  const model = typeof message["model"] === "string" ? message["model"] : "unknown";
+  yield `event: message_start\ndata: ${JSON.stringify({
+    type: "message_start",
+    message: { ...message, content: [] },
+  })}\n\n`;
+  const content = Array.isArray(message["content"]) ? message["content"] : [];
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (typeof block !== "object" || block === null) continue;
+    const b = block as Record<string, unknown>;
+    yield `event: content_block_start\ndata: ${JSON.stringify({
+      type: "content_block_start",
+      index: i,
+      content_block: { type: b["type"] ?? "text", text: "" },
+    })}\n\n`;
+    if (typeof b["text"] === "string" && b["text"].length > 0) {
+      yield `event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        index: i,
+        delta: { type: "text_delta", text: b["text"] },
+      })}\n\n`;
+    }
+    yield `event: content_block_stop\ndata: ${JSON.stringify({
+      type: "content_block_stop",
+      index: i,
+    })}\n\n`;
+  }
+  yield `event: message_delta\ndata: ${JSON.stringify({
+    type: "message_delta",
+    delta: { stop_reason: message["stop_reason"] ?? "end_turn" },
+    usage: message["usage"] ?? {},
+  })}\n\n`;
+  yield `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`;
+  void id;
+  void model;
 }
 
 function wrapExecError(err: unknown, route: ResolvedRoute): RouteExecutionError {
