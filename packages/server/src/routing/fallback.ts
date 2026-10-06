@@ -1542,7 +1542,15 @@ export class FallbackRouter {
         willFallback: true,
       });
       errors.push(errorInfo);
+      // 4xx client errors (except 429) are not fixed by rotating egress
+      // proxies — doing so hung OpenCode FreeTierError 403s for ~90s on dead
+      // proxies. Only rotate proxies for transport/5xx and rate-limit cases.
+      const proxyRotatable =
+        errStatus === undefined ||
+        errStatus === 429 ||
+        errStatus >= 500;
       if (
+        proxyRotatable &&
         proxyTracker !== undefined &&
         proxyTracker.totalProxies > 0 &&
         !proxyTracker.exhausted()

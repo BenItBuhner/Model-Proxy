@@ -248,11 +248,19 @@ function buildVerificationProfiles(providers: string[], timeoutMs: number): Prof
       Object.assign(headers, buildAuthHeaders(cfg, key));
     }
     if (provider === "opencode") {
-      const session = crypto.randomUUID();
-      headers["x-opencode-session"] = session;
-      headers["x-opencode-request"] = session;
-      headers["x-opencode-client"] = "model-proxy";
-      headers["User-Agent"] = "model-proxy/2.0.0";
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      const mint = (prefix: string) => {
+        const hex = crypto.getRandomValues(new Uint8Array(6));
+        let id = prefix + Array.from(hex, (b) => b.toString(16).padStart(2, "0")).join("");
+        const rand = crypto.getRandomValues(new Uint8Array(14));
+        for (const b of rand) id += alphabet[b % alphabet.length];
+        return id;
+      };
+      headers["x-opencode-session"] = mint("ses_");
+      headers["x-opencode-request"] = mint("msg_");
+      headers["x-opencode-client"] = "cli";
+      headers["User-Agent"] = "opencode/2.0.22";
+      headers["x-opencode-project"] = "global";
     }
     return {
       provider,
