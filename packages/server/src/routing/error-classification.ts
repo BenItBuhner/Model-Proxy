@@ -155,6 +155,44 @@ export function resolveErrorAction(
     }
   }
 
+  const providerErr =
+    err instanceof ProviderAPIError
+      ? err
+      : err instanceof RouteExecutionError && err.originalError instanceof ProviderAPIError
+        ? err.originalError
+        : undefined;
+  const errBody = (
+    (providerErr?.body ?? (err instanceof Error ? err.message : "")) || ""
+  ).toLowerCase();
+
+  // Cloudflare WAF blocks (Error 1010 / browser_signature_banned) are edge
+  // policy, not bad credentials. Treating them as global_key_failure burns
+  // every key into cooldown and leaves only dead fallbacks.
+  if (status === 403) {
+    const body = errBody;
+    if (
+      body.includes("browser_signature_banned") ||
+      body.includes("error-1010") ||
+      body.includes("error 1010") ||
+      (body.includes("cloudflare_error") && body.includes("access denied"))
+    ) {
+      return { action: "provider_cooldown", cooldownSeconds: 30 };
+    }
+  }
+
+  // OpenRouter (and similar) retire :free slugs with a stable 404 message.
+  // Cycling every key cannot resurrect them — fail this model route once.
+  if (status === 404) {
+    const body = errBody;
+    if (
+      body.includes("unavailable for free") ||
+      body.includes("is not a valid model id") ||
+      body.includes("no endpoints found")
+    ) {
+      return { action: "fallback_no_cooldown" };
+    }
+  }
+
   try {
     const cfg = providerConfigLoader.loadProvider(providerName);
     const handling = cfg.error_handling ?? {};
