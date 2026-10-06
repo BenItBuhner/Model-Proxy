@@ -70,5 +70,8 @@ deploy/bluegreen-state.env
 # Prism Astra ships as a sample provider + effort-variant models
 !config/providers/prism-astra.json
 !config/models/gpt-6-astra.json
-!config/models/gpt-6-astra-*.json
+!config/models/gpt-5.6-sol.json
+!config/models/gpt-5.6-terra.json
+!config/models/gpt-6-luna.json
+!config/models/gpt-6.1-sol.json
 backups/
