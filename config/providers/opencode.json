@@ -15,7 +15,9 @@
     "base_url": "https://opencode.ai/zen/v1",
     "completions": "/chat/completions",
     "streaming": "/chat/completions",
-    "compatible_format": "openai"
+    "compatible_format": "openai",
+    "responses": "/responses",
+    "responses_streaming": "/responses"
   },
   "authentication": {
     "type": "bearer",

@@ -158,11 +158,9 @@ export function shapeOpenAIArgsForZen(args: OpenAICallArgs): OpenAICallArgs {
     tools,
   };
 
-  // When we alone introduced sentinel tools, pin tool_choice to none so the
-  // model does not invent tool calls the client never offered.
-  if (injected && args.tool_choice === undefined && args.tools === undefined) {
-    shaped.tool_choice = "none";
-  }
+  // Official OpenCode leaves tool_choice at auto. Forcing "none" made
+  // reasoning models burn max_tokens on thinking and return empty content.
+  void injected;
 
   return shaped;
 }
@@ -268,6 +266,8 @@ export async function aggregateChatCompletionStream(
       if (typeof src["content"] === "string") content += src["content"];
       if (typeof src["reasoning_content"] === "string") {
         reasoning += src["reasoning_content"];
+      } else if (typeof src["reasoning"] === "string") {
+        reasoning += src["reasoning"];
       }
       if (Array.isArray(src["tool_calls"])) {
         for (const tc of src["tool_calls"]) {

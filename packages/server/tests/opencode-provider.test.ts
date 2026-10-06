@@ -88,7 +88,7 @@ describe("OpenCodeProvider", () => {
       stream: false,
     });
     expect(shaped.stream).toBe(true);
-    expect(shaped.tool_choice).toBe("none");
+    expect(shaped.tool_choice).toBeUndefined();
     const names = (shaped.tools ?? []).map((tool) => {
       const t = tool as { function?: { name?: string }; name?: string };
       return t.function?.name ?? t.name;
