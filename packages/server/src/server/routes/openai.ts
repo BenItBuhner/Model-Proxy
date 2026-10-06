@@ -21,7 +21,7 @@ import {
   finalizeResponsesStream,
   responsesStreamStateToChatResponse,
   responsesRequestToChat,
-  responsesInputItemsForStorage,,
+  responsesInputItemsForStorage,
   normalizeResponsesResponse,
   responseFromTerminalResponsesEvent,
 } from "../../format/responses.ts";
