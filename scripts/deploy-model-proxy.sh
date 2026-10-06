@@ -88,6 +88,12 @@ reverse_proxy proxy-$color:9876 {
 	health_interval 5s
 	health_timeout 8s
 	flush_interval -1
+	transport http {
+		response_header_timeout 15m
+		read_timeout 20m
+		write_timeout 20m
+		dial_timeout 30s
+	}
 }
 EOF
   mv "$tmp" "$ACTIVE_FILE"
