@@ -179,10 +179,23 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
         });
       }
     } else {
+      // OpenCode Zen Responses (and some other Responses backends) reject
+      // plain string message content and hang the stream; wrap strings as
+      // input_text / output_text parts the way the official client does.
+      const raw = m["content"];
+      let content: unknown = raw;
+      if (typeof raw === "string") {
+        content = [
+          {
+            type: role === "assistant" ? "output_text" : "input_text",
+            text: raw,
+          },
+        ];
+      }
       input.push({
         type: "message",
         role,
-        content: m["content"],
+        content,
       });
     }
   }
