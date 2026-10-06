@@ -1225,7 +1225,7 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
 export function extractResponsesOutputText(
   response: Record<string, unknown>,
 ): string {
-  if (typeof response["output_text"] === "string") {
+  if (typeof response["output_text"] === "string" && response["output_text"].length > 0) {
     return response["output_text"];
   }
   const output = Array.isArray(response["output"]) ? response["output"] : [];
@@ -1234,7 +1234,52 @@ export function extractResponsesOutputText(
     if (!isObject(item)) continue;
     if (item["type"] === "message") {
       parts.push(extractTextFromContent(item["content"]));
+      continue;
+    }
+    // Some gateways emit bare output_text items at the top level of `output`.
+    if (item["type"] === "output_text" || item["type"] === "text") {
+      parts.push(asString(item["text"] ?? item["content"] ?? ""));
     }
   }
   return parts.join("");
+}
+
+/** Terminal Responses SSE event types that carry a final `response` object. */
+export const TERMINAL_RESPONSES_SSE_TYPES = new Set([
+  "response.completed",
+  "response.incomplete",
+]);
+
+/**
+ * If `parsed` is a terminal Responses SSE data payload, return its nested
+ * `response` object. Accepts both completed and incomplete -- token-budget
+ * exhaustion ends as incomplete, not completed.
+ */
+export function responseFromTerminalResponsesEvent(
+  parsed: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const type = parsed["type"];
+  if (typeof type !== "string" || !TERMINAL_RESPONSES_SSE_TYPES.has(type)) {
+    return undefined;
+  }
+  const response = parsed["response"];
+  if (typeof response === "object" && response !== null && !Array.isArray(response)) {
+    return response as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+/**
+ * Fill `output_text` from message/content parts when the upstream left it
+ * null/empty (common on OpenAI-compatible Responses gateways).
+ */
+export function normalizeResponsesResponse(
+  response: Record<string, unknown>,
+): Record<string, unknown> {
+  const text = extractResponsesOutputText(response);
+  if (text.length === 0) return response;
+  if (typeof response["output_text"] === "string" && response["output_text"].length > 0) {
+    return response;
+  }
+  return { ...response, output_text: text };
 }

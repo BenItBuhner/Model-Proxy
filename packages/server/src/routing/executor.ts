@@ -341,12 +341,19 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
         for (const part of content) {
           if (typeof part === "object" && part !== null) {
             const p = part as Record<string, unknown>;
-            if (p["type"] === "output_text" && typeof p["text"] === "string") {
+            if (
+              (p["type"] === "output_text" || p["type"] === "text") &&
+              typeof p["text"] === "string"
+            ) {
               textParts.push(p["text"]);
             }
           }
         }
+      } else if (typeof content === "string" && content.length > 0) {
+        textParts.push(content);
       }
+    } else if (obj["type"] === "output_text" || obj["type"] === "text") {
+      if (typeof obj["text"] === "string") textParts.push(obj["text"]);
     } else if (obj["type"] === "function_call") {
       toolCalls.push({
         id: obj["call_id"] ?? obj["id"],
@@ -365,13 +372,17 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
     id: `chatcmpl_${Date.now()}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
-    model: modelName,
+    model: (typeof response["model"] === "string" && response["model"].length > 0
+      ? response["model"]
+      : modelName),
     choices: [
       {
         index: 0,
         message: {
           role: "assistant",
-          content: textParts.join("") || null,
+          content: textParts.join("") ||
+            (typeof response["output_text"] === "string" ? response["output_text"] : null) ||
+            null,
           ...(reasoningParts.length > 0
             ? {
                 reasoning_content: reasoningParts.join("\n\n"),

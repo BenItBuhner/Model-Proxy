@@ -5,6 +5,10 @@ import type {
 } from "./base.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 import { buildAuthHeaders } from "./provider-helpers.ts";
+import {
+  normalizeResponsesResponse,
+  responseFromTerminalResponsesEvent,
+} from "../format/responses.ts";
 
 /**
  * Match the installed OpenCode CLI major.minor.patch. Zen free-tier rejects
@@ -400,8 +404,10 @@ export class OpenCodeProvider extends OpenAIProvider {
     ctx: ProviderCallContext,
   ): Promise<Record<string, unknown>> {
     const shaped = shapeResponsesArgsForZen(args);
-    // Buffer the forced SSE stream into the final response.completed payload.
-    let completed: Record<string, unknown> | undefined;
+    // Zen free-tier requires stream:true; buffer SSE into the terminal
+    // response payload (completed OR incomplete -- budget exhaustion ends as
+    // incomplete).
+    let terminal: Record<string, unknown> | undefined;
     for await (const frame of super.streamResponses(shaped, ctx)) {
       for (const line of frame.split(/\r?\n/)) {
         const trimmed = line.trim();
@@ -410,16 +416,13 @@ export class OpenCodeProvider extends OpenAIProvider {
         if (payload === "" || payload === "[DONE]") continue;
         try {
           const parsed = JSON.parse(payload) as Record<string, unknown>;
-          if (parsed["type"] === "response.completed") {
-            const response = parsed["response"];
-            if (typeof response === "object" && response !== null) {
-              completed = response as Record<string, unknown>;
-            }
+          const fromEvent = responseFromTerminalResponsesEvent(parsed);
+          if (fromEvent !== undefined) {
+            terminal = fromEvent;
           }
-          if (
-            parsed["type"] === "error" ||
-            (typeof parsed["error"] === "object" && parsed["error"] !== null)
-          ) {
+          // Only treat top-level SSE error events as failures -- nested
+          // response.error:null on created/completed payloads is normal.
+          if (parsed["type"] === "error") {
             const errObj =
               (parsed["error"] as Record<string, unknown> | undefined) ??
               parsed;
@@ -435,12 +438,12 @@ export class OpenCodeProvider extends OpenAIProvider {
         }
       }
     }
-    if (completed === undefined) {
+    if (terminal === undefined) {
       throw new Error(
-        `${this.providerName} Responses stream ended without response.completed`,
+        `${this.providerName} Responses stream ended without a terminal response event`,
       );
     }
-    return completed;
+    return normalizeResponsesResponse(terminal);
   }
 
   override async *streamResponses(

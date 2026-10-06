@@ -21,7 +21,9 @@ import {
   finalizeResponsesStream,
   responsesStreamStateToChatResponse,
   responsesRequestToChat,
-  responsesInputItemsForStorage,
+  responsesInputItemsForStorage,,
+  normalizeResponsesResponse,
+  responseFromTerminalResponsesEvent,
 } from "../../format/responses.ts";
 import {
   getGlobalResponseStore,
@@ -157,8 +159,9 @@ function buildStoredMessages(
 function responsesResponseToChatResponse(
   response: Record<string, unknown>,
 ): Record<string, unknown> {
-  const output = Array.isArray(response["output"]) ? response["output"] : [];
-  const content: Array<Record<string, unknown>> = [];
+  const normalized = normalizeResponsesResponse(response);
+  const output = Array.isArray(normalized["output"]) ? normalized["output"] : [];
+  const textParts: string[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
   for (const raw of output) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
@@ -167,10 +170,15 @@ function responsesResponseToChatResponse(
       for (const rawPart of item["content"] as unknown[]) {
         if (typeof rawPart !== "object" || rawPart === null || Array.isArray(rawPart)) continue;
         const part = rawPart as Record<string, unknown>;
-        if (part["type"] === "output_text" && typeof part["text"] === "string") {
-          content.push({ type: "text", text: part["text"] });
+        if (
+          (part["type"] === "output_text" || part["type"] === "text") &&
+          typeof part["text"] === "string"
+        ) {
+          textParts.push(part["text"]);
         }
       }
+    } else if (item["type"] === "output_text" || item["type"] === "text") {
+      if (typeof item["text"] === "string") textParts.push(item["text"]);
     } else if (item["type"] === "function_call") {
       toolCalls.push({
         id: item["call_id"] ?? item["id"],
@@ -182,21 +190,26 @@ function responsesResponseToChatResponse(
       });
     }
   }
+  // Prefer synthesized output_text when parts were empty but the field was filled.
+  const joined =
+    textParts.join("") ||
+    (typeof normalized["output_text"] === "string" ? normalized["output_text"] : "");
   const message: Record<string, unknown> = {
     role: "assistant",
-    content: content.length > 0 ? content : null,
+    // Chat Completions clients expect a string (or null), not content-part arrays.
+    content: joined.length > 0 ? joined : null,
   };
   if (toolCalls.length > 0) message["tool_calls"] = toolCalls;
-  const usage = response["usage"];
+  const usage = normalized["usage"];
   return {
-    id: typeof response["id"] === "string" ? response["id"] : `chatcmpl_${crypto.randomUUID()}`,
+    id: typeof normalized["id"] === "string" ? normalized["id"] : `chatcmpl_${crypto.randomUUID()}`,
     object: "chat.completion",
-    created: typeof response["created_at"] === "number" ? response["created_at"] : Math.floor(Date.now() / 1000),
-    model: response["model"],
+    created: typeof normalized["created_at"] === "number" ? normalized["created_at"] : Math.floor(Date.now() / 1000),
+    model: normalized["model"],
     choices: [{
       index: 0,
       message,
-      finish_reason: response["status"] === "incomplete" ? "length" : toolCalls.length > 0 ? "tool_calls" : "stop",
+      finish_reason: normalized["status"] === "incomplete" ? "length" : toolCalls.length > 0 ? "tool_calls" : "stop",
     }],
     ...(typeof usage === "object" && usage !== null ? {
       usage: {
@@ -216,11 +229,9 @@ function completedResponseFromSseChunk(chunk: string): Record<string, unknown> |
     if (payload.length === 0 || payload === "[DONE]") continue;
     try {
       const parsed = JSON.parse(payload) as Record<string, unknown>;
-      if (parsed["type"] === "response.completed") {
-        const response = parsed["response"];
-        if (typeof response === "object" && response !== null && !Array.isArray(response)) {
-          return response as Record<string, unknown>;
-        }
+      const response = responseFromTerminalResponsesEvent(parsed);
+      if (response !== undefined) {
+        return normalizeResponsesResponse(response);
       }
     } catch {
       // Partial or provider-specific SSE frames are ignored here.
@@ -590,8 +601,9 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       completionTokens: typeof usage["output_tokens"] === "number" ? usage["output_tokens"] : undefined,
       totalTokens: typeof usage["total_tokens"] === "number" ? usage["total_tokens"] : undefined,
     });
+    const normalized = normalizeResponsesResponse(response);
     emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: Math.round(performance.now() - started) });
-    return c.json(response);
+    return c.json(normalized);
   } catch (err) {
     const resolved =
       err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
