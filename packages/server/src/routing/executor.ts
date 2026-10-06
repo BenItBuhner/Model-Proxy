@@ -10,6 +10,8 @@ import {
   chatStreamChunkToResponsesEvents,
   createResponsesStreamState,
   finalizeResponsesStream,
+  chatToolsToResponsesTools,
+  normalizeResponsesResponse,
   responsesRequestToChat,
 } from "../format/responses.ts";
 import {
@@ -148,6 +150,7 @@ function convertRequest(
   return request;
 }
 
+
 function openaiToResponsesRequest(request: Record<string, unknown>): Record<string, unknown> {
   const messages = Array.isArray(request["messages"]) ? request["messages"] : [];
   const input: Array<Record<string, unknown>> = [];
@@ -237,7 +240,7 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (typeof maxTokens === "number") responses["max_output_tokens"] = maxTokens;
 
   if (Array.isArray(request["tools"])) {
-    responses["tools"] = request["tools"];
+    responses["tools"] = chatToolsToResponsesTools(request["tools"]);
   }
 
   return responses;
@@ -305,7 +308,8 @@ function responseParallelToolCalls(request: Record<string, unknown> | undefined)
 }
 
 function responsesToOpenaiResponse(response: Record<string, unknown>, modelName: string): Record<string, unknown> {
-  const output = Array.isArray(response["output"]) ? response["output"] : [];
+  const normalized = normalizeResponsesResponse(response);
+  const output = Array.isArray(normalized["output"]) ? normalized["output"] : [];
   const textParts: string[] = [];
   const reasoningParts: string[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
@@ -366,23 +370,35 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
     }
   }
 
-  const usage = response["usage"] as Record<string, unknown> | undefined;
+  const usage = normalized["usage"] as Record<string, unknown> | undefined;
+  const joinedText =
+    textParts.join("") ||
+    (typeof normalized["output_text"] === "string" ? normalized["output_text"] : "") ||
+    "";
+  const finishReason =
+    toolCalls.length > 0
+      ? "tool_calls"
+      : normalized["status"] === "incomplete"
+        ? "length"
+        : "stop";
 
   return {
-    id: `chatcmpl_${Date.now()}`,
+    id: typeof normalized["id"] === "string" && normalized["id"].length > 0
+      ? `chatcmpl_${normalized["id"]}`
+      : `chatcmpl_${Date.now()}`,
     object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: (typeof response["model"] === "string" && response["model"].length > 0
-      ? response["model"]
+    created: typeof normalized["created_at"] === "number"
+      ? normalized["created_at"]
+      : Math.floor(Date.now() / 1000),
+    model: (typeof normalized["model"] === "string" && normalized["model"].length > 0
+      ? normalized["model"]
       : modelName),
     choices: [
       {
         index: 0,
         message: {
           role: "assistant",
-          content: textParts.join("") ||
-            (typeof response["output_text"] === "string" ? response["output_text"] : null) ||
-            null,
+          content: joinedText.length > 0 ? joinedText : null,
           ...(reasoningParts.length > 0
             ? {
                 reasoning_content: reasoningParts.join("\n\n"),
@@ -391,7 +407,7 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
             : {}),
           ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
         },
-        finish_reason: response["status"] === "incomplete" ? "length" : "stop",
+        finish_reason: finishReason,
       },
     ],
     usage: {

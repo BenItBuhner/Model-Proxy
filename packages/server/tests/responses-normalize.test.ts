@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   aggregateResponsesSseEvent,
+  chatToolsToResponsesTools,
   createResponsesSseAggregateState,
   extractResponsesOutputText,
   finalizeAggregatedResponses,
@@ -141,5 +142,33 @@ describe("Responses SSE aggregation", () => {
   test("throws when stream ends without a terminal event", () => {
     const state = createResponsesSseAggregateState();
     expect(() => finalizeAggregatedResponses(state)).toThrow(/terminal response event/);
+  });
+});
+
+describe("chatToolsToResponsesTools", () => {
+  test("flattens Chat Completions function tools to Responses shape", () => {
+    const out = chatToolsToResponsesTools([
+      {
+        type: "function",
+        function: {
+          name: "get_time",
+          description: "Get time",
+          parameters: { type: "object", properties: { city: { type: "string" } } },
+        },
+      },
+      {
+        type: "function",
+        name: "already_flat",
+        description: "x",
+        parameters: { type: "object", properties: {} },
+      },
+    ]);
+    expect(out[0]).toEqual({
+      type: "function",
+      name: "get_time",
+      description: "Get time",
+      parameters: { type: "object", properties: { city: { type: "string" } } },
+    });
+    expect((out[1] as Record<string, unknown>)["name"]).toBe("already_flat");
   });
 });

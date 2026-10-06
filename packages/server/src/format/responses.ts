@@ -1222,6 +1222,37 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
   return responsesEventsToSse(out);
 }
 
+
+/** Convert Chat Completions tool declarations to Responses API shape. */
+export function chatToolsToResponsesTools(tools: unknown[]): unknown[] {
+  return tools.map((tool) => {
+    if (typeof tool !== "object" || tool === null || Array.isArray(tool)) return tool;
+    const t = tool as Record<string, unknown>;
+    const fn = t["function"];
+    // Chat shape: { type:"function", function:{ name, description, parameters } }
+    // Responses shape: { type:"function", name, description, parameters }
+    if (
+      t["type"] === "function" &&
+      typeof fn === "object" &&
+      fn !== null &&
+      !Array.isArray(fn) &&
+      typeof t["name"] !== "string"
+    ) {
+      const f = fn as Record<string, unknown>;
+      const shaped: Record<string, unknown> = {
+        type: "function",
+        name: f["name"],
+      };
+      if (f["description"] !== undefined) shaped["description"] = f["description"];
+      if (f["parameters"] !== undefined) shaped["parameters"] = f["parameters"];
+      if (f["strict"] !== undefined) shaped["strict"] = f["strict"];
+      return shaped;
+    }
+    return tool;
+  });
+}
+
+
 export function extractResponsesOutputText(
   response: Record<string, unknown>,
 ): string {
