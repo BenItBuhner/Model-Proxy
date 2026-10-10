@@ -41,7 +41,9 @@
         "xhigh",
         "max"
       ],
-      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire."
+      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire.",
+      "blocked": true,
+      "blocked_reason": "Model gpt-6-astra is blocked: it is not on the current Prism allowlist (only gpt-6-luna is allowlisted). No fallback or substitute model was attempted."
     },
     "gpt-5.6-sol": {
       "context_length": 400000,

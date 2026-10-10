@@ -71,7 +71,7 @@ const log = createLogger("provider.prism-astra");
 export const DEFAULT_PRISM_BASE_URL = "https://prism.openai.com/api/llm";
 export const DEFAULT_PRISM_REASONING_EFFORT = "medium";
 /** Prism models removed from the allowlist; requests fail fast with a clear 400. */
-export const PRISM_BLOCKED_MODELS: ReadonlySet<string> = new Set(["gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra"]);
+export const PRISM_BLOCKED_MODELS: ReadonlySet<string> = new Set(["gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra"]);
 
 /** Efforts recognised as a `-<effort>` model id suffix (e.g. `gpt-6-astra-max`). */
 export const PRISM_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
