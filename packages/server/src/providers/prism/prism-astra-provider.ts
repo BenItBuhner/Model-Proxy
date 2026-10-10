@@ -70,6 +70,8 @@ const log = createLogger("provider.prism-astra");
 
 export const DEFAULT_PRISM_BASE_URL = "https://prism.openai.com/api/llm";
 export const DEFAULT_PRISM_REASONING_EFFORT = "medium";
+/** Prism models removed from the allowlist; requests fail fast with a clear 400. */
+export const PRISM_BLOCKED_MODELS: ReadonlySet<string> = new Set(["gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra"]);
 
 /** Efforts recognised as a `-<effort>` model id suffix (e.g. `gpt-6-astra-max`). */
 export const PRISM_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -626,6 +628,22 @@ export class PrismAstraProvider extends AbstractProvider {
   }
 
   /** `models.<prismModel>.reasoning_efforts` from the provider JSON, if declared. */
+  /**
+   * Models Prism no longer allowlists. Rejected locally (no Prism traffic, no
+   * fallback/substitute) so clients get a clear error. Config may also mark a
+   * model with `"blocked": true` (+ optional `blocked_reason`).
+   */
+  blockedReason(prismModel: string): string | undefined {
+    const entry = this.config.models[prismModel];
+    const configBlocked = isRecord(entry) && entry["blocked"] === true;
+    if (!configBlocked && !PRISM_BLOCKED_MODELS.has(prismModel)) return undefined;
+    const custom = isRecord(entry) && typeof entry["blocked_reason"] === "string" ? entry["blocked_reason"] : undefined;
+    return (
+      custom ??
+      `Model ${prismModel} is blocked: it is not on the current Prism allowlist (only gpt-6-luna is allowlisted). No fallback or substitute model was attempted.`
+    );
+  }
+
   supportedReasoningEfforts(prismModel: string): string[] | undefined {
     const entry = this.config.models[prismModel];
     if (!isRecord(entry)) return undefined;
@@ -705,6 +723,10 @@ export class PrismAstraProvider extends AbstractProvider {
     const deadlineAt = startedAt + timeoutMs;
 
     const { model: prismModel, effort: suffixEffort } = splitModelEffortSuffix(args.model);
+    const blocked = this.blockedReason(prismModel);
+    if (blocked !== undefined) {
+      throw new PrismError(blocked, 400, "prism_unsupported_model");
+    }
     const requestedEffort = resolveReasoningEffort(args, suffixEffort, this.defaultReasoningEffort());
     const { applied: effort, clamped: effortClamped } = clampEffortToSupported(
       requestedEffort,

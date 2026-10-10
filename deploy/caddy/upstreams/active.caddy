@@ -1,9 +1,15 @@
 # This file is rewritten by scripts/deploy-model-proxy.sh during blue/green
 # cutovers. It must name exactly one active backend so storage stays effectively
 # single-writer during normal operation.
-reverse_proxy proxy-green:9876 {
-	health_uri /health/ready
+reverse_proxy proxy-blue:9876 {
+	health_uri /health
 	health_interval 5s
-	health_timeout 2s
+	health_timeout 8s
 	flush_interval -1
+	transport http {
+		response_header_timeout 15m
+		read_timeout 20m
+		write_timeout 20m
+		dial_timeout 30s
+	}
 }
