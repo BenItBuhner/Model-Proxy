@@ -52,6 +52,15 @@ import {
   shouldIgnoreReasoningForStreamWinner,
 } from "./stream-inspection.ts";
 
+/** A provider whose config says `enabled: false` is never put in a route chain. */
+export function isProviderDisabled(provider: string): boolean {
+  try {
+    return providerConfigLoader.loadProvider(provider).enabled === false;
+  } catch {
+    return false;
+  }
+}
+
 function keyHintOf(apiKey: string): string {
   if (usesPublicAuth(apiKey)) return "(public)";
   return apiKey.length >= 4 ? `...${apiKey.slice(-4)}` : "****";
@@ -277,6 +286,7 @@ export class FallbackRouter {
     const out: RouteTuple[] = [];
     for (const routeConfig of config.model_routings) {
       if (!canUseRouteConfig(principal, logicalModel, routeConfig)) continue;
+      if (isProviderDisabled(routeConfig.provider)) continue;
       out.push({ routeConfig, isFallback, sourceModel: logicalModel });
     }
     for (const fallback of config.fallback_model_routings) {
