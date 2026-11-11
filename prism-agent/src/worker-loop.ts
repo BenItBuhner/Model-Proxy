@@ -153,6 +153,11 @@ export class WorkerLoop {
     while (!this.stopping) {
       await sleep(Math.min(this.cfg.sessionCheckMs, this.cfg.sandboxRefreshMs));
       if (this.stopping) break;
+      if (this.activeJobIds.size === 0 && this.executor.recycleIfDue !== undefined) {
+        await this.executor.recycleIfDue().catch((err) =>
+          log.warn("executor recycle threw", { message: (err as Error).message }),
+        );
+      }
       await this.refreshReadiness().catch((err) =>
         log.warn("readiness refresh threw", { message: (err as Error).message }),
       );

@@ -64,6 +64,8 @@ export interface TurnExecutor {
   ensureSandbox(force: boolean): Promise<SandboxPublish | undefined>;
   /** Fulfil one Prism turn. */
   runTurn(job: PrismJob, deadlineMs: number): Promise<WorkerResult>;
+  /** Optional idle-time upkeep (e.g. recycle the browser page); never during a turn. */
+  recycleIfDue?(): Promise<void>;
   /** Best-effort deletion of Prism conversations the proxy has expired. */
   deleteConversations?(conversationIds: string[]): Promise<void>;
   /** Human-readable transport label for logs/status. */

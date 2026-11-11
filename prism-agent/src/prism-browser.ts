@@ -1025,6 +1025,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
   private provisionLock: Promise<void> = Promise.resolve();
   private lastProvisionAt = 0;
   private turnInFlight = false;
+  /** Page-recycle state (disk-leak guard, see recycleIfDue). */
+  private lastRecycleAt = Date.now();
+  private recycling: Promise<void> | undefined;
   private serverActions: Record<ServerActionName, string> = { ...FALLBACK_SERVER_ACTIONS };
   private serverActionsDiscovered = false;
   /** Prism UI identity (`user.app_metadata.user_id`); the UI sends this as `metadata.userId`. */
@@ -1472,6 +1475,60 @@ export class PrismBrowserExecutor implements TurnExecutor {
       }
     } catch (err) {
       log.warn("storage-state seed failed", { message: (err as Error).message });
+    }
+  }
+
+  /**
+   * Disk-leak guard (2026-11-10). Chrome runs with --disable-dev-shm-usage, so
+   * the renderer's shared-memory segments are 2 MiB /tmp/.com.google.Chrome.*
+   * files that are unlinked but stay open. The single long-lived api page
+   * (Prism SPA + 60 s auth probes + 5 min sandbox provisions) piled them up at
+   * ~10 MiB/min (1.1 GiB in 90 min). Closing the page ends that renderer and
+   * frees them, so recycle it on a schedule, only while no turn is running.
+   * PRISM_AGENT_RECYCLE_MS (default 30 min; 0 disables).
+   */
+  async recycleIfDue(): Promise<void> {
+    const raw = Number(process.env["PRISM_AGENT_RECYCLE_MS"] ?? 1_800_000);
+    const every = Number.isFinite(raw) ? raw : 1_800_000;
+    if (every <= 0 || this.context === undefined) return;
+    if (this.turnInFlight || this.recycling !== undefined) return;
+    if (Date.now() - this.lastRecycleAt < Math.max(300_000, every)) return;
+    this.recycling = (async () => {
+      // Never swap the page under a provision.
+      let release!: () => void;
+      const prev = this.provisionLock;
+      this.provisionLock = new Promise<void>((r) => {
+        release = r;
+      });
+      await prev;
+      try {
+        if (this.turnInFlight) return;
+        const old = [...this.pages];
+        if (this.apiPage !== undefined && !old.includes(this.apiPage)) old.push(this.apiPage);
+        this.apiPage = undefined;
+        this.pages = [];
+        // Close first so Chrome cannot reuse the leaking renderer for the new page.
+        for (const p of old) await p.close().catch(() => {});
+        const page = await this.ensureApiPage();
+        // ensureApiPage only fills slot 0; restore any extra concurrency slots.
+        for (let i = 1; i < Math.max(1, this.cfg.concurrency); i++) {
+          const extra = await this.context!.newPage();
+          await this.navigateApi(extra);
+          this.pages.push(extra);
+        }
+        log.info("recycled api page (frees renderer /tmp shm)", { closed: old.length, pages: this.pages.length, ok: !page.isClosed() });
+      } catch (err) {
+        log.warn("api page recycle failed; will recreate on demand", { message: (err as Error).message });
+        this.apiPage = undefined;
+      } finally {
+        this.lastRecycleAt = Date.now();
+        release();
+      }
+    })();
+    try {
+      await this.recycling;
+    } finally {
+      this.recycling = undefined;
     }
   }
 
@@ -2039,6 +2096,7 @@ export class PrismBrowserExecutor implements TurnExecutor {
   }
 
   async runTurn(job: PrismJob, deadlineMs: number): Promise<WorkerResult> {
+    if (this.recycling !== undefined) await this.recycling.catch(() => {});
 
     const page = await this.ensureApiPage();
     this.turnInFlight = true;
