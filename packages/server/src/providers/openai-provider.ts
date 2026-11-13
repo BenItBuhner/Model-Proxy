@@ -20,6 +20,7 @@ import {
   upstreamFetch,
 } from "./upstream-fetch.ts";
 import { buildEndpointUrl } from "./provider-helpers.ts";
+import { ensureGeminiToolCallSignatures } from "./gemini-thought-signatures.ts";
 
 const log = createLogger("provider.openai");
 
@@ -411,7 +412,9 @@ export class OpenAIProvider extends AbstractProvider {
   private buildPayload(args: OpenAICallArgs): Record<string, unknown> {
     const { isGemini, isCerebras } = this.quirks();
 
-    const messages = isGemini ? sanitizeGeminiMessages(args.messages) : args.messages;
+    const messages = isGemini
+      ? ensureGeminiToolCallSignatures(sanitizeGeminiMessages(args.messages))
+      : args.messages;
     const payload: Record<string, unknown> = {
       model: args.model,
       messages,
