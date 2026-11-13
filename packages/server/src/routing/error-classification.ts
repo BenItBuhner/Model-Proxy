@@ -1,6 +1,7 @@
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { ErrorAction } from "../providers/api-key-manager.ts";
 import { resolveRetryAfterSeconds } from "../providers/egress-proxy-manager.ts";
+import { parseRetryAfterFromErrorBody } from "../providers/upstream-fetch.ts";
 import {
   ProviderAPIError,
   ProviderTimeoutError,
@@ -18,6 +19,46 @@ const VERBOSE_HTTP_ERRORS =
 export interface ErrorActionResult {
   action: ErrorAction;
   cooldownSeconds?: number;
+  /** When true, do not rotate to other keys on this request. */
+  stopKeyRotation?: boolean;
+}
+
+/** Default bench duration for a Gemini quota/TPM 429 with no retryDelay. */
+export const GEMINI_QUOTA_429_DEFAULT_COOLDOWN_SECONDS = 60;
+
+function unwrapProviderError(err: unknown): ProviderAPIError | undefined {
+  let current: unknown = err;
+  for (let i = 0; i < 4 && current !== undefined; i++) {
+    if (current instanceof ProviderAPIError) return current;
+    current = (current as { originalError?: unknown } | null)?.originalError;
+  }
+  return undefined;
+}
+
+export function retryAfterSecondsFromError(err: unknown): number | undefined {
+  const providerErr = unwrapProviderError(err);
+  if (providerErr === undefined) return undefined;
+  if (providerErr.retryAfterSeconds !== undefined) return providerErr.retryAfterSeconds;
+  return parseRetryAfterFromErrorBody(providerErr.body);
+}
+
+/**
+ * Gemini free-tier / quota 429s (RESOURCE_EXHAUSTED, input tokens per minute)
+ * are usually per-project, not per-key. Bench the limited key for this model
+ * and stop rotating through the rest of the key pool on the same request.
+ */
+export function classifyGeminiQuota429(
+  providerName: string,
+  err: unknown,
+): ErrorActionResult | undefined {
+  if (providerName !== "gemini") return undefined;
+  if (extractStatusCode(err) !== 429) return undefined;
+  const retryAfter = retryAfterSecondsFromError(err);
+  return {
+    action: "model_key_failure",
+    cooldownSeconds: retryAfter ?? GEMINI_QUOTA_429_DEFAULT_COOLDOWN_SECONDS,
+    stopKeyRotation: true,
+  };
 }
 
 export function extractStatusCode(err: unknown): number | undefined {
@@ -139,6 +180,9 @@ export function resolveErrorAction(
   if (isAbortLikeError(err)) return { action: "fallback_no_cooldown" };
   if (isEmptyMeaningfulStreamError(err)) return { action: "fallback_no_cooldown" };
   if (status === undefined) return { action: "model_key_failure" };
+
+  const geminiQuota = classifyGeminiQuota429(providerName, err);
+  if (geminiQuota !== undefined) return geminiQuota;
 
   if (status === 429 && err instanceof ProviderAPIError) {
     const retryAfter = resolveRetryAfterSeconds(err, providerName);

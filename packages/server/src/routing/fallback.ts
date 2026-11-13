@@ -1563,9 +1563,13 @@ export class FallbackRouter {
         proxyRotatable &&
         proxyTracker !== undefined &&
         proxyTracker.totalProxies > 0 &&
-        !proxyTracker.exhausted()
+        !proxyTracker.exhausted() &&
+        actionInfo.stopKeyRotation !== true
       ) {
         return "continue_proxy";
+      }
+      if (actionInfo.stopKeyRotation === true) {
+        return "continue_route";
       }
       return "continue_key";
     }
