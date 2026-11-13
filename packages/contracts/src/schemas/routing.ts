@@ -27,6 +27,8 @@ export const RouteConfigSchema = z
     base_url: z.string().url().optional(),
     api_key_env: z.array(z.string().min(1)).optional(),
     timeout_seconds: z.number().int().positive().optional(),
+    /** Optional override for non-streaming calls, where the upstream header wait covers the whole generation. `timeout_seconds` then acts as a streaming time-to-first-byte budget. */
+    nonstream_timeout_seconds: z.number().int().positive().optional(),
     cooldown_seconds: z.number().int().nonnegative().optional(),
     /** Override context window (tokens) when upstream catalog lacks this route's model. */
     context_window: z.number().int().positive().optional(),
@@ -42,6 +44,22 @@ export const RouteConfigSchema = z
     openai_body_extensions: z.record(z.unknown()).optional(),
     /** Optional cost assumptions for analytics. */
     pricing: PricingConfigSchema.optional(),
+    /**
+     * Only use this route when the inbound client's User-Agent matches this
+     * case-insensitive regex (e.g. "^opencode/" for upstream free tiers whose
+     * terms limit them to that client). Non-matching requests skip the route.
+     */
+    require_client_user_agent: z.string().min(1).optional(),
+    /** Retry this route on upstream HTTP 429 with exponential backoff (honors Retry-After). */
+    rate_limit_retry: z
+      .object({
+        max_retries: z.number().int().min(0).max(10).default(4),
+        base_delay_seconds: z.number().positive().default(2),
+        max_delay_seconds: z.number().positive().default(20),
+        max_total_seconds: z.number().positive().default(50),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -71,6 +89,8 @@ export const ModelRoutingConfigSchema = z
     pricing: PricingConfigSchema.optional(),
     /** Persist full request/response envelopes for this logical model. Defaults off. */
     persist_completions: z.boolean().optional(),
+    /** Non-stream responses: send 200 headers early and drip whitespace until the JSON is ready (defeats CDN 100 s timeouts). Default: on for kimi-web routes. */
+    nonstream_keepalive: z.boolean().optional(),
     model_routings: z.array(RouteConfigSchema).min(1),
     fallback_model_routings: z.array(z.string().min(1)).default([]),
   })
@@ -90,6 +110,8 @@ export interface ResolvedRoute {
   apiKey: string;
   apiKeyEnvVar: string;
   timeoutSeconds: number;
+  /** Non-streaming override for `timeoutSeconds` (route `nonstream_timeout_seconds`). */
+  nonstreamTimeoutSeconds?: number;
   cooldownSeconds: number;
   /** HTTP(S) egress proxy URL for this attempt (Bun fetch `proxy` option). */
   egressProxyUrl?: string;
@@ -161,7 +183,7 @@ export class RoutingError extends Error {
    * carry no specific status.
    */
   dominantError():
-    | { message: string; status: number; code: string | undefined; type: string | undefined }
+    | { message: string; status: number; code: string | undefined; type: string | undefined; retryAfterSeconds?: number }
     | undefined {
     if (this.errors.length === 0) return undefined;
     const withStatus = this.errors.filter(
@@ -185,7 +207,11 @@ export class RoutingError extends Error {
     const last = withStatus[withStatus.length - 1]!;
     const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
     const type = typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
-    return { message, status, code, type };
+    const ras = withStatus
+      .map((e) => e["retry_after_seconds"])
+      .filter((v): v is number => typeof v === "number" && v > 0);
+    const retryAfterSeconds = status === 429 && ras.length > 0 ? Math.max(...ras) : undefined;
+    return { message, status, code, type, ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}) };
   }
 
   toJSON(): Record<string, unknown> {
