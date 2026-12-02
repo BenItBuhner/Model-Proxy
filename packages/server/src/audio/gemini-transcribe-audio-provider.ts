@@ -176,7 +176,9 @@ export class GeminiTranscribeAudioProvider implements AudioProviderAdapter {
         audioPart = {
           inlineData: {
             mimeType,
-            data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+            data: ctx.audio !== undefined
+              ? await ctx.audio.base64(file)
+              : Buffer.from(await file.arrayBuffer()).toString("base64"),
           },
         };
       } else {

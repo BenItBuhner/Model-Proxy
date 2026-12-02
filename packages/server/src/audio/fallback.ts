@@ -15,6 +15,7 @@ import {
   type AudioProviderResponse,
   AudioProviderCapabilityError,
   AudioProviderUpstreamError,
+  createAudioPayloadCache,
   requireAudioCapabilities,
 } from "./base.ts";
 import { getAudioProviderAdapter } from "./registry.ts";
@@ -62,6 +63,11 @@ export class AudioFallbackRouter {
 
     const errors: Array<Record<string, unknown>> = [];
     let onlyCapabilityFailures = true;
+    // Tracks whether every non-capability route was skipped for lack of a
+    // usable key, so the caller gets a clear, immediate 503.
+    let keylessRoutes = 0;
+    let attemptedRoutes = 0;
+    const audio = createAudioPayloadCache();
     let attempt = 0;
     for (const tuple of routes) {
       // Declared capabilities are checked before any key is resolved so the
@@ -91,6 +97,7 @@ export class AudioFallbackRouter {
       let keyInfo = this.resolveApiKey(tuple.routeConfig, tracker);
       if (keyInfo === undefined) {
         onlyCapabilityFailures = false;
+        keylessRoutes += 1;
         errors.push({
           provider: tuple.routeConfig.provider,
           model: tuple.routeConfig.model,
@@ -98,6 +105,7 @@ export class AudioFallbackRouter {
         });
         continue;
       }
+      attemptedRoutes += 1;
       while (keyInfo !== undefined) {
         attempt += 1;
         const route = this.buildResolvedRoute(
@@ -128,6 +136,7 @@ export class AudioFallbackRouter {
             formData: args.formData,
             file: args.file,
             signal: args.signal,
+            audio,
           });
           emit({
             type: "route.succeeded",
@@ -195,13 +204,25 @@ export class AudioFallbackRouter {
       }
     }
 
-    log.warn("all audio routes failed", { logicalModel: args.logicalModel, errors });
+    if (keylessRoutes > 0 && attemptedRoutes === 0) {
+      log.warn("audio request rejected: no usable API key", {
+        logicalModel: args.logicalModel,
+        routes: keylessRoutes,
+      });
+      throw new AudioRoutingError(
+        args.logicalModel,
+        errors,
+        `No usable API key for any audio route of '${args.logicalModel}' ` +
+          "(keys missing, invalid, or all in cooldown). Retry later.",
+      );
+    }
     if (onlyCapabilityFailures && errors.length > 0) {
       throw new AudioProviderCapabilityError(
         `No audio route for '${args.logicalModel}' supports this request: ` +
           errors.map((entry) => `${entry.provider}/${entry.model}: ${entry.error}`).join("; "),
       );
     }
+    log.warn("all audio routes failed", { logicalModel: args.logicalModel, errors });
     throw new AudioRoutingError(
       args.logicalModel,
       errors,

@@ -86,8 +86,9 @@ export function serve(argv: string[]): void {
   if (args.logLevel !== undefined) setLogLevel(args.logLevel);
 
   const warmed = warmupMetricsCache();
-  log.info("metrics cache warmed", { rows: warmed });
+  log.info("metrics cache warmed", { rows: warmed, hotDays: process.env.METRICS_CACHE_DAYS ?? "7" });
   warmupUpstreamCatalogs();
+  startMemoryGuard();
 
   const app = createApp();
 
@@ -265,4 +266,40 @@ export function serve(argv: string[]): void {
 
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+/**
+ * Soft heap guard. Every MODEL_PROXY_GC_INTERVAL_SECONDS (default 60, 0 = off)
+ * nudge the GC; when RSS exceeds MODEL_PROXY_SOFT_HEAP_MB (default 0 = off),
+ * force a full synchronous collection and log a warning. The hard ceiling is
+ * the container memory limit (cgroup OOM kill + restart policy).
+ */
+function startMemoryGuard(): void {
+  const intervalSeconds = Number.parseInt(process.env.MODEL_PROXY_GC_INTERVAL_SECONDS ?? "60", 10);
+  if (!Number.isFinite(intervalSeconds) || intervalSeconds <= 0) return;
+  const softMb = Number.parseInt(process.env.MODEL_PROXY_SOFT_HEAP_MB ?? "0", 10);
+  let lastWarnAt = 0;
+  const timer = setInterval(() => {
+    try {
+      const rssMb = process.memoryUsage.rss() / 1048576;
+      if (Number.isFinite(softMb) && softMb > 0 && rssMb > softMb) {
+        Bun.gc(true);
+        const afterMb = process.memoryUsage.rss() / 1048576;
+        const now = Date.now();
+        if (now - lastWarnAt > 300_000) {
+          lastWarnAt = now;
+          log.warn("rss above soft heap limit; forced gc", {
+            softMb,
+            rssMb: Math.round(rssMb),
+            afterMb: Math.round(afterMb),
+          });
+        }
+      } else {
+        Bun.gc(false);
+      }
+    } catch {
+      // never let the guard take the process down
+    }
+  }, intervalSeconds * 1000);
+  (timer as { unref?: () => void }).unref?.();
 }
