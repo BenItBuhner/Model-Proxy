@@ -2,6 +2,7 @@ import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { ErrorAction } from "../providers/api-key-manager.ts";
 import { resolveRetryAfterSeconds } from "../providers/egress-proxy-manager.ts";
 import { parseRetryAfterFromErrorBody } from "../providers/upstream-fetch.ts";
+import { rateLimitCooldownSeconds } from "../providers/rate-limit-reset.ts";
 import {
   ProviderAPIError,
   ProviderTimeoutError,
@@ -58,6 +59,35 @@ export function classifyGeminiQuota429(
     cooldownSeconds: retryAfter ?? GEMINI_QUOTA_429_DEFAULT_COOLDOWN_SECONDS,
     stopKeyRotation: true,
   };
+}
+
+/**
+ * Groq (per-org, per-model RPM/RPD/TPM/TPD/ASH/ASD) and Cloudflare Workers AI
+ * (daily neuron allocation) 429s: bench only this key for this model until the
+ * provider's reset (retry-after / "try again in" / x-ratelimit-reset-*, else
+ * UTC midnight for daily and 60 s for per-minute limits), instead of the flat
+ * configured cooldown. Other keys keep rotating: they are separate orgs.
+ */
+export function classifyResetAware429(
+  providerName: string,
+  err: unknown,
+  nowMs: number = Date.now(),
+): ErrorActionResult | undefined {
+  if (extractStatusCode(err) !== 429) return undefined;
+  const providerErr = unwrapProviderError(err);
+  if (providerErr === undefined) return undefined;
+  const cooldownSeconds = rateLimitCooldownSeconds(
+    providerName,
+    429,
+    {
+      body: providerErr.body,
+      headers: providerErr.rateLimitHeaders,
+      retryAfterSeconds: providerErr.retryAfterSeconds,
+    },
+    nowMs,
+  );
+  if (cooldownSeconds === undefined) return undefined;
+  return { action: "model_key_failure", cooldownSeconds };
 }
 
 export function extractStatusCode(err: unknown): number | undefined {
@@ -206,6 +236,9 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
 
   const geminiQuota = classifyGeminiQuota429(providerName, err);
   if (geminiQuota !== undefined) return geminiQuota;
+
+  const resetAware = classifyResetAware429(providerName, err);
+  if (resetAware !== undefined) return resetAware;
 
   if (status === 429 && err instanceof ProviderAPIError) {
     const retryAfter = resolveRetryAfterSeconds(err, providerName);

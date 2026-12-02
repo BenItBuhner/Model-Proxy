@@ -1,4 +1,5 @@
 export { mergeAbortSignals as mergeSignals } from "../shared/utils.ts";
+import type { RateLimitHeaders } from "../providers/rate-limit-reset.ts";
 import type {
   AudioCapabilities,
   ResolvedAudioRoute,
@@ -78,6 +79,8 @@ export class AudioProviderUpstreamError extends Error {
     readonly statusCode: number,
     readonly retryable: boolean,
     readonly body: string,
+    /** retry-after / x-ratelimit-reset-* from the failed response, when known. */
+    readonly rateLimitHeaders?: RateLimitHeaders,
   ) {
     super(message);
     this.name = "AudioProviderUpstreamError";

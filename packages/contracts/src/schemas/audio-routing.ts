@@ -13,6 +13,7 @@ export const AudioProviderFormatSchema = z.enum([
   "gemini_transcribe",
   "nvidia_nim_http",
   "nvidia_riva_grpc",
+  "cloudflare_workers_ai",
 ]);
 
 // Zod 4 applies defaults inside .partial(), and .prefault({}) parses that

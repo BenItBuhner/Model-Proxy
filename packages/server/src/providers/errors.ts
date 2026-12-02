@@ -1,3 +1,5 @@
+import type { RateLimitHeaders } from "./rate-limit-reset.ts";
+
 /**
  * Provider-level error with an HTTP status code. Used by the fallback router
  * to decide which errors warrant moving to the next route.
@@ -7,6 +9,8 @@ export class ProviderAPIError extends Error {
   readonly body: string | undefined;
   readonly provider: string | undefined;
   readonly retryAfterSeconds: number | undefined;
+  /** Raw rate-limit headers (retry-after, x-ratelimit-reset-*) from the failed response. */
+  readonly rateLimitHeaders: RateLimitHeaders | undefined;
 
   constructor(
     message: string,
@@ -16,6 +20,7 @@ export class ProviderAPIError extends Error {
       provider?: string;
       cause?: unknown;
       retryAfterSeconds?: number;
+      rateLimitHeaders?: RateLimitHeaders;
     } = {},
   ) {
     super(message);
@@ -24,6 +29,7 @@ export class ProviderAPIError extends Error {
     this.body = options.body;
     this.provider = options.provider;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    this.rateLimitHeaders = options.rateLimitHeaders;
     if (options.cause !== undefined) {
       (this as { cause?: unknown }).cause = options.cause;
     }

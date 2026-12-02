@@ -19,6 +19,7 @@ import {
   requireAudioCapabilities,
 } from "./base.ts";
 import { getAudioProviderAdapter } from "./registry.ts";
+import { rateLimitCooldownSeconds } from "../providers/rate-limit-reset.ts";
 import { recordRequestProgress } from "../server/request-log.ts";
 
 const log = createLogger("audio.fallback");
@@ -178,7 +179,7 @@ export class AudioFallbackRouter {
 
           const action = isAbortLikeError(err)
             ? { action: "fallback_no_cooldown" as ErrorAction }
-            : resolveErrorAction(route.provider, status);
+            : resolveErrorAction(route.provider, status, err);
           // Request-shaped failures (bad audio, timeouts) would fail on every
           // key of this route: move on without benching the key.
           if (action.action === "fallback_no_cooldown" || action.action === "pass_through") {
@@ -355,11 +356,27 @@ function extractStatusCode(err: unknown): number | undefined {
   return undefined;
 }
 
-function resolveErrorAction(
+export function resolveErrorAction(
   providerName: string,
   status: number | undefined,
+  err?: unknown,
+  nowMs: number = Date.now(),
 ): { action: ErrorAction; cooldownSeconds?: number } {
   if (status === undefined) return { action: "model_key_failure" };
+  // Groq Whisper (per-org RPM/RPD/ASH/ASD) and Cloudflare daily-allocation
+  // 429s: sleep this key until the provider's reset instead of the flat
+  // route cooldown.
+  if (status === 429 && err instanceof AudioProviderUpstreamError) {
+    const cooldownSeconds = rateLimitCooldownSeconds(
+      providerName,
+      status,
+      { body: err.body, headers: err.rateLimitHeaders },
+      nowMs,
+    );
+    if (cooldownSeconds !== undefined) {
+      return { action: "model_key_failure", cooldownSeconds };
+    }
+  }
   try {
     const config = providerConfigLoader.loadProvider(providerName);
     const entry = config.error_handling?.[String(status)];

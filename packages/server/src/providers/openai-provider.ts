@@ -1,3 +1,4 @@
+import { rateLimitHeadersFromResponse } from "./rate-limit-reset.ts";
 import { randomBytes } from "node:crypto";
 import { envFlag } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
@@ -238,6 +239,7 @@ export class OpenAIProvider extends AbstractProvider {
             provider: this.providerName,
             retryAfterSeconds:
               parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+            rateLimitHeaders: rateLimitHeadersFromResponse(response),
           },
         );
       }
@@ -493,7 +495,9 @@ export class OpenAIProvider extends AbstractProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds:
+            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );
     }
