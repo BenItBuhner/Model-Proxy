@@ -1532,7 +1532,13 @@ async function handleChatCompletions(
               ...(p !== undefined ? { principal: p } : {}),
               ...(signal !== undefined ? { signal } : {}),
             });
-        for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
+        // When the non-stream keepalive already sent the 200 headers, the Hono
+        // context is finalized: c.header() would rebuild c.res from the live
+        // keepalive body ("ReadableStream has already been used") and the
+        // client got a 500 instead of the completion. Headers are moot then.
+        if (!c.finalized) {
+          for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
+        }
         // Preserve the client-visible model name.
         const responseObj: Record<string, unknown> = { ...response, model: request.model };
 
