@@ -30,6 +30,7 @@ services:
       - ./.env:/app/.env
       - ./.storage:/app/.storage
       - ${CODEX_OAUTH_AUTH_FILE_HOST:-${HOME}/.codex/auth.json}:/home/bun/.codex/auth.json:ro
+      - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
         required: false
@@ -40,6 +41,7 @@ services:
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       CODEX_HOME: /home/bun/.codex
+      SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -63,6 +65,7 @@ services:
       - ./.env:/app/.env
       - ./.storage:/app/.storage
       - ${CODEX_OAUTH_AUTH_FILE_HOST:-${HOME}/.codex/auth.json}:/home/bun/.codex/auth.json:ro
+      - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
         required: false
@@ -73,6 +76,7 @@ services:
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       CODEX_HOME: /home/bun/.codex
+      SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
