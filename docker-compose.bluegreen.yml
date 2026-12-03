@@ -29,7 +29,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
-      - ${CODEX_OAUTH_AUTH_FILE_HOST:-/home/bennett/.codex/auth.json}:/home/bun/.codex/auth.json:ro
+      - ${CODEX_OAUTH_AUTH_FILE_HOST:-${HOME}/.codex/auth.json}:/home/bun/.codex/auth.json:ro
     env_file:
       - path: .env
         required: false
@@ -62,7 +62,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
-      - ${CODEX_OAUTH_AUTH_FILE_HOST:-/home/bennett/.codex/auth.json}:/home/bun/.codex/auth.json:ro
+      - ${CODEX_OAUTH_AUTH_FILE_HOST:-${HOME}/.codex/auth.json}:/home/bun/.codex/auth.json:ro
     env_file:
       - path: .env
         required: false
