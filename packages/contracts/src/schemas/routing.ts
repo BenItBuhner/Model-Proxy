@@ -60,6 +60,23 @@ export const RouteConfigSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * Retry THIS route (rotating keys, exponential backoff with jitter) on
+     * transient upstream failures: overload / queue-full 503s, 502/504/529,
+     * 429, timeouts, and streams that stalled or closed before the first byte
+     * reached the client. No new attempt starts once `max_total_seconds` have
+     * elapsed since the first attempt; then the next route (if any) or a clean
+     * error. Never retries after streamed output was sent to the client.
+     */
+    overload_retry: z
+      .object({
+        max_total_seconds: z.number().positive().max(1800).default(300),
+        base_delay_seconds: z.number().positive().default(2),
+        max_delay_seconds: z.number().positive().default(15),
+        max_passes: z.number().int().min(1).max(500).default(100),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

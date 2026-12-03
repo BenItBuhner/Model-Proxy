@@ -544,6 +544,7 @@ export class OpenAIProvider extends AbstractProvider {
         yield `data: ${JSON.stringify(withDeltaContent(lastContentChunk, rest))}\n\n`;
       }
     };
+    let sawFinishReason = false;
     for await (const line of readSSELines(
       response.body,
       Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
@@ -589,6 +590,7 @@ export class OpenAIProvider extends AbstractProvider {
           );
         }
         const normalized = normalizeStreamChunk(parsed, args.model, streamId, normalizeState);
+        if (!sawFinishReason && chunkHasFinishReason(normalized)) sawFinishReason = true;
         const output = `data: ${JSON.stringify(normalized)}\n\n`;
         if (bufferPartialToolCalls && streamChunkHasToolCalls(normalized)) {
           bufferedToolCallChunks.push(output);
@@ -632,6 +634,17 @@ export class OpenAIProvider extends AbstractProvider {
     if (bufferPartialToolCalls && bufferedToolCallChunks.length > 0) {
       throw new ProviderAPIError(
         `${this.providerName} stream ended before completing a tool call`,
+        502,
+        { provider: this.providerName },
+      );
+    }
+    // Upstream closed the connection with neither `[DONE]` nor a
+    // finish_reason (NVIDIA NIM silently drops overloaded streams after
+    // ~300 s). Surface it: before any output the router retries the route;
+    // after output the client gets a clean error event, not a silent cut.
+    if (!sawFinishReason && STREAM_REQUIRE_FINISH) {
+      throw new ProviderAPIError(
+        `${this.providerName} stream closed without finish_reason or [DONE] (upstream dropped the stream)`,
         502,
         { provider: this.providerName },
       );
@@ -753,6 +766,18 @@ function sanitizeGeminiMessages(messages: unknown[]): unknown[] {
     out.push(clean);
   }
   return out;
+}
+
+const STREAM_REQUIRE_FINISH =
+  (process.env.STREAM_REQUIRE_FINISH ?? "true").toLowerCase() !== "false";
+
+function chunkHasFinishReason(chunk: Record<string, unknown>): boolean {
+  const choices = chunk["choices"];
+  if (!Array.isArray(choices)) return false;
+  return choices.some((c) => {
+    const fr = (c as Record<string, unknown> | null)?.["finish_reason"];
+    return typeof fr === "string" && fr.length > 0;
+  });
 }
 
 async function* synthesizeSingleChunkStream(

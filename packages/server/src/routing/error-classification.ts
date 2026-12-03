@@ -90,6 +90,65 @@ export function classifyResetAware429(
   return { action: "model_key_failure", cooldownSeconds };
 }
 
+/**
+ * Rate limits are per (key, model) on the providers we use (NVIDIA NIM,
+ * OpenRouter, Groq...). A 429 used to map to `provider_cooldown`, which benched
+ * EVERY key of the provider for every model: nemotron-3.5-lightning's ~200
+ * 429s/day locked kimi-k3.1-pro out with "All 3 API key(s) ... in cooldown".
+ * Now a 429 benches only the key that hit it, for the model that hit it.
+ * Set PROVIDER_WIDE_429_COOLDOWN=true to restore the old behaviour.
+ */
+const PROVIDER_WIDE_429_COOLDOWN =
+  (process.env.PROVIDER_WIDE_429_COOLDOWN ?? "false").toLowerCase() === "true";
+
+/** Default (model, key) bench after a 429 that carries no retry hint. */
+export const DEFAULT_429_COOLDOWN_SECONDS = 60;
+
+function default429CooldownSeconds(_providerName: string): number {
+  const raw = Number(process.env.RATE_LIMIT_429_COOLDOWN_SECONDS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_429_COOLDOWN_SECONDS;
+}
+
+function scoped429Action(
+  providerName: string,
+  err: unknown,
+  configured: ErrorAction,
+  configuredCooldown: unknown,
+): ErrorActionResult {
+  const action: ErrorAction =
+    configured === "provider_cooldown" && !PROVIDER_WIDE_429_COOLDOWN
+      ? "model_key_failure"
+      : configured;
+  const retryAfter = retryAfterSecondsFromError(err);
+  const cooldownSeconds =
+    retryAfter ??
+    (typeof configuredCooldown === "number" ? configuredCooldown : default429CooldownSeconds(providerName));
+  return { action, cooldownSeconds };
+}
+
+/**
+ * Transient upstream conditions worth retrying on the SAME route (other key,
+ * after a backoff): overload / queue-full 503s, 502/504/529, 429, transport
+ * timeouts, and streams that stalled or closed before the first token.
+ * Never true for request-shaped failures (400/401/403/404/410/413/422).
+ */
+const TRANSIENT_BODY_RE =
+  /overloaded|queue max_wait_ms|queue.{0,20}(?:full|limit)|temporarily (?:unavailable|overloaded)|service unavailable|capacity|try again|stream (?:stalled|sent no first token|closed without)/i;
+
+export function isTransientRouteError(err: unknown): boolean {
+  if (isContextLengthError(err)) return false;
+  if (isProviderTimeout(err)) return true;
+  if (isEmptyMeaningfulStreamError(err)) return true;
+  const status = extractStatusCode(err);
+  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 529) return true;
+  if (status !== undefined && status !== 500) return false;
+  const providerErr = unwrapProviderError(err);
+  const text = `${err instanceof Error ? err.message : String(err)} ${providerErr?.body ?? ""}`;
+  if (status === 500) return TRANSIENT_BODY_RE.test(text);
+  if (isAbortLikeError(err)) return false;
+  return TRANSIENT_BODY_RE.test(text) || /timeout|timed out|econnreset|socket|connection (?:reset|closed)/i.test(text);
+}
+
 export function extractStatusCode(err: unknown): number | undefined {
   if (err instanceof ProviderAPIError) return err.status;
   if (err instanceof RouteExecutionError) return err.statusCode;
@@ -249,8 +308,12 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
       body.includes("free-models-per-day") ||
       body.includes("rate limit exceeded")
     ) {
-      const out: ErrorActionResult = { action: "provider_cooldown" };
-      if (retryAfter !== undefined) out.cooldownSeconds = retryAfter;
+      // Account/key quota (e.g. OpenRouter free-models-per-day): bench THIS key
+      // for every model of the provider, never the provider's other keys.
+      const out: ErrorActionResult = {
+        action: PROVIDER_WIDE_429_COOLDOWN ? "provider_cooldown" : "global_key_failure",
+      };
+      out.cooldownSeconds = retryAfter ?? default429CooldownSeconds(providerName);
       return out;
     }
   }
@@ -309,6 +372,7 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
     if (entry !== undefined) {
       const action = entry.action as ErrorAction;
       const cooldown = (entry as { cooldown_seconds?: unknown }).cooldown_seconds;
+      if (status === 429) return scoped429Action(providerName, err, action, cooldown);
       const out: ErrorActionResult = { action };
       if (typeof cooldown === "number") out.cooldownSeconds = cooldown;
       return out;
@@ -316,6 +380,8 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
   } catch {
     // fall through to defaults
   }
+
+  if (status === 429) return scoped429Action(providerName, err, "model_key_failure", undefined);
 
   if (status === 401 || status === 403) return { action: "global_key_failure" };
   return { action: "model_key_failure" };
