@@ -20,16 +20,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.6",
-    "@grpc/proto-loader": "^0.8.0",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@model-proxy/contracts": "workspace:*",
-    "hono": "^4.13.13",
+    "hono": "^4.13.23",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.1.14",
-    "openai": "^6.49.0",
-    "typescript": "^5.6.3"
+    "@types/bun": "^1.4.5",
+    "openai": "^7.66.0",
+    "typescript": "^7.0.2"
   },
   "engines": {
     "bun": ">=1.4.4"
