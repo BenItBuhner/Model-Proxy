@@ -29,6 +29,13 @@ export const RouteConfigSchema = z
     timeout_seconds: z.number().int().positive().optional(),
     /** Optional override for non-streaming calls, where the upstream header wait covers the whole generation. `timeout_seconds` then acts as a streaming time-to-first-byte budget. */
     nonstream_timeout_seconds: z.number().int().positive().optional(),
+    /**
+     * Streaming only: max silence (seconds) between upstream SSE payloads after
+     * the first payload has arrived. `timeout_seconds` stays the first-token /
+     * response-header budget. Omitted = legacy mid-stream window
+     * max(120 s, `timeout_seconds`).
+     */
+    stream_idle_timeout_seconds: z.number().int().positive().optional(),
     cooldown_seconds: z.number().int().nonnegative().optional(),
     /** Override context window (tokens) when upstream catalog lacks this route's model. */
     context_window: z.number().int().positive().optional(),
@@ -129,6 +136,8 @@ export interface ResolvedRoute {
   timeoutSeconds: number;
   /** Non-streaming override for `timeoutSeconds` (route `nonstream_timeout_seconds`). */
   nonstreamTimeoutSeconds?: number;
+  /** Mid-stream idle window for streaming (route `stream_idle_timeout_seconds`). */
+  streamIdleTimeoutSeconds?: number;
   cooldownSeconds: number;
   /** HTTP(S) egress proxy URL for this attempt (Bun fetch `proxy` option). */
   egressProxyUrl?: string;

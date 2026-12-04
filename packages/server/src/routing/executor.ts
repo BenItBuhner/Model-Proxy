@@ -72,6 +72,9 @@ function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): Pr
     timeoutSeconds: route.timeoutSeconds,
     signal,
   };
+  if (route.streamIdleTimeoutSeconds !== undefined) {
+    ctx.streamIdleTimeoutSeconds = route.streamIdleTimeoutSeconds;
+  }
   if (route.egressProxyUrl !== undefined) ctx.egressProxyUrl = route.egressProxyUrl;
   if (route.extraHeaders !== undefined) ctx.extraHeaders = route.extraHeaders;
   if (route.clientHeaders !== undefined) ctx.clientHeaders = route.clientHeaders;

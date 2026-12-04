@@ -9,7 +9,7 @@ import {
   type ProviderCallContext,
   type ResponsesCallArgs,
 } from "./base.ts";
-import { ProviderAPIError, ProviderTimeoutError } from "./errors.ts";
+import { ProviderAPIError, ProviderTimeoutError, type StreamStallPhase } from "./errors.ts";
 import { streamErrorStatus } from "./stream-error.ts";
 import {
   isSmoothStreamingEnabled,
@@ -251,11 +251,7 @@ export class OpenAIProvider extends AbstractProvider {
         );
       }
       let eventLines: string[] = [];
-      for await (const line of readSSELines(
-        response.body,
-        Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
-        timeoutMs,
-      )) {
+      for await (const line of readSSELines(response.body, sseIdleTimeoutMs(ctx, timeoutMs), timeoutMs)) {
         if (line.length === 0) {
           if (eventLines.length > 0) {
             yield `${eventLines.join("\n")}\n\n`;
@@ -545,11 +541,7 @@ export class OpenAIProvider extends AbstractProvider {
       }
     };
     let sawFinishReason = false;
-    for await (const line of readSSELines(
-      response.body,
-      Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
-      timeoutMs,
-    )) {
+    for await (const line of readSSELines(response.body, sseIdleTimeoutMs(ctx, timeoutMs), timeoutMs)) {
       const trimmed = line.trim();
       if (trimmed === "" || trimmed === "data:") continue;
       if (trimmed === "data: [DONE]") {
@@ -824,6 +816,18 @@ async function* synthesizeSingleChunkStream(
  */
 const SSE_INACTIVITY_TIMEOUT_MS = 120_000;
 
+/**
+ * Mid-stream idle window (silence allowed after the first SSE payload).
+ * Route `stream_idle_timeout_seconds` when set; otherwise the legacy value
+ * `max(120 s, timeout_seconds)`.
+ */
+function sseIdleTimeoutMs(ctx: ProviderCallContext, firstTokenTimeoutMs: number): number {
+  if (ctx.streamIdleTimeoutSeconds !== undefined) {
+    return Math.max(1, ctx.streamIdleTimeoutSeconds * 1000);
+  }
+  return Math.max(SSE_INACTIVITY_TIMEOUT_MS, firstTokenTimeoutMs);
+}
+
 async function* readSSELines(
   stream: ReadableStream<Uint8Array>,
   inactivityTimeoutMs: number = SSE_INACTIVITY_TIMEOUT_MS,
@@ -839,19 +843,24 @@ async function* readSSELines(
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  // The first-token deadline is absolute (from the start of body reads) and
+  // applies independently of the mid-stream idle window, so a route can allow a
+  // long first token but a shorter mid-stream idle, or vice versa.
   const firstDeadline =
-    firstPayloadTimeoutMs !== undefined && firstPayloadTimeoutMs < inactivityTimeoutMs
+    firstPayloadTimeoutMs !== undefined
       ? Date.now() + Math.max(1, firstPayloadTimeoutMs)
       : undefined;
-  let gotPayload = firstDeadline === undefined;
+  let gotPayload = false;
   const readWithInactivityGuard = async (): Promise<{ value?: Uint8Array; done: boolean }> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const waitMs = gotPayload
-      ? inactivityTimeoutMs
-      : Math.max(1, Math.min(inactivityTimeoutMs, (firstDeadline as number) - Date.now()));
+    const beforeFirstPayload = !gotPayload && firstDeadline !== undefined;
+    const waitMs = beforeFirstPayload
+      ? Math.max(1, (firstDeadline as number) - Date.now())
+      : inactivityTimeoutMs;
+    const stallPhase: StreamStallPhase = gotPayload ? "mid_stream" : "first_token";
     const stallMessage = gotPayload
       ? `SSE stream stalled; no data for ${inactivityTimeoutMs}ms`
-      : `SSE stream sent no first token within ${firstPayloadTimeoutMs}ms`;
+      : `SSE stream sent no first token within ${beforeFirstPayload ? firstPayloadTimeoutMs : inactivityTimeoutMs}ms`;
     try {
       return await Promise.race([
         reader.read(),
@@ -860,7 +869,13 @@ async function* readSSELines(
             // Reject BEFORE cancelling: cancel() resolves the pending read()
             // as { done: true }, which would win the race and make the stall
             // look like a clean end-of-stream.
-            reject(new ProviderTimeoutError(stallMessage, waitMs));
+            reject(
+              new ProviderTimeoutError(
+                stallMessage,
+                waitMs,
+                { stallPhase },
+              ),
+            );
             void reader.cancel().catch(() => {});
           }, waitMs);
         }),

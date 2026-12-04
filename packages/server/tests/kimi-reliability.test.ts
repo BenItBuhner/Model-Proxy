@@ -19,6 +19,7 @@ import { KeyCycleTracker, resetKeyState } from "../src/providers/api-key-manager
 import { FallbackRouter, MidStreamRouteError } from "../src/routing/fallback.ts";
 import { isTransientRouteError, resolveErrorAction } from "../src/routing/error-classification.ts";
 import { routeBodyDefaultsFor } from "../src/routing/executor.ts";
+import { resetRouteBreakers, routeBreakerOpenReason, tripRouteBreaker } from "../src/routing/route-breaker.ts";
 import { retiredModelInfo, retiredModelMessage } from "../src/config/retired-models.ts";
 import { OpenAIProvider } from "../src/providers/openai-provider.ts";
 import { RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
@@ -126,6 +127,14 @@ beforeAll(() => {
   model("ov-plain", { model: "ov-plain" });
   model("ov-other", { model: "ov-other" });
   model("ov-stream", { model: "ov-stream", overload_retry: retry });
+  model("ov-circuit", { model: "ov-circuit", overload_retry: retry });
+  model("ov-multi", { model: "ov-multi-a" }, {
+    fallback_model_routings: [],
+    model_routings: [
+      { provider: "ovfake", wire_protocol: "openai", model: "ov-multi-a" },
+      { provider: "ovfake", wire_protocol: "openai", model: "ov-multi-b" },
+    ],
+  });
   model("ov-defaults", { model: "ov-def", openai_body_defaults: { max_tokens: 32768, temperature: 0.2 } });
   setPrimaryConfigDirForTests(tmpRoot);
   modelConfigLoader.clearCache();
@@ -340,5 +349,73 @@ describe("OpenAI SSE: upstream closes without finish_reason", () => {
     expect(err).toBeInstanceOf(ProviderAPIError);
     expect((err as ProviderAPIError).status).toBe(502);
     expect(String((err as Error).message)).toContain("without finish_reason");
+  });
+});
+
+describe("circuit breaker vs retries (2026-12-03 follow-up)", () => {
+  const timeout = () => new ProviderTimeoutError("SSE stream stalled; no data for 120000ms", 120_000, { stallPhase: "mid_stream" });
+  const firstTokenTimeout = () => new ProviderTimeoutError("SSE stream sent no first token within 120000ms", 120_000, { stallPhase: "first_token" });
+
+  beforeEach(() => resetRouteBreakers());
+
+  test("a first-token stall opens the breaker", async () => {
+    OvProvider.streams = [firstTokenTimeout()];
+    try {
+      for await (const _ of router().streamWithFallback({ logicalModel: "ov-plain", requestData: { ...req, stream: true }, targetProtocol: "openai" })) { /* drain */ }
+    } catch { /* expected */ }
+    expect(routeBreakerOpenReason("ovfake", "ov-plain")).toBeDefined();
+  });
+
+  test("a mid-stream stall (output already sent) does not open the breaker", async () => {
+    OvProvider.streams = [{ chunks: [chunk("partial ")], thenThrow: timeout() }];
+    let thrown: unknown;
+    try {
+      for await (const _ of router().streamWithFallback({ logicalModel: "ov-plain", requestData: { ...req, stream: true }, targetProtocol: "openai" })) { /* drain */ }
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(MidStreamRouteError);
+    expect(routeBreakerOpenReason("ovfake", "ov-plain")).toBeUndefined();
+  });
+
+  test("single-route stream keeps retrying after its own first-token timeout opened the circuit", async () => {
+    OvProvider.streams = [firstTokenTimeout(), overloaded(), [chunk("recovered", "stop"), "data: [DONE]\n\n"]];
+    const out: string[] = [];
+    for await (const c of router().streamWithFallback({ logicalModel: "ov-circuit", requestData: { ...req, stream: true }, targetProtocol: "openai" })) out.push(c);
+    expect(out.join("")).toContain("recovered");
+    expect(OvProvider.calls.length).toBe(3);
+  });
+
+  test("single-route stream keeps retrying when another request opened the circuit", async () => {
+    tripRouteBreaker("ovfake", "ov-circuit", "no response within 300s", 180);
+    OvProvider.streams = [overloaded(), [chunk("ok", "stop"), "data: [DONE]\n\n"]];
+    const out: string[] = [];
+    for await (const c of router().streamWithFallback({ logicalModel: "ov-circuit", requestData: { ...req, stream: true }, targetProtocol: "openai" })) out.push(c);
+    expect(out.join("")).toContain("ok");
+    expect(OvProvider.calls.length).toBe(2);
+  });
+
+  test("single-route non-stream keeps retrying when the circuit is open", async () => {
+    tripRouteBreaker("ovfake", "ov-circuit", "no response within 300s", 180);
+    OvProvider.byModel.set("ov-circuit", [overloaded(), ok("fine")]);
+    const res = await router().callWithFallback({ logicalModel: "ov-circuit", requestData: { ...req }, targetProtocol: "openai" });
+    expect(JSON.stringify(res)).toContain("fine");
+  });
+
+  test("multi-route: an open circuit is skipped when another eligible route is closed", async () => {
+    tripRouteBreaker("ovfake", "ov-multi-a", "no response within 60s", 180);
+    OvProvider.byModel.set("ov-multi-b", [ok("from b")]);
+    const res = await router().callWithFallback({ logicalModel: "ov-multi", requestData: { ...req }, targetProtocol: "openai" });
+    expect(JSON.stringify(res)).toContain("from b");
+    expect(OvProvider.calls.map((c) => c.model)).toEqual(["ov-multi-b"]);
+  });
+});
+
+describe("stream_idle_timeout_seconds schema", () => {
+  test("route accepts stream_idle_timeout_seconds and rejects non-positive values", async () => {
+    const { RouteConfigSchema } = await import("@model-proxy/contracts/schemas/routing.ts");
+    expect(RouteConfigSchema.safeParse({ provider: "p", model: "m", stream_idle_timeout_seconds: 300 }).success).toBe(true);
+    expect(RouteConfigSchema.safeParse({ provider: "p", model: "m" }).success).toBe(true);
+    expect(RouteConfigSchema.safeParse({ provider: "p", model: "m", stream_idle_timeout_seconds: 0 }).success).toBe(false);
   });
 });

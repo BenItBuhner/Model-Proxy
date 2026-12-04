@@ -36,14 +36,23 @@ export class ProviderAPIError extends Error {
   }
 }
 
-/** Raised when the proxy's own upstream timeout aborts a provider request. */
+/** Which streaming window expired: before the first SSE payload, or silence after it. */
+export type StreamStallPhase = "first_token" | "mid_stream";
+
 export class ProviderTimeoutError extends Error {
   readonly timeoutMs: number;
+  /** Set by the SSE reader so callers can tell a first-token stall from a mid-stream one. */
+  readonly stallPhase: StreamStallPhase | undefined;
 
-  constructor(message: string, timeoutMs: number, options: { cause?: unknown } = {}) {
+  constructor(
+    message: string,
+    timeoutMs: number,
+    options: { cause?: unknown; stallPhase?: StreamStallPhase } = {},
+  ) {
     super(message);
     this.name = "ProviderTimeoutError";
     this.timeoutMs = timeoutMs;
+    this.stallPhase = options.stallPhase;
     if (options.cause !== undefined) {
       (this as { cause?: unknown }).cause = options.cause;
     }
