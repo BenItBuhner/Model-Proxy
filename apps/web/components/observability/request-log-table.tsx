@@ -47,7 +47,21 @@ export function RequestLogTable({
                 {formatRelativeTime(record.timestamp)}
               </Td>
               <Td>
-                <div className="text-bone-900">{truncate(record.requestedModel, 34)}</div>
+                {onSelect !== undefined ? (
+                  <button
+                    type="button"
+                    aria-label={`Inspect request ${record.requestId}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(record.requestId);
+                    }}
+                    className="block max-w-full text-left text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                  >
+                    {truncate(record.requestedModel, 34)}
+                  </button>
+                ) : (
+                  <div className="text-bone-900">{truncate(record.requestedModel, 34)}</div>
+                )}
                 <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-bone-300">
                   {record.method} {record.endpoint.replace(/^\/v1\//, "")}
                 </div>

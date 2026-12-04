@@ -1,13 +1,13 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnalyticsFilters } from "@/components/observability/analytics-filters";
 import { CostSettingsPanel } from "@/components/observability/cost-settings-panel";
 import { formatCount } from "@/lib/format";
 import { RequestDetailPanel, type RequestTrace } from "@/components/observability/request-detail-panel";
 import { RequestLogTable } from "@/components/observability/request-log-table";
+import { reconcileRequestSelection, traceForSelectedRequest } from "@/components/observability/request-selection";
 import { AnalyticsDashboard } from "@/components/observability/analytics-dashboard";
 import { UsageBreakdownTable } from "@/components/observability/usage-breakdown";
 import { UsageTimeRangeControls } from "@/components/observability/usage-time-range";
@@ -21,7 +21,7 @@ import { StatusDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { apiFetch } from "@/lib/api";
-import { getMe, type ObservabilityFilters, type PrincipalInfo, type RequestLogRecord } from "@/lib/endpoints";
+import { getMe, type ObservabilityFilters, type PrincipalInfo } from "@/lib/endpoints";
 import { openEventStream, type EventStreamHandle } from "@/lib/test-dispatch";
 import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 
@@ -103,7 +103,7 @@ function AdminUsageView({
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [trace, setTrace] = useState<RequestTrace | undefined>(undefined);
   const [loadingTrace, setLoadingTrace] = useState(false);
-  const lastSelectedRecordRef = useRef<RequestLogRecord | undefined>(undefined);
+  const suppressAutoSelectRef = useRef(false);
 
   // One filter model: the time-range window merged with the filter bar drives
   // the summary tiles, trend chart, route breakdown, and request log alike.
@@ -115,19 +115,27 @@ function AdminUsageView({
     useUsagePageData({ filters, bucket: range.bucket, offset });
 
   useEffect(() => {
-    const selected = records.find((record) => record.requestId === selectedId);
-    if (selected !== undefined) {
-      lastSelectedRecordRef.current = selected;
+    const selection = reconcileRequestSelection(
+      records,
+      selectedId,
+      !suppressAutoSelectRef.current,
+    );
+    if (selection.cleared) {
+      suppressAutoSelectRef.current = true;
+      setSelectedId(undefined);
+      setTrace(undefined);
+      setLoadingTrace(false);
       return;
     }
-    if (selectedId === undefined && records.length > 0) {
-      setSelectedId(records[0]?.requestId);
-    }
+    if (selection.selectedId !== selectedId) setSelectedId(selection.selectedId);
   }, [records, selectedId]);
 
   useEffect(() => {
+    // Drop the previous trace immediately; the render-time requestId check
+    // below also covers the interval before this effect runs.
+    setTrace(undefined);
     if (selectedId === undefined) {
-      setTrace(undefined);
+      setLoadingTrace(false);
       return;
     }
     const requestId = selectedId;
@@ -174,16 +182,28 @@ function AdminUsageView({
     };
   }, [selectedId]);
 
-  const selectedRecord = useMemo(() => {
-    const current = records.find((record) => record.requestId === selectedId);
-    return current ?? lastSelectedRecordRef.current;
-  }, [records, selectedId]);
+  const selectedRecord = useMemo(
+    () => reconcileRequestSelection(records, selectedId).record,
+    [records, selectedId],
+  );
+  const selectedTrace = traceForSelectedRequest(trace, selectedId);
   const pageStart = total === 0 ? 0 : offset + 1;
   const pageEnd = Math.min(offset + records.length, total);
 
   const updateFilters = (next: ObservabilityFilters): void => {
+    suppressAutoSelectRef.current = true;
+    setSelectedId(undefined);
+    setTrace(undefined);
+    setLoadingTrace(false);
     onBarFiltersChange(next);
     setOffset(0);
+  };
+
+  const selectRequest = (requestId: string): void => {
+    suppressAutoSelectRef.current = false;
+    setTrace(undefined);
+    setLoadingTrace(true);
+    setSelectedId(requestId);
   };
 
   return (
@@ -220,7 +240,11 @@ function AdminUsageView({
         </div>
       ) : null}
 
-      <AnalyticsDashboard summary={summary} />
+      <AnalyticsDashboard
+        summary={summary}
+        loading={summary === undefined && error === undefined}
+        error={error}
+      />
 
       <Panel
         title="usage trends"
@@ -228,12 +252,22 @@ function AdminUsageView({
         accent
       >
         <PanelBody>
-          <UsageTrendChart points={points} bucket={range.bucket} metric="both" />
+          <UsageTrendChart
+            points={points}
+            bucket={range.bucket}
+            metric="both"
+            loading={summary === undefined && error === undefined}
+            error={summary === undefined ? error : undefined}
+          />
         </PanelBody>
       </Panel>
 
       <Panel title="route breakdown" subtitle="tokens and dollars by provider / model" accent>
-        <UsageBreakdownTable summary={summary} />
+        <UsageBreakdownTable
+          summary={summary}
+          loading={summary === undefined && error === undefined}
+          error={error}
+        />
       </Panel>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(420px,4fr)]">
@@ -277,10 +311,10 @@ function AdminUsageView({
             </div>
           }
         >
-          <RequestLogTable records={records} selectedId={selectedId} onSelect={setSelectedId} />
+          <RequestLogTable records={records} selectedId={selectedId} onSelect={selectRequest} />
         </Panel>
 
-        <RequestDetailPanel record={selectedRecord} trace={trace} loadingTrace={loadingTrace} />
+        <RequestDetailPanel record={selectedRecord} trace={selectedTrace} loadingTrace={loadingTrace} />
       </div>
 
       <details>

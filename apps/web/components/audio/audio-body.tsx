@@ -216,7 +216,7 @@ export function AudioBody({
         err instanceof Error ? err.message : "microphone permission failed",
       );
     }
-  }, [cleanupRecorder, stopRecordingTimer]);
+  }, [cleanupRecorder]);
 
   const stopRecording = useCallback(() => {
     if (recordingState === "recording") {

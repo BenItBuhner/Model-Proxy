@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
+import { fileURLToPath } from "node:url";
 
 const config: NextConfig = {
   output: "export",
+  outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
   reactStrictMode: true,
   trailingSlash: true,
   images: { unoptimized: true },

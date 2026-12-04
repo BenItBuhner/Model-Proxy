@@ -65,7 +65,7 @@ export function UsageDashboard({
         </Button>
       </div>
 
-      <AnalyticsDashboard summary={summary} />
+      <AnalyticsDashboard summary={summary} loading={loading} error={error} />
 
       <Panel
         title="usage trends"
@@ -103,12 +103,18 @@ export function UsageDashboard({
         }
       >
         <PanelBody>
-          <UsageTrendChart points={points} bucket={range.bucket} metric={chartMetric} />
+          <UsageTrendChart
+            points={points}
+            bucket={range.bucket}
+            metric={chartMetric}
+            loading={summary === undefined && error === undefined}
+            error={summary === undefined ? error : undefined}
+          />
         </PanelBody>
       </Panel>
 
       <Panel title="route breakdown" subtitle="tokens and dollars by provider / model" accent>
-        <UsageBreakdownTable summary={summary} />
+        <UsageBreakdownTable summary={summary} loading={loading} error={error} />
       </Panel>
     </div>
   );

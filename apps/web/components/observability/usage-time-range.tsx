@@ -102,8 +102,9 @@ export function UsageTimeRangeControls({
 
       {preset === "custom" ? (
         <div className="grid gap-3 md:grid-cols-2">
-          <Field label="From">
+          <Field label="From" id="usage-custom-since">
             <Input
+              id="usage-custom-since"
               type="datetime-local"
               value={toDatetimeLocalValue(customSince)}
               onChange={(event) =>
@@ -112,8 +113,9 @@ export function UsageTimeRangeControls({
               monospace
             />
           </Field>
-          <Field label="Until">
+          <Field label="Until" id="usage-custom-until">
             <Input
+              id="usage-custom-until"
               type="datetime-local"
               value={toDatetimeLocalValue(customUntil)}
               onChange={(event) =>
@@ -130,8 +132,9 @@ export function UsageTimeRangeControls({
           personal counter
         </div>
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-          <Field label="Count from">
+          <Field label="Count from" id="usage-counter-start">
             <Input
+              id="usage-counter-start"
               type="datetime-local"
               value={toDatetimeLocalValue(counterStart)}
               onChange={(event) => onCounterStartChange(fromDatetimeLocalValue(event.target.value))}
@@ -168,10 +171,18 @@ export function UsageTimeRangeControls({
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }): React.ReactElement {
+function Field({
+  label,
+  id,
+  children,
+}: {
+  label: string;
+  id: string;
+  children: React.ReactNode;
+}): React.ReactElement {
   return (
     <div>
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       {children}
     </div>
   );

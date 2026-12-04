@@ -227,14 +227,26 @@ function ProvidersBody(): React.ReactElement {
                 items.map((p) => (
                   <Tr
                     key={p.name}
-                    onClick={() => open(p.name)}
+                    onClick={() => void open(p.name)}
                     className={
                       p.name === active
                         ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
                         : undefined
                     }
                   >
-                    <Td className="text-bone-900">{p.name}</Td>
+                    <Td className="text-bone-900">
+                      <button
+                        type="button"
+                        aria-label={`Edit provider ${p.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void open(p.name);
+                        }}
+                        className="text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                      >
+                        {p.name}
+                      </button>
+                    </Td>
                     <Td align="center">
                       {p.enabled ? (
                         <Badge tone="phosphor">enabled</Badge>

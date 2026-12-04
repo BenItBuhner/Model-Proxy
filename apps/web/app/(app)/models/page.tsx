@@ -6,7 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Badge, StatusDot } from "@/components/ui/badge";
+import { StatusDot } from "@/components/ui/badge";
 import { Table, Thead, Tr, Th, Td, EmptyRow } from "@/components/ui/table";
 import {
   createModel,
@@ -17,6 +17,7 @@ import {
   type ModelListItem,
 } from "@/lib/endpoints";
 import { formatRelativeTime } from "@/lib/utils";
+import { planModelPersist, stateAfterModelCreate } from "@/components/models/model-editor-state";
 
 export default function ModelsPage(): React.ReactElement {
   return (
@@ -123,18 +124,29 @@ function ModelsBody(): React.ReactElement {
   }
 
   async function persist(): Promise<void> {
-    if (draft === undefined) return;
-    setStatus("saving…");
+    if (draft === undefined) {
+      setStatus("error: No model draft is open; nothing was saved.");
+      return;
+    }
     try {
-      const parsed = JSON.parse(draft.raw) as Record<string, unknown>;
-      if (creatingNew) {
-        await createModel(String(parsed["logical_name"]), parsed);
-      } else if (active !== undefined) {
-        await saveModel(active, parsed);
+      const operation = planModelPersist({ active, creatingNew }, draft.raw);
+      if (operation.kind === "none") {
+        setStatus(`error: ${operation.reason}`);
+        return;
+      }
+
+      setStatus("saving…");
+      if (operation.kind === "create") {
+        await createModel(operation.name, operation.config);
+        const created = stateAfterModelCreate(operation);
+        setActive(created.active);
+        setCreatingNew(created.creatingNew);
+        setDraft({ logical_name: created.logicalName, raw: created.raw });
+      } else {
+        await saveModel(operation.name, operation.config);
       }
       setStatus("saved");
       await reload();
-      setCreatingNew(false);
     } catch (err) {
       setStatus(`error: ${(err as Error).message}`);
     }
@@ -283,14 +295,26 @@ function ModelsBody(): React.ReactElement {
                 models.map((m) => (
                   <Tr
                     key={m.logical_name}
-                    onClick={() => openModel(m.logical_name)}
+                    onClick={() => void openModel(m.logical_name)}
                     className={
                       m.logical_name === active
                         ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
                         : undefined
                     }
                   >
-                    <Td className="text-bone-900">{m.logical_name}</Td>
+                    <Td className="text-bone-900">
+                      <button
+                        type="button"
+                        aria-label={`Edit model ${m.logical_name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void openModel(m.logical_name);
+                        }}
+                        className="text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                      >
+                        {m.logical_name}
+                      </button>
+                    </Td>
                     <Td align="right" className="text-bone-300">
                       {formatRelativeTime(m.modified_at)}
                     </Td>

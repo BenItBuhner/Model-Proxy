@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EventTimeline } from "@/components/test/event-timeline";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 import { truncate } from "@/lib/utils";
 import { FusionPipelineView, type FusionTraceLike } from "./fusion-pipeline-view";
 import { formatCount, formatDurationMs, formatUsd } from "@/lib/format";
+import { isCurrentRequestResponse, traceForSelectedRequest } from "./request-selection";
 
 export interface RequestTrace {
   requestId: string;
@@ -81,46 +82,70 @@ export function RequestDetailPanel({
   trace: RequestTrace | undefined;
   loadingTrace: boolean;
 }): React.ReactElement {
-  const [completionPreview, setCompletionPreview] = useState<string | undefined>(undefined);
-  const [completionError, setCompletionError] = useState<string | undefined>(undefined);
-  const [completionBody, setCompletionBody] = useState<Record<string, unknown> | undefined>(undefined);
+  const [completionPreview, setCompletionPreview] = useState<string | undefined>();
+  const [completionError, setCompletionError] = useState<string | undefined>();
+  const [completionBody, setCompletionBody] = useState<Record<string, unknown> | undefined>();
+  const [completionSourceId, setCompletionSourceId] = useState<string | undefined>();
+  const [completionLoading, setCompletionLoading] = useState(false);
+  const completionSequenceRef = useRef(0);
   const requestId = record?.requestId;
+  const requestIdRef = useRef(requestId);
+  requestIdRef.current = requestId;
+  const selectedTrace = traceForSelectedRequest(trace, requestId);
+
   useEffect(() => {
+    // Invalidate a completion request before clearing the previous request's UI.
+    completionSequenceRef.current += 1;
     setCompletionBody(undefined);
     setCompletionPreview(undefined);
     setCompletionError(undefined);
+    setCompletionSourceId(undefined);
+    setCompletionLoading(false);
   }, [requestId]);
 
   // Extract fusion trace from the completion body or event trace
   const fusionTrace: FusionTrace | undefined = useMemo(() => {
     // Option 1: From stored completion body
-    if (completionBody) {
+    if (completionBody && completionSourceId === requestId) {
       const response = completionBody["response"] as Record<string, unknown> | undefined;
       const body = (response?.["body"] ?? completionBody) as Record<string, unknown> | undefined;
       if (body?.["fusion_trace"]) return body["fusion_trace"] as FusionTrace;
     }
     // Option 2: From event trace (request.finished carries fusionTrace)
-    if (trace?.events) {
-      for (const evt of trace.events) {
+    if (selectedTrace?.events) {
+      for (const evt of selectedTrace.events) {
         if (evt.type === "request.finished" && evt.fusionTrace) {
           return evt.fusionTrace as unknown as FusionTrace;
         }
       }
     }
     return undefined;
-  }, [completionBody, trace]);
+  }, [completionBody, completionSourceId, requestId, selectedTrace]);
 
   const loadCompletion = async (): Promise<void> => {
-    if (record === undefined) return;
+    const completionRequestId = record?.requestId;
+    if (completionRequestId === undefined) return;
+    const sequence = ++completionSequenceRef.current;
+    setCompletionLoading(true);
+    setCompletionBody(undefined);
+    setCompletionPreview(undefined);
+    setCompletionError(undefined);
+    setCompletionSourceId(undefined);
     try {
-      const result = await getStoredCompletion(record.requestId);
+      const result = await getStoredCompletion(completionRequestId);
+      if (!isCurrentRequestResponse(requestIdRef.current, completionRequestId, sequence, completionSequenceRef.current)) return;
       setCompletionBody(result.completion);
       setCompletionPreview(JSON.stringify(result.completion, null, 2).slice(0, 4000));
+      setCompletionSourceId(completionRequestId);
       setCompletionError(undefined);
+      setCompletionLoading(false);
     } catch (err) {
+      if (!isCurrentRequestResponse(requestIdRef.current, completionRequestId, sequence, completionSequenceRef.current)) return;
       setCompletionPreview(undefined);
       setCompletionBody(undefined);
+      setCompletionSourceId(completionRequestId);
       setCompletionError((err as Error).message);
+      setCompletionLoading(false);
     }
   };
 
@@ -161,13 +186,19 @@ export function RequestDetailPanel({
                   {record.errorType ?? "Error"}: {record.errorMessage}
                 </div>
               ) : null}
-              <Button type="button" variant="outline" size="sm" onClick={() => void loadCompletion()}>
-                load stored completion
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={completionLoading}
+                onClick={() => void loadCompletion()}
+              >
+                {completionLoading ? "loading completion…" : "load stored completion"}
               </Button>
-              {completionError !== undefined ? (
+              {completionSourceId === requestId && completionError !== undefined ? (
                 <div className="font-mono text-[11px] text-alert-500">{completionError}</div>
               ) : null}
-              {completionPreview !== undefined ? (
+              {completionSourceId === requestId && completionPreview !== undefined ? (
                 <pre className="max-h-64 overflow-auto bg-ink-900 p-3 font-mono text-[10px] leading-5 text-bone-500 shadow-edge">
                   {completionPreview}
                 </pre>
@@ -180,13 +211,13 @@ export function RequestDetailPanel({
       {/* Fusion Pipeline — live interactive view while running, identical
           retained state once complete (falls back to stored trace). */}
       <FusionPipelineView
-        events={trace?.events ?? []}
-        live={trace?.finished === false || record?.state === "running"}
+        events={selectedTrace?.events ?? []}
+        live={selectedTrace?.finished === false || record?.state === "running"}
         fallbackTrace={fusionTrace as FusionTraceLike | undefined}
       />
 
       <Panel title="verbose event trace" accent className="min-h-0 flex-1" bodyClassName="h-[520px]">
-        <EventTimeline events={trace?.events ?? []} live={trace?.finished === false} />
+        <EventTimeline events={selectedTrace?.events ?? []} live={selectedTrace?.finished === false} />
       </Panel>
     </div>
   );

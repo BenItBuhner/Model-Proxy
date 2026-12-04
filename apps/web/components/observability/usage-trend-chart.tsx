@@ -14,6 +14,7 @@ import {
 import type { AnalyticsTimeseriesPoint } from "@/lib/endpoints";
 import { formatCount, formatUsd } from "@/lib/format";
 import type { UsageBucket } from "@/lib/usage-range";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 
 type ChartRow = AnalyticsTimeseriesPoint & {
   label: string;
@@ -24,21 +25,26 @@ export function UsageTrendChart({
   points,
   bucket,
   metric = "both",
+  loading = false,
+  error,
 }: {
   points: AnalyticsTimeseriesPoint[];
   bucket: UsageBucket;
   metric?: "tokens" | "cost" | "both";
+  loading?: boolean;
+  error?: string;
 }): React.ReactElement {
+  const reducedMotion = usePrefersReducedMotion();
   const data: ChartRow[] = points.map((point) => ({
     ...point,
     label: formatBucketLabel(point.bucket, bucket),
     fullLabel: formatBucketFull(point.bucket, bucket),
   }));
 
-  if (data.length === 0) {
+  if (loading || error !== undefined || data.length === 0) {
     return (
       <div className="flex h-[280px] items-center justify-center font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
-        no usage in this window
+        {loading ? "loading usage trend…" : error !== undefined ? "usage trend unavailable" : "no usage in this window"}
       </div>
     );
   }
@@ -109,7 +115,7 @@ export function UsageTrendChart({
               strokeWidth={2}
               dot={false}
               activeDot={{ r: 4, fill: "rgb(var(--color-phosphor-500))" }}
-              isAnimationActive
+              isAnimationActive={!reducedMotion}
               animationDuration={650}
             />
           ) : null}
@@ -123,7 +129,7 @@ export function UsageTrendChart({
               strokeWidth={2}
               dot={false}
               activeDot={{ r: 4, fill: "rgb(var(--color-bone-900))" }}
-              isAnimationActive
+              isAnimationActive={!reducedMotion}
               animationDuration={650}
             />
           ) : null}
@@ -138,7 +144,7 @@ export function UsageTrendChart({
               strokeDasharray="4 4"
               dot={false}
               activeDot={{ r: 3, fill: "rgb(var(--color-phosphor-300))" }}
-              isAnimationActive
+              isAnimationActive={!reducedMotion}
               animationDuration={650}
             />
           ) : null}

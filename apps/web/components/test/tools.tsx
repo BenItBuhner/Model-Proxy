@@ -62,6 +62,9 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
         return (
           <div key={tool.id} className="bg-ink-700 shadow-edge">
             <button
+              type="button"
+              aria-expanded={isOpen}
+              aria-controls={`tool-editor-${tool.id}`}
               onClick={() => setExpanded(isOpen ? undefined : tool.id)}
               className="flex w-full items-center justify-between px-3 py-2 text-left"
             >
@@ -83,10 +86,11 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
               </span>
             </button>
             {isOpen ? (
-              <div className="space-y-3 border-t border-ink-500 px-3 py-3">
+              <div id={`tool-editor-${tool.id}`} className="space-y-3 border-t border-ink-500 px-3 py-3">
                 <div>
-                  <Label>name</Label>
+                  <Label htmlFor={`tool-name-${tool.id}`}>name</Label>
                   <Input
+                    id={`tool-name-${tool.id}`}
                     monospace
                     value={tool.name}
                     onChange={(e) =>
@@ -95,8 +99,9 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                   />
                 </div>
                 <div>
-                  <Label>description</Label>
+                  <Label htmlFor={`tool-description-${tool.id}`}>description</Label>
                   <Input
+                    id={`tool-description-${tool.id}`}
                     value={tool.description}
                     onChange={(e) =>
                       updateTool(tool.id, { description: e.target.value })
@@ -104,8 +109,9 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                   />
                 </div>
                 <div>
-                  <Label hint="JSON Schema (object)">parameters</Label>
+                  <Label htmlFor={`tool-parameters-${tool.id}`} hint="JSON Schema (object)">parameters</Label>
                   <textarea
+                    id={`tool-parameters-${tool.id}`}
                     rows={7}
                     value={JSON.stringify(tool.parameters, null, 2)}
                     onChange={(e) => {
