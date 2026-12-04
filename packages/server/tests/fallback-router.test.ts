@@ -559,6 +559,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  delete process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO;
   setPrimaryConfigDirForTests(undefined);
   providerRegistry.unregisterProvider("fake");
   providerRegistry.unregisterProvider("fake-proxy");
@@ -800,9 +801,14 @@ describe("FallbackRouter", () => {
     ]);
   });
 
-  test("skips routes whose declared context window is too small", async () => {
+  test("never pre-skips on a context estimate; falls back on a real context-length error", async () => {
     FakeProvider.calls = [];
     FakeProvider.responses = [
+      new ProviderAPIError(
+        "fake API error 400: This model's maximum context length is 5 tokens",
+        400,
+        { body: '{"error":{"code":"context_length_exceeded","message":"This model\'s maximum context length is 5 tokens"}}' },
+      ),
       {
         id: "large-context",
         object: "chat.completion",
@@ -827,13 +833,16 @@ describe("FallbackRouter", () => {
     });
 
     expect(result["id"]).toBe("large-context");
+    // The small-context route is still tried first (no heuristic gate).
     expect(FakeProvider.calls.map((call) => call.args.model)).toEqual([
+      "fake-small-context-backend",
       "fake-large-context-backend",
     ]);
   });
 
   test("describes images via a vision-capable model when no route supports them", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {
@@ -893,6 +902,7 @@ describe("FallbackRouter", () => {
 
   test("reuses cached image descriptions across requests", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {
@@ -988,8 +998,9 @@ describe("FallbackRouter", () => {
         name: "RoutingError",
         errors: [
           {
-            error: "multimodal_unsupported",
-            error_type: "RouteEligibilityError",
+            error_type: "invalid_request_error",
+            status_code: 400,
+            error_code: "image_input_unsupported",
           },
         ],
       });
@@ -1001,6 +1012,7 @@ describe("FallbackRouter", () => {
 
   test("describes images for streaming requests to non-multimodal models", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {

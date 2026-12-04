@@ -207,6 +207,7 @@ export class RoutingError extends Error {
     const last = withStatus[withStatus.length - 1]!;
     const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
     const type = typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    // Every route was throttled: hint the longest retry-after any route asked for.
     const ras = withStatus
       .map((e) => e["retry_after_seconds"])
       .filter((v): v is number => typeof v === "number" && v > 0);

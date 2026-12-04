@@ -18,6 +18,8 @@ const DESCRIPTION_PROMPT = `Describe this image in comprehensive detail. Include
 Be thorough and specific - this description will be used by another AI model that cannot see the image directly.`;
 const MAX_CACHE_ENTRIES = 256;
 export const IMAGE_DESCRIPTION_MODEL_ENV = "MODEL_PROXY_IMAGE_DESCRIPTION_MODEL";
+/** Set to "1" to let the proxy auto-pick any multimodal model to describe images. */
+export const IMAGE_DESCRIPTION_AUTO_ENV = "MODEL_PROXY_IMAGE_DESCRIPTION_AUTO";
 const cache = new Map<string, string>();
 export function clearImageDescriptionCache(): void {
   cache.clear();
@@ -57,6 +59,10 @@ export function resolveVisionModel(
     }
     return envModel;
   }
+  // Opt-in only: without an explicitly configured description model the
+  // proxy never ships images to some other (possibly paid) vision model; an
+  // image request with only text-only routes gets a clear 400 instead.
+  if (process.env[IMAGE_DESCRIPTION_AUTO_ENV]?.trim() !== "1") return undefined;
   for (const name of modelConfigLoader.getAvailableModels()) {
     if (excludeModels.has(name) || !canUseLogicalModel(principal, name)) continue;
     let config: ModelRoutingConfig;

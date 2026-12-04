@@ -55,7 +55,8 @@ export type RequestEvent =
       reason:
         | "multimodal_unsupported"
         | "context_window_exceeded"
-        | "audio_capability_unsupported";
+        | "audio_capability_unsupported"
+        | "paid_route_excluded";
       sourceLogicalModel: string;
       isFallback: boolean;
       estimatedPromptTokens?: number;

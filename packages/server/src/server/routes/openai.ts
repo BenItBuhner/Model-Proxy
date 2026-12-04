@@ -54,7 +54,7 @@ import {
   assertCanUseLogicalModel,
   canListModel,
 } from "../../policy/access-control.ts";
-import { FallbackRouter } from "../../routing/fallback.ts";
+import { FallbackRouter, type ServedRouteInfo } from "../../routing/fallback.ts";
 import { getProviderWireProtocol } from "../../providers/provider-helpers.ts";
 // Fusion is an optional module: only type imports are static; the runtime
 // implementation is loaded lazily when a fusion-enabled model is requested.
@@ -69,7 +69,6 @@ import {
 import { principal, requireAuth } from "../auth.ts";
 import { formatOpenAIError } from "../error-formatters.ts";
 import {
-  estimateRequestTokens,
   recordRequestAbort,
   recordRequestFinish,
   recordRequestProgress,
@@ -79,6 +78,89 @@ import {
 const log = createLogger("routes.openai");
 const MAX_CAPTURED_STREAM_CHARS = parsePositiveInt(process.env.STREAM_CAPTURE_MAX_CHARS) ?? 250_000;
 const STREAM_HEARTBEAT_MS = parsePositiveInt(process.env.STREAM_HEARTBEAT_MS) ?? 5_000;
+const NONSTREAM_KEEPALIVE_MS = parsePositiveInt(process.env.NONSTREAM_KEEPALIVE_MS) ?? 15_000;
+
+/**
+ * Slow, queue-bound providers (kimi-web: Kimi's free-plan server queue can hold a reply for minutes) would hit
+ * Cloudflare's 100 s origin timeout (524) on NON-stream requests. Opt-in per model via `nonstream_keepalive`,
+ * on by default for kimi-web routes.
+ */
+export function wantsNonStreamKeepalive(mc: ModelRoutingConfig): boolean {
+  return mc.nonstream_keepalive ?? mc.model_routings.some((r) => r.provider === "kimi-web");
+}
+
+/**
+ * If the response is ready within NONSTREAM_KEEPALIVE_MS it is returned untouched (real status codes). Otherwise
+ * 200 + application/json headers go out immediately and a single space is dripped every NONSTREAM_KEEPALIVE_MS
+ * (leading whitespace is valid JSON), followed by the final JSON body. An error that happens after the headers
+ * were sent is delivered as the usual OpenAI `{"error":{...}}` JSON body (status stays 200; the real HTTP status is added as
+ * `error.status`).
+ */
+export async function respondNonStreamWithKeepalive(
+  work: () => Promise<Response>,
+  enabled: boolean,
+  extraHeaders: Record<string, string>,
+  intervalMs: number = NONSTREAM_KEEPALIVE_MS,
+): Promise<Response> {
+  const pending = work();
+  if (!enabled) return pending;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const early = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), intervalMs); });
+  const first = await Promise.race([pending, early]);
+  clearTimeout(timer);
+  if (first) return first;
+
+  const enc = new TextEncoder();
+  let drip: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      const put = (chunk: string): boolean => {
+        if (closed) return false;
+        try { ctrl.enqueue(enc.encode(chunk)); return true; } catch { closed = true; return false; }
+      };
+      put(" ");
+      drip = setInterval(() => { if (!put(" ")) clearInterval(drip); }, intervalMs);
+      pending
+        .then(async (res) => {
+          const text = await res.text();
+          if (res.ok || text.trim().startsWith("{")) {
+            if (!res.ok) {
+              try {
+                const body = JSON.parse(text) as Record<string, unknown>;
+                const e = body["error"];
+                if (e && typeof e === "object" && !("status" in e)) (e as Record<string, unknown>)["status"] = res.status;
+                put(JSON.stringify(body));
+                return;
+              } catch { /* fall through */ }
+            }
+            put(text);
+          } else {
+            put(JSON.stringify(formatOpenAIError(res.status || 502, text.slice(0, 500) || "upstream error", "api_error")));
+          }
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          put(JSON.stringify(formatOpenAIError(500, `Error processing request: ${message}`, "internal_server_error")));
+        })
+        .finally(() => {
+          clearInterval(drip);
+          if (!closed) { closed = true; try { ctrl.close(); } catch { /* client gone */ } }
+        });
+    },
+    cancel() { closed = true; clearInterval(drip); },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+      "X-Nonstream-Keepalive": "1",
+      ...extraHeaders,
+    },
+  });
+}
 
 function routingErrorStatus(err: RoutingError): {
   status: ContentfulStatusCode;
@@ -103,14 +185,16 @@ function routingErrorStatus(err: RoutingError): {
 function resolveRoutingErrorResponse(
   err: RoutingError,
   model: string,
-): { status: ContentfulStatusCode; type: string; message: string; code: string | undefined } {
+): { status: ContentfulStatusCode; type: string; message: string; code: string | undefined; retryAfterSeconds?: number } {
   const dominant = err.dominantError();
   if (dominant !== undefined) {
+    const retryAfterSeconds = dominant.status === 429 ? (dominant.retryAfterSeconds ?? 30) : undefined;
     return {
       status: dominant.status as ContentfulStatusCode,
       type: STATUS_TYPE_MAP[dominant.status] ?? "api_error",
       message: dominant.message,
       code: dominant.code,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
     };
   }
   const { status, type } = routingErrorStatus(err);
@@ -120,6 +204,80 @@ function resolveRoutingErrorResponse(
     message: `All routes failed for model '${model}': ${err.summary()}`,
     code: undefined,
   };
+}
+
+/**
+ * Expose the planned route (and any text-only routes skipped for an image
+ * request). No prompt-size estimate is computed or reported.
+ */
+function contextRoutingHeaders(
+  fallback: FallbackRouter,
+  model: string,
+  requestDict: Record<string, unknown>,
+  p: Parameters<FallbackRouter["planContextRouting"]>[2],
+): Record<string, string> {
+  try {
+    const plan = fallback.planContextRouting(model, requestDict, p);
+    const out: Record<string, string> = {};
+    if (plan.plannedRoute !== undefined) {
+      out["X-Model-Proxy-Context-Route"] =
+        `${plan.plannedRoute.sourceModel}:${plan.plannedRoute.provider}/${plan.plannedRoute.model}`;
+      if (plan.plannedRoute.contextWindow !== undefined) {
+        out["X-Model-Proxy-Context-Window"] = String(plan.plannedRoute.contextWindow);
+      }
+    }
+    if (plan.multimodalSkipped.length > 0) {
+      out["X-Model-Proxy-Image-Skipped"] = plan.multimodalSkipped
+        .map((sk) => `${sk.provider}/${sk.model}`)
+        .join(", ");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+const ROUTE_HEADER = "X-Model-Proxy-Context-Route";
+const ROUTE_WINDOW_HEADER = "X-Model-Proxy-Context-Window";
+
+/** `<logical>:<provider>/<model>` label for the route that actually served. */
+export function formatServedRoute(served: ServedRouteInfo): string {
+  return `${served.sourceModel}:${served.provider}/${served.model}`;
+}
+
+/**
+ * Response headers naming the upstream that actually served the request.
+ * The planned primary route is never reported here: a fallback that answered
+ * is what the client sees. When the serving route is not known yet (streaming
+ * header deadline passed) the route headers are omitted and
+ * `X-Model-Proxy-Route-Pending: 1` is set; the served route is then announced
+ * in-band as an SSE comment (`: model-proxy-route ...`).
+ */
+export function servedRouteHeaders(served: ServedRouteInfo | undefined): Record<string, string> {
+  if (served === undefined) return { "X-Model-Proxy-Route-Pending": "1" };
+  const out: Record<string, string> = {
+    [ROUTE_HEADER]: formatServedRoute(served),
+    "X-Model-Proxy-Route-Fallback": served.isFallback ? "1" : "0",
+  };
+  if (served.contextWindow !== undefined) out[ROUTE_WINDOW_HEADER] = String(served.contextWindow);
+  return out;
+}
+
+function withoutPlannedRouteHeaders(headers: Record<string, string>): Record<string, string> {
+  const out = { ...headers };
+  delete out[ROUTE_HEADER];
+  delete out[ROUTE_WINDOW_HEADER];
+  return out;
+}
+
+/**
+ * Max wait for the serving route before stream headers go out. Default 75 s
+ * covers two 30 s TTFT cutoffs plus a fallback's first token, and stays
+ * under Cloudflare's 100 s first-byte limit.
+ */
+function routeHeaderWaitMs(): number {
+  const raw = Number(process.env.MODEL_PROXY_ROUTE_HEADER_WAIT_MS);
+  return Number.isFinite(raw) && raw >= 0 ? Math.min(raw, 90_000) : 75_000;
 }
 
 const STATUS_TYPE_MAP: Record<number, string> = {
@@ -392,7 +550,6 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
   }
   const requestDict = { ...effectiveRequest };
   const isStream = requestDict["stream"] === true;
-  const estimatedPromptTokens = estimateRequestTokens(requestDict);
   try {
     assertCanUseLogicalModel(p, model);
   } catch (err) {
@@ -401,7 +558,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p, estimatedPromptTokens ?? 0);
+  const limitDecision = reserveRequest(p);
   if (!limitDecision.allowed) {
     return c.json(formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
   }
@@ -451,8 +608,6 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     wireProtocol: "responses",
     isStreaming: isStream,
     enforceMode: false,
-    promptTokens: estimatedPromptTokens,
-    promptTokensEstimated: true,
     requestBody: inputRequest,
     persistCompletions: completionPersistenceForRequest(p, undefined),
     userId: p?.userId,
@@ -617,9 +772,11 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
     const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
     const type = resolved?.type ?? (status >= 500 ? "api_error" : "invalid_request_error");
+    const raHeaders: Record<string, string> =
+      resolved?.retryAfterSeconds !== undefined ? { "Retry-After": String(resolved.retryAfterSeconds) } : {};
     recordRequestFinish({ requestId, responseStatus: status, responseTimeMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
     emit({ type: "request.finished", at: nowIso(), status, totalMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
-    return c.json(formatOpenAIError(status, message, type, resolved?.code), status as ContentfulStatusCode);
+    return c.json(formatOpenAIError(status, message, type, resolved?.code), status as ContentfulStatusCode, raHeaders);
   }
 }
 
@@ -856,7 +1013,6 @@ async function handleChatCompletions(
   if (options.forceStream) requestDict["stream"] = true;
   const isStream = Boolean(requestDict["stream"]);
   const p = principal(c);
-  const estimatedPromptTokens = estimateRequestTokens(requestDict);
   try {
     assertCanUseLogicalModel(p, request.model);
   } catch (err) {
@@ -868,7 +1024,7 @@ async function handleChatCompletions(
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p, estimatedPromptTokens ?? 0);
+  const limitDecision = reserveRequest(p);
   if (!limitDecision.allowed) {
     return c.json(
       formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
@@ -901,6 +1057,16 @@ async function handleChatCompletions(
   }
 
   const fallback = new FallbackRouter({ principal: p });
+  // Planned-route headers are NOT sent: the route that actually serves is
+  // reported once known (servedRouteHeaders). Only plan-time facts remain.
+  const ctxHeaders = withoutPlannedRouteHeaders(
+    contextRoutingHeaders(fallback, request.model, requestDict, p),
+  );
+  for (const [hk, hv] of Object.entries(ctxHeaders)) c.header(hk, hv);
+  let servedRoute: ServedRouteInfo | undefined;
+  const onRouteSelected = (served: ServedRouteInfo): void => {
+    servedRoute = served;
+  };
   const enforce = new EnforceRouter(fallback);
   const overrides = {
     header: c.req.header("x-enforce-tool-call"),
@@ -921,8 +1087,6 @@ async function handleChatCompletions(
     wireProtocol: "openai",
     isStreaming: isStream,
     enforceMode: enforceConfig.enabled,
-    promptTokens: estimatedPromptTokens,
-    promptTokensEstimated: true,
     requestBody: requestDict,
     persistCompletions,
     userId: p?.userId,
@@ -948,6 +1112,10 @@ async function handleChatCompletions(
   const clientWantsUsageChunks = clientRequestedUsageChunks(requestDict);
 
   if (isStream) {
+    let resolveRouteHeaders: (served: ServedRouteInfo | undefined) => void = () => {};
+    const routeHeadersReady = new Promise<ServedRouteInfo | undefined>((resolve) => {
+      resolveRouteHeaders = resolve;
+    });
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const encoder = new TextEncoder();
@@ -998,6 +1166,7 @@ async function handleChatCompletions(
                     targetProtocol: "openai",
                     overrides,
                     extraHeaders,
+                    onRouteSelected,
                     ...(p !== undefined ? { principal: p } : {}),
                     ...(signal !== undefined ? { signal } : {}),
                   })
@@ -1006,10 +1175,19 @@ async function handleChatCompletions(
                     requestData: requestDict,
                     targetProtocol: "openai",
                     extraHeaders,
+                    onRouteSelected,
                     ...(p !== undefined ? { principal: p } : {}),
                     ...(signal !== undefined ? { signal } : {}),
                   });
+              let firstChunk = true;
               for await (const chunk of generator) {
+                if (firstChunk) {
+                  firstChunk = false;
+                  resolveRouteHeaders(servedRoute);
+                  if (servedRoute !== undefined) {
+                    safeEnqueue(`: model-proxy-route ${formatServedRoute(servedRoute)}\n\n`);
+                  }
+                }
                 streamUsage.ingest(chunk);
                 if (!clientWantsUsageChunks && isUsageOnlySseChunk(chunk)) continue;
                 if (!safeEnqueue(chunk)) break;
@@ -1074,9 +1252,26 @@ async function handleChatCompletions(
           });
         } finally {
           if (heartbeat !== undefined) clearInterval(heartbeat);
+          resolveRouteHeaders(servedRoute);
         }
       },
     });
+
+    // Hold the response headers until the serving route is known (first
+    // upstream chunk), so X-Model-Proxy-Context-Route names the upstream that
+    // actually answered. Heartbeats are buffered meanwhile; past the deadline
+    // headers go out without the route (announced in-band instead).
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => resolveRouteHeaders(servedRoute);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const served = await Promise.race([
+      routeHeadersReady,
+      new Promise<ServedRouteInfo | undefined>((resolve) => {
+        headerTimer = setTimeout(() => resolve(undefined), routeHeaderWaitMs());
+      }),
+    ]);
+    if (headerTimer !== undefined) clearTimeout(headerTimer);
+    signal.removeEventListener("abort", onAbort);
 
     return new Response(stream, {
       headers: {
@@ -1084,11 +1279,13 @@ async function handleChatCompletions(
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
+        ...ctxHeaders,
+        ...servedRouteHeaders(served),
       },
     });
   }
 
-  return runWithRequestContext(requestId, async () => {
+  const nonStreamWork = (): Promise<Response> => runWithRequestContext(requestId, async (): Promise<Response> => {
     emit({
       type: "request.started",
       at: nowIso(),
@@ -1106,6 +1303,7 @@ async function handleChatCompletions(
             targetProtocol: "openai",
             overrides,
             extraHeaders,
+            onRouteSelected,
             ...(p !== undefined ? { principal: p } : {}),
             ...(signal !== undefined ? { signal } : {}),
           })
@@ -1114,9 +1312,11 @@ async function handleChatCompletions(
             requestData: requestDict,
             targetProtocol: "openai",
             extraHeaders,
+            onRouteSelected,
             ...(p !== undefined ? { principal: p } : {}),
             ...(signal !== undefined ? { signal } : {}),
           });
+      for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
       // Preserve the client-visible model name.
       const responseObj: Record<string, unknown> = { ...response, model: request.model };
 
@@ -1145,7 +1345,7 @@ async function handleChatCompletions(
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);
       if (err instanceof RoutingError) {
-        const { status, type, message, code } = resolveRoutingErrorResponse(err, request.model);
+        const { status, type, message, code, retryAfterSeconds } = resolveRoutingErrorResponse(err, request.model);
         recordRequestFinish({
           requestId,
           responseStatus: status,
@@ -1162,7 +1362,11 @@ async function handleChatCompletions(
           errorType: err.name,
           errorMessage: message,
         });
-        return c.json(formatOpenAIError(status, message, type, code), status);
+        return c.json(
+          formatOpenAIError(status, message, type, code),
+          status,
+          retryAfterSeconds !== undefined ? { "Retry-After": String(retryAfterSeconds) } : {},
+        );
       }
       if (err instanceof RouteExecutionError) {
         const status = (err.statusCode ?? 502) as ContentfulStatusCode;
@@ -1229,6 +1433,7 @@ async function handleChatCompletions(
       );
     }
   });
+  return respondNonStreamWithKeepalive(nonStreamWork, wantsNonStreamKeepalive(modelConfig), ctxHeaders);
 }
 
 // ── Fusion dispatch handler ──────────────────────────────────────────
@@ -1297,8 +1502,6 @@ async function handleFusionRequest(
       wireProtocol: "openai",
       isStreaming: isStream,
       enforceMode: false,
-      promptTokens: estimateRequestTokens(requestDict),
-      promptTokensEstimated: true,
       requestBody: requestDict,
       persistCompletions,
       userId: p?.userId,
@@ -1367,19 +1570,8 @@ async function handleFusionRequest(
             finish_reason: result.finishReason || "stop",
           },
         ],
-        usage: result.usage ?? (() => {
-          const promptTokens = estimateRequestTokens(requestDict) ?? 0;
-          const completionTokens = result.content
-            ? Math.ceil(result.content.length / 4)
-            : result.toolCalls
-              ? Math.ceil(JSON.stringify(result.toolCalls).length / 4)
-              : 0;
-          return {
-            prompt_tokens: promptTokens,
-            completion_tokens: completionTokens,
-            total_tokens: promptTokens + completionTokens,
-          };
-        })(),
+        // Real upstream usage only; null when the pipeline reported none.
+        usage: result.usage ?? null,
       };
 
       // Attach the full fusion trace for analytics/observability
@@ -1563,8 +1755,6 @@ async function handleFusionStream(
               promptTokens: fusionUsage.promptTokens,
               completionTokens: fusionUsage.completionTokens,
               totalTokens: fusionUsage.totalTokens,
-              promptTokensEstimated: true,
-              completionTokensEstimated: true,
             }
           : {}),
       });

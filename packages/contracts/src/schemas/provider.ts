@@ -72,6 +72,8 @@ export const RequestConfigSchema = z
     retry_on_status: z.array(z.number().int()).default([]),
     default_parameters: z.record(z.unknown()).default({}),
     required_parameters: z.array(z.string()).default([]),
+    bust_prefix_cache: z.boolean().optional(),
+    retry_unusable_output: z.boolean().optional(),
   })
   .passthrough();
 
@@ -114,6 +116,7 @@ export const ProviderTypeSchema = z.enum([
   "codex",
   "supergrok",
   "prism-astra",
+  "kimi-web",
 ]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;

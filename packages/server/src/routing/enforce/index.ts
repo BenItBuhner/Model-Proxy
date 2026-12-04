@@ -79,6 +79,8 @@ export interface EnforceCallArgs {
   extraHeaders?: Record<string, string>;
   /** Optional per-request overrides (header / query). */
   overrides?: PerRequestOverrides;
+  /** Forwarded to FallbackRouter: reports the upstream that actually served. */
+  onRouteSelected?: Parameters<FallbackRouter["streamWithFallback"]>[0]["onRouteSelected"];
 }
 
 /**
@@ -113,6 +115,7 @@ export class EnforceRouter {
         ...(args.principal !== undefined ? { principal: args.principal } : {}),
         ...(args.signal !== undefined ? { signal: args.signal } : {}),
         ...(args.extraHeaders !== undefined ? { extraHeaders: args.extraHeaders } : {}),
+        ...(args.onRouteSelected !== undefined ? { onRouteSelected: args.onRouteSelected } : {}),
       });
     }
 
@@ -135,6 +138,7 @@ export class EnforceRouter {
       args.extraHeaders,
       args.principal,
       config,
+      args.onRouteSelected,
     );
     const hadFlag = responseContainsFlag(
       validated,
@@ -169,6 +173,7 @@ export class EnforceRouter {
       if (args.signal !== undefined) streamArgs.signal = args.signal;
       if (args.extraHeaders !== undefined) streamArgs.extraHeaders = args.extraHeaders;
       if (args.principal !== undefined) streamArgs.principal = args.principal;
+      if (args.onRouteSelected !== undefined) streamArgs.onRouteSelected = args.onRouteSelected;
       for await (const chunk of this.fallbackRouter.streamWithFallback(streamArgs)) {
         yield chunk;
       }
@@ -194,6 +199,7 @@ export class EnforceRouter {
       args.extraHeaders,
       args.principal,
       config,
+      args.onRouteSelected,
     );
     const hadFlag = responseContainsFlag(
       validated,
@@ -234,6 +240,7 @@ export class EnforceRouter {
     extraHeaders: Record<string, string> | undefined,
     principal: Principal | undefined,
     config: ResolvedEnforceConfig,
+    onRouteSelected?: Parameters<FallbackRouter["streamWithFallback"]>[0]["onRouteSelected"],
   ): Promise<Record<string, unknown>> {
     let currentRequest = seedRequest;
     let lastReason = "no attempt completed";
@@ -260,6 +267,7 @@ export class EnforceRouter {
         ...(principal !== undefined ? { principal } : {}),
         ...(signal !== undefined ? { signal } : {}),
         ...(extraHeaders !== undefined ? { extraHeaders } : {}),
+        ...(onRouteSelected !== undefined ? { onRouteSelected } : {}),
       });
 
       // 1. Explicit empty/whitespace guard — catches the null/empty-content bug.

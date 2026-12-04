@@ -11,7 +11,7 @@
  * (see proxy-client.ts); only Prism-origin calls run here with credentials.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, chmodSync, copyFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -1021,6 +1021,72 @@ export class PrismBrowserExecutor implements TurnExecutor {
   private apiPage: Page | undefined;
   private roundRobin = 0;
   private cachedSandbox: SandboxPublish | undefined;
+  // Login persistence (2026-10-29): the in-memory context renews Prism cookies, but
+  // they were never written back, so every restart reloaded a stale storageState.
+  private persistTimer: ReturnType<typeof setInterval> | undefined;
+  private persistPath: string | undefined;
+
+  private static sessionExp(cookies: { name: string; value: string; domain?: string }[]): number {
+    const c = cookies.find((x) => x.name === "prism_session_token" && (x.domain ?? "").includes("prism.openai.com"));
+    if (c === undefined) return 0;
+    try {
+      const part = c.value.split(".")[1] ?? "";
+      const json = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as { exp?: number };
+      return typeof json.exp === "number" ? json.exp : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private startStoragePersist(path: string): void {
+    if (process.env["PRISM_AGENT_PERSIST_STORAGE"] === "false") return;
+    this.persistPath = path;
+    const every = Math.max(60_000, Number(process.env["PRISM_AGENT_PERSIST_MS"] ?? 900_000) || 900_000);
+    setTimeout(() => void this.persistStorageNow("initial"), 90_000);
+    this.persistTimer = setInterval(() => void this.persistStorageNow("periodic"), every);
+    log.info("storage persist enabled", { everyMs: every });
+  }
+
+  /** Write the live login back to disk; never regress to an older/expired session. */
+  private async persistStorageNow(reason: string): Promise<void> {
+    const path = this.persistPath;
+    const ctx = this.context;
+    if (path === undefined || ctx === undefined) return;
+    try {
+      const state = await ctx.storageState();
+      const nowS = Date.now() / 1000;
+      const newExp = PrismBrowserExecutor.sessionExp(state.cookies as never);
+      if (newExp <= nowS + 300) {
+        log.warn("storage persist skipped: live session not fresh", { reason });
+        return;
+      }
+      let oldExp = 0;
+      try {
+        const old = JSON.parse(readFileSync(path, "utf8")) as { cookies?: never[] };
+        oldExp = PrismBrowserExecutor.sessionExp(old.cookies ?? []);
+      } catch {
+        /* missing/corrupt old file: allow write */
+      }
+      if (newExp < oldExp) {
+        log.info("storage persist skipped: disk session newer", { reason });
+        return;
+      }
+      if (newExp === oldExp && reason === "periodic") return;
+      const tmp = `${path}.tmp`;
+      writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      try {
+        copyFileSync(path, `${path}.bak-last-good`);
+        chmodSync(`${path}.bak-last-good`, 0o600);
+      } catch {
+        /* first write */
+      }
+      renameSync(tmp, path);
+      log.info("persisted storage state", { reason, sessionTtlH: Math.round(((newExp - nowS) / 3600) * 10) / 10 });
+    } catch (err) {
+      log.warn("storage persist failed", { reason, message: (err as Error).message });
+    }
+  }
   /** Serialize ensureSandbox so idle refresh and dead-sandbox retry cannot interleave. */
   private provisionLock: Promise<void> = Promise.resolve();
   private lastProvisionAt = 0;
@@ -1070,6 +1136,7 @@ export class PrismBrowserExecutor implements TurnExecutor {
         storageState: storagePath,
         viewport: { width: 1280, height: 900 },
       });
+      this.startStoragePersist(storagePath as string);
     } else {
       log.info("launching persistent Chromium", {
         profileDir: this.cfg.profileDir,
@@ -1533,6 +1600,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
   }
 
   async stop(): Promise<void> {
+    if (this.persistTimer !== undefined) clearInterval(this.persistTimer);
+    this.persistTimer = undefined;
+    await this.persistStorageNow("shutdown");
     try {
       await this.context?.close();
       await this.browser?.close();

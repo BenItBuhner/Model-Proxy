@@ -98,6 +98,10 @@ function openaiArgsFromRequest(
     response_format: request["response_format"],
     reasoning: request["reasoning"],
     reasoning_effort: request["reasoning_effort"] as string | undefined,
+    // Top-level thinking budget (e.g. NIM / vLLM-style `thinking_budget`).
+    ...(request["thinking_budget"] !== undefined
+      ? { thinking_budget: request["thinking_budget"] }
+      : {}),
     chat_template_kwargs: request["chat_template_kwargs"] as
       | Record<string, unknown>
       | undefined,
@@ -623,6 +627,9 @@ async function callProvider(
   signal: AbortSignal | undefined,
 ): Promise<Record<string, unknown>> {
   const baseContext = buildContext(route, signal);
+  if (route.nonstreamTimeoutSeconds !== undefined) {
+    baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
+  }
   const ctx = await resolveAccountContext(baseContext);
   try {
     return await callProviderWithContext(provider, protocol, request, route, ctx);

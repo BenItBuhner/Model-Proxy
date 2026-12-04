@@ -22,6 +22,11 @@ export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
   }
   const project = c.req.header("x-opencode-project");
   if (project !== undefined && project.length > 0) headers["x-opencode-project"] = project;
+  // kimi-web bridge controls (mode race|balance, account pin, supersede, job id); other upstreams ignore them.
+  for (const name of ["x-kimi-mode", "x-kimi-account", "x-kimi-supersede", "x-kimi-job"]) {
+    const value = c.req.header(name);
+    if (value !== undefined && value.length > 0 && value.length <= 200) headers[name] = value;
+  }
   const userAgent = c.req.header("user-agent");
   // Forward official client UAs (opencode/codex/grok-cli). Browser UAs forwarded
   // to CDN-fronted APIs (e.g. Groq) can trip Cloudflare Error 1010 signature bans.

@@ -70,12 +70,12 @@ describe("routing request analysis", () => {
     ).toBe(false);
   });
 
-  test("returns a prompt token estimate", () => {
+  test("computes no prompt token estimate", () => {
     const analysis = analyzeRequestForRouting({
       model: "general",
       messages: [{ role: "user", content: "hello world" }],
     });
     expect(analysis.hasMultimodalContent).toBe(false);
-    expect(analysis.estimatedPromptTokens).toBeGreaterThan(0);
+    expect("estimatedPromptTokens" in analysis).toBe(false);
   });
 });

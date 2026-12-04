@@ -176,15 +176,14 @@ Unblocked path for Sol remains green. Astra is a **hard Prism entitlement blocke
 
 ## Last probe
 
-- **When:** 2026-09-17T15:16:34Z (2026-09-17 10:16 CDT)
-- **Fable (`fable-astra-debug` / `claude-fable-5-1-high`):** still running (reconnect loop to api2.cursor.sh; PID alive; no restart)
-- **prism-agent:** was active but Sol hung `deadline_exceeded` on stale sandbox; **restarted** unit; post-restart `headless_online=True`, `sandbox_ready=True`, `signed_in=True` (worker_count=2); sandbox reprovisioned (`syncReady=true`, proxyStatus still 503 on provision log)
-- **Sol `gpt-5.6-sol`:** HTTP 200 GREEN in ~11.18s — `PONG` (after restart; pre-restart attempts timed out / deadline_exceeded)
-- **Astra `gpt-6-astra` xhigh:** HTTP 503 in ~2.00s — journal `error:prism_unsupported_model` (`400: Unsupported assistant model`)
-- **Astra `gpt-6-astra` medium:** HTTP 503 in ~3.81s — same unsupported_model class
-- **Statsig:** still Sol+Terra only (no Astra); Fable notes NetworkNotModified on `prism_codex_models`; lcut=1789633201956; maint=degraded_banner
-- **Note:** No Astra entitlement recovery. No Fable death. No notify (Sol green + Astra still 503 + Fable up).
-
+- **When:** 2026-10-15T11:27:00Z (2026-10-15 06:27 CDT)
+- **Fable:** still down (no tmux session fable-astra-debug, no agent process). Restart retried with claude-fable-5-1-high: `agent -p` still returns "Authentication required" (`agent status` misleadingly prints logged in). Needs `agent login` on Local Server.
+- **prism-agent:** active since 11:09Z, but worker still logs "prism auth probe inconclusive" (404) every minute, so sandbox_ready not confirmed. Not restarted again (restarted 18 min earlier with no change).
+- **Sol gpt-5.6-sol:** HTTP 400 from proxy guard (only gpt-6-luna allowlisted). Not green.
+- **Astra gpt-6-astra xhigh:** HTTP 400, blocked (not on allowlist)
+- **Astra gpt-6-astra medium:** HTTP 503, provider key cooldown
+- **Statsig:** live dump status 200, astra 0, sol 0, terra 0, luna 3 (Luna only)
+- **Notify:** nothing improved; Fable restart still blocked on agent CLI login (second consecutive run)
 
 ## Recheck timeline (UTC, 2026-09-17) — temporary-outage watch
 

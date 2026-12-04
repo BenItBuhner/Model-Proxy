@@ -1,9 +1,7 @@
 import { isObject } from "../shared/utils.ts";
-import { estimateRequestTokens } from "../server/request-log.ts";
 
 export interface RoutingRequestAnalysis {
   hasMultimodalContent: boolean;
-  estimatedPromptTokens: number | undefined;
 }
 
 
@@ -44,6 +42,5 @@ export function analyzeRequestForRouting(
 ): RoutingRequestAnalysis {
   return {
     hasMultimodalContent: hasMultimodalContent(requestData),
-    estimatedPromptTokens: estimateRequestTokens(requestData),
   };
 }

@@ -599,29 +599,8 @@ export class FusionRouter {
     const succeeded = combined.filter(r => r.success).length;
     log.info(`subagent execution complete: ${succeeded}/${combined.length} succeeded`);
 
-    // Collect costs from subagent calls
-    for (const r of subagentResults) {
-      if (r.success && r.content) {
-        const estTokens = Math.ceil(r.content.length / 4);
-        const pricing = resolvePricing({ requestedModel: r.usedModelRouting });
-        const costs_ = calculateCosts(
-          usageSnapshotFromCounts({
-            promptTokens: estTokens,
-            completionTokens: estTokens,
-            totalTokens: estTokens * 2,
-          }),
-          pricing,
-        );
-        costs.push({
-          modelRouting: r.usedModelRouting,
-          promptTokens: estTokens,
-          completionTokens: estTokens,
-          totalTokens: estTokens * 2,
-          userCostUsd: costs_.userCostUsd,
-          typicalCostUsd: costs_.typicalCostUsd,
-        });
-      }
-    }
+    // Subagent calls expose no upstream usage here; they are NOT costed from
+    // a chars/4 estimate (real provider usage only — unknown stays unknown).
 
     // Layer 5: Fuse responses
     const fusionResult = await this.responseFuser.fuse(ctx, combined, steps, costs);
@@ -664,24 +643,8 @@ export class FusionRouter {
       cacheHit: boolean,
       cacheKey?: string,
     ): void => {
-      const estCosts = results
-        .filter((r) => r.success && r.content)
-        .map((r) => {
-          const estTokens = Math.ceil(r.content.length / 4);
-          const pricing = resolvePricing({ requestedModel: r.usedModelRouting });
-          const c = calculateCosts(
-            usageSnapshotFromCounts({ promptTokens: estTokens, completionTokens: estTokens, totalTokens: estTokens * 2 }),
-            pricing,
-          );
-          return {
-            modelRouting: r.usedModelRouting,
-            promptTokens: estTokens,
-            completionTokens: estTokens,
-            totalTokens: estTokens * 2,
-            userCostUsd: c.userCostUsd,
-            typicalCostUsd: c.typicalCostUsd,
-          };
-        });
+      // No chars/4 estimates: subagent calls carry no upstream usage here.
+      const estCosts: FusionCostEntry[] = [];
       ctx.streamFusionTrace = {
         version: 1,
         effort: ctx.runtimeEffort ?? effort,

@@ -125,6 +125,29 @@ export function isEmptyMeaningfulStreamError(err: unknown): boolean {
   return /stream ended before emitting meaningful content/i.test(err.message);
 }
 
+/**
+ * Real upstream context-window overflow (HTTP error body or an error frame
+ * inside a 200 stream). The proxy does not estimate prompt size up front; it
+ * sends the request and relies on this signal to fall back to the next route.
+ */
+const CONTEXT_LENGTH_RE =
+  /context[_ ]length[_ ]exceeded|maximum context length|context window (?:of|is|has been) exceeded|exceeds? (?:the |its |model'?s? )?(?:maximum )?context (?:window|length|size)|prompt is too long|input (?:is )?too long|too many (?:input )?tokens|reduce the length of the (?:messages|input|prompt)|input tokens? exceed|requested \d+ tokens.*(?:context|maximum)|longer than the model'?s? context/i;
+
+export function isContextLengthError(err: unknown): boolean {
+  const providerErr =
+    err instanceof ProviderAPIError
+      ? err
+      : err instanceof RouteExecutionError && err.originalError instanceof ProviderAPIError
+        ? err.originalError
+        : undefined;
+  const status = extractStatusCode(err);
+  if (status === 429 || status === 401 || status === 403) return false;
+  const text = `${err instanceof Error ? err.message : ""} ${providerErr?.body ?? ""}`;
+  // Throughput limits ("too many tokens per minute") are rate limits, not overflow.
+  if (/rate[\s_-]?limit|per[\s_-](?:minute|hour|day)|\btpm\b|quota/i.test(text)) return false;
+  return CONTEXT_LENGTH_RE.test(text);
+}
+
 export function isFallbackWorthy(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== undefined) {
@@ -179,6 +202,9 @@ export function resolveErrorAction(
   if (isProviderTimeout(err)) return { action: "fallback_no_cooldown" };
   if (isAbortLikeError(err)) return { action: "fallback_no_cooldown" };
   if (isEmptyMeaningfulStreamError(err)) return { action: "fallback_no_cooldown" };
+  // Context overflow is a property of the request vs. this route, not of the
+  // key: move to the next route without cooling anything down.
+  if (isContextLengthError(err)) return { action: "fallback_no_cooldown" };
   if (status === undefined) return { action: "model_key_failure" };
 
   const geminiQuota = classifyGeminiQuota429(providerName, err);

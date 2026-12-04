@@ -853,8 +853,9 @@ describe("request-scoped event tracing", () => {
     expect(running?.requestedModel).toBe("fakee-model");
     expect(running?.resolvedProvider).toBe("fakee");
     expect(running?.resolvedModel).toBe("fakee-backend");
-    expect(running?.promptTokens).toBeGreaterThan(0);
-    expect(running?.promptTokensEstimated).toBe(true);
+    // No proxy-side estimate while running: prompt tokens stay unknown.
+    expect(running?.promptTokens).toBeUndefined();
+    expect(running?.promptTokensEstimated).toBeFalsy();
 
     resolveResponse({
       id: "c-running",

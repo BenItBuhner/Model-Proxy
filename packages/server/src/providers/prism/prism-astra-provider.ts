@@ -13,7 +13,6 @@
  * a bounded number of repair turns before the request fails closed.
  */
 
-import { estimateContextUsage, estimateTokensFromText, XHIGH_REASONING_RESERVE_PER_TURN } from "../../observability/context-estimate.ts";
 import { createLogger } from "../../observability/logger.ts";
 import { substituteEnvVars } from "../../shared/utils.ts";
 import { AbstractProvider, type OpenAICallArgs, type ProviderCallContext } from "../base.ts";
@@ -830,9 +829,6 @@ export class PrismAstraProvider extends AbstractProvider {
     /** True when THIS attempt carries the continuity ledger (resume deltas only). */
     let ledgerSentThisTurn = plan !== undefined && continuityLedger !== undefined;
     const metadata = this.buildMetadata(prismModel, effort, { clientTools: clientToolsMode });
-    // OpenCode treats usage.prompt_tokens as the whole history. Count the full
-    // client body (same estimator as the route skip), never the resume delta.
-    const contextUsage = estimateContextUsage(args);
     if (plan) {
       log.info("prism continuity restored", {
         provider: this.providerName,
@@ -1036,7 +1032,6 @@ export class PrismAstraProvider extends AbstractProvider {
         systemSent: systemSentThisTurn,
         systemReanchorReason,
         ledgerSent: ledgerSentThisTurn,
-        promptTokens: contextUsage.promptTokens,
         inputBytes: wireBytes,
         transcriptCompacted: fitted.report.compacted,
         startedAt,
@@ -1253,7 +1248,6 @@ export class PrismAstraProvider extends AbstractProvider {
       systemReanchorReason?: string;
       /** True when this turn's wire carried the continuity ledger. */
       ledgerSent?: boolean;
-      promptTokens: number;
       /** Serialized wire input actually sent to Prism (UTF-8 bytes). */
       inputBytes?: number;
       /** True when the transcript was trimmed to the transport budget. */
@@ -1283,18 +1277,8 @@ export class PrismAstraProvider extends AbstractProvider {
         function: { name: call.name, arguments: call.arguments },
       }));
     }
-    const completionText = [
-      body.content ?? "",
-      body.reasoning ?? "",
-      ...body.toolCalls.flatMap((call) => [call.name, call.arguments]),
-    ].join("");
-    const outputTokens = estimateTokensFromText(completionText);
-    // This turn's xhigh reasoning is not in the request body yet, so the
-    // 25000 reserve is added only to completion_tokens. Historical assistant
-    // turns are not folded into prompt_tokens.
-    const reasoningTokens = meta.effortSent === "xhigh" ? XHIGH_REASONING_RESERVE_PER_TURN : 0;
-    const promptTokens = meta.promptTokens;
-    const completionTokens = outputTokens + reasoningTokens;
+    // Prism exposes no token usage. The completion carries NO usage object
+    // (recorded as null downstream) rather than a chars/4 estimate.
     log.info("prism turn completed", {
       provider: this.providerName,
       jobId: meta.jobId,
@@ -1321,15 +1305,6 @@ export class PrismAstraProvider extends AbstractProvider {
       created: Math.floor(Date.now() / 1000),
       model,
       choices: [{ index: 0, message, finish_reason: body.finishReason }],
-      usage: {
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens,
-        total_tokens: promptTokens + completionTokens,
-        estimated: true,
-        ...(reasoningTokens > 0
-          ? { completion_tokens_details: { reasoning_tokens: reasoningTokens } }
-          : {}),
-      },
       prism: {
         job_id: meta.jobId,
         attempt: meta.attempt,

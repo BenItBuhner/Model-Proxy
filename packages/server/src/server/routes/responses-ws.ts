@@ -29,7 +29,6 @@ import {
   noAuthPrincipal,
 } from "../../storage/identity-store.ts";
 import {
-  estimateRequestTokens,
   recordRequestFinish,
   recordRequestStart,
 } from "../request-log.ts";
@@ -280,8 +279,6 @@ async function handleWsResponseCreateNative(
       wireProtocol: "responses",
       isStreaming: true,
       enforceMode: false,
-      promptTokens: estimateRequestTokens(requestDict),
-      promptTokensEstimated: true,
       requestBody: rawRequest,
       persistCompletions: false,
       userId: state.principal?.userId,

@@ -38,6 +38,8 @@ export function normalizeUsageObject(
   usage: Record<string, unknown>,
 ): UsageSnapshot {
   const out = emptyUsageSnapshot();
+  // A usage block a provider marks as estimated is not real upstream usage.
+  if (usage["estimated"] === true) return out;
   if (protocol === "anthropic") {
     // Anthropic reports uncached input separately from cache reads/writes;
     // promptTokens is normalized to the full prompt (OpenAI semantics) so

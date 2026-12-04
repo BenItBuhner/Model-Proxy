@@ -203,7 +203,7 @@ describe("OpenAIProvider streaming termination", () => {
     expect("content" in delta).toBe(false);
     expect(delta["reasoning_content"]).toBe("thinking");
     const toolCalls = delta["tool_calls"] as Array<Record<string, unknown>>;
-    expect(toolCalls[0]?.["id"]).toBe("call_0");
+    expect(toolCalls[0]?.["id"]).toMatch(/^call_[a-f0-9]{8}_0$/);
     expect(toolCalls[0]?.["index"]).toBe(0);
     expect(toolCalls[0]?.["type"]).toBe("function");
     const fn = toolCalls[0]?.["function"] as Record<string, unknown>;
@@ -272,7 +272,7 @@ describe("OpenAIProvider streaming termination", () => {
     expect("content" in firstDelta).toBe(false);
     const firstToolCall = (firstDelta["tool_calls"] as Array<Record<string, unknown>>)[0]!;
     expect(firstToolCall["index"]).toBe(0);
-    expect(firstToolCall["id"]).toBe("call_0");
+    expect(firstToolCall["id"]).toMatch(/^call_[a-f0-9]{8}_0$/);
     expect(firstToolCall["type"]).toBe("function");
     const firstFn = firstToolCall["function"] as Record<string, unknown>;
     expect(firstFn["name"]).toBe("");
@@ -894,6 +894,270 @@ describe("OpenAIProvider stream smoothing", () => {
     );
     expect(chunks).toHaveLength(4);
   });
+
+  test("uniquifies hardcoded positional call_0 tool-call IDs across separate streams", async () => {
+    const encoder = new TextEncoder();
+    const argsJson = JSON.stringify({ filePath: "a.py", content: "print(1)" });
+    server = Bun.serve({
+      port: 0,
+      fetch() {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        role: "assistant",
+                        tool_calls: [
+                          { index: 0, id: "call_0", type: "function", function: { name: "write", arguments: "" } },
+                        ],
+                      },
+                    },
+                  ],
+                })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        tool_calls: [{ index: 0, function: { arguments: argsJson } }],
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                })}\n\n`,
+              ),
+            );
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    writeProviderConfig(server.url.origin);
+    const provider = new OpenAIProvider("stream-test");
+    const runOnce = async () => {
+      const chunks = await collect(
+        provider.streamOpenAI(
+          { model: "stream-model", messages: [{ role: "user", content: "hi" }], stream: true },
+          { apiKey: "test-key", baseUrlOverride: undefined, timeoutSeconds: 30, signal: undefined },
+        ),
+      );
+      const first = JSON.parse(chunks[0]!.slice("data: ".length)) as Record<string, unknown>;
+      const tc = (((first["choices"] as Array<Record<string, unknown>>)[0]?.["delta"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
+      return tc["id"] as string;
+    };
+    const id1 = await runOnce();
+    const id2 = await runOnce();
+    expect(id1).toMatch(/^call_[a-f0-9]{8}_0$/);
+    expect(id2).toMatch(/^call_[a-f0-9]{8}_0$/);
+    expect(id1).not.toBe(id2);
+  });
+
+  test("uniquifies hardcoded positional call_0 tool-call IDs on non-streaming responses", async () => {
+    server = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  { id: "call_0", type: "function", function: { name: "write", arguments: '{"a":1}' } },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+        });
+      },
+    });
+    writeProviderConfig(server.url.origin);
+    const provider = new OpenAIProvider("stream-test");
+    const runOnce = async () => {
+      const res = (await provider.callOpenAI(
+        { model: "stream-model", messages: [{ role: "user", content: "hi" }], stream: false },
+        { apiKey: "test-key", baseUrlOverride: undefined, timeoutSeconds: 30, signal: undefined },
+      )) as Record<string, unknown>;
+      const tc = (((res["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
+      return tc["id"] as string;
+    };
+    const id1 = await runOnce();
+    const id2 = await runOnce();
+    expect(id1).toMatch(/^call_[a-f0-9]{8}_0$/);
+    expect(id2).toMatch(/^call_[a-f0-9]{8}_0$/);
+    expect(id1).not.toBe(id2);
+  });
+
+  test("injects distinct prefix-cache-busting nonces into tools[0] and messages[0] when bust_prefix_cache is enabled", async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        seenBodies.push((await req.json()) as Record<string, unknown>);
+        return Response.json({
+          id: "chatcmpl-cache-bust",
+          object: "chat.completion",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        });
+      },
+    });
+    writeProviderConfig(server.url.origin, { bust_prefix_cache: true });
+    const provider = new OpenAIProvider("stream-test");
+    const tools = [
+      {
+        type: "function",
+        function: { name: "write", description: "Write a file.", parameters: { type: "object" } },
+      },
+    ];
+    const messages = [{ role: "system", content: "You are helpful." }, { role: "user", content: "hi" }];
+    for (let i = 0; i < 2; i++) {
+      await provider.callOpenAI(
+        { model: "stream-model", messages, tools, stream: false },
+        { apiKey: "test-key", baseUrlOverride: undefined, timeoutSeconds: 30, signal: undefined },
+      );
+    }
+    expect(seenBodies).toHaveLength(2);
+    const desc0 = (((seenBodies[0]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<string, unknown>)["description"] as string);
+    const desc1 = (((seenBodies[1]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<string, unknown>)["description"] as string);
+    const sys0 = ((seenBodies[0]!["messages"] as Array<Record<string, unknown>>)[0]!["content"] as string);
+    const sys1 = ((seenBodies[1]!["messages"] as Array<Record<string, unknown>>)[0]!["content"] as string);
+    expect(desc0).toMatch(/^\[req:[a-f0-9]{8}\] Write a file\.$/);
+    expect(desc1).toMatch(/^\[req:[a-f0-9]{8}\] Write a file\.$/);
+    expect(desc0).not.toBe(desc1);
+    expect(sys0).toMatch(/^\[req:[a-f0-9]{8}\]\nYou are helpful\.$/);
+    expect(sys1).toMatch(/^\[req:[a-f0-9]{8}\]\nYou are helpful\.$/);
+    expect(sys0).not.toBe(sys1);
+    // Caller objects must remain unmutated
+    expect(tools[0]!.function.description).toBe("Write a file.");
+    expect(messages[0]!.content).toBe("You are helpful.");
+  });
+
+  test("self-heals reasoning-only dead-end streams and mid-turn 500 tool parser errors when retry_unusable_output is enabled", async () => {
+    const encoder = new TextEncoder();
+    let attempts = 0;
+    const seenSalts: string[] = [];
+    server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as Record<string, unknown>;
+        if (typeof body["cache_salt"] === "string") seenSalts.push(body["cache_salt"]);
+        attempts += 1;
+        const currentAttempt = attempts;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (currentAttempt === 1) {
+              // Attempt 1: reasoning-only dead-end (stop with empty content and no tool_calls)
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "corrupted copy-to-eos..." } }],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            } else if (currentAttempt === 2) {
+              // Attempt 2: lead-in prose followed by Resin 500 tool-parser error
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [{ index: 0, delta: { role: "assistant", content: "Let me write the script." } }],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    error: { message: "response parser failed: ValueError: Inkling2 emitted an invalid JSON tool call", type: "server_error" },
+                  })}\n\n`,
+                ),
+              );
+            } else {
+              // Attempt 3: clean reasoning + valid tool call
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "clean plan" } }],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          tool_calls: [
+                            { index: 0, id: "call_0", type: "function", function: { name: "write", arguments: '{"path":"ok.ts","content":"console.log(1)"}' } },
+                          ],
+                        },
+                        finish_reason: "tool_calls",
+                      },
+                    ],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            }
+            controller.close();
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    writeProviderConfig(server.url.origin, {
+      max_retries: 3,
+      bust_prefix_cache: true,
+      retry_unusable_output: true,
+    });
+    const provider = new OpenAIProvider("stream-test");
+    const chunks = await collect(
+      provider.streamOpenAI(
+        {
+          model: "stream-model",
+          messages: [{ role: "user", content: "write ok.ts" }],
+          tools: [{ type: "function", function: { name: "write", description: "Write file", parameters: { type: "object" } } }],
+          stream: true,
+        },
+        {
+          apiKey: "test-key",
+          baseUrlOverride: undefined,
+          timeoutSeconds: 30,
+          signal: undefined,
+          bufferPartialToolCalls: true,
+        },
+      ),
+    );
+    expect(attempts).toBe(3);
+    expect(new Set(seenSalts).size).toBe(3);
+    const joined = chunks.join("");
+    expect(joined).not.toContain("corrupted copy-to-eos");
+    expect(joined).not.toContain("Let me write the script.");
+    expect(joined).toContain("clean plan");
+    expect(joined).toContain('"name":"write"');
+    expect(chunks.at(-1)).toBe("data: [DONE]\n\n");
+  });
 });
 
 async function collect(stream: AsyncGenerator<string, void, unknown>): Promise<string[]> {
@@ -904,7 +1168,10 @@ async function collect(stream: AsyncGenerator<string, void, unknown>): Promise<s
   return chunks;
 }
 
-function writeProviderConfig(baseUrl: string): void {
+function writeProviderConfig(
+  baseUrl: string,
+  requestConfigOverrides?: Record<string, unknown>,
+): void {
   writeFileSync(
     join(tmpRoot, "providers", "stream-test.json"),
     JSON.stringify({
@@ -923,6 +1190,7 @@ function writeProviderConfig(baseUrl: string): void {
         header_name: "Authorization",
         header_format: "Bearer {api_key}",
       },
+      ...(requestConfigOverrides ? { request_config: requestConfigOverrides } : {}),
     }),
   );
 }

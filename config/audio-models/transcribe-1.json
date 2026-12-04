@@ -4,6 +4,39 @@
   "default_cooldown_seconds": 30,
   "audio_routings": [
     {
+      "provider": "nvidia-riva-asr",
+      "model": "openai/whisper-large-v3",
+      "format": "nvidia_riva_grpc",
+      "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
+      "timeout_seconds": 30,
+      "language_default": "en",
+      "capabilities": {
+        "streaming": false,
+        "text": false,
+        "verbose_json": false,
+        "srt": false,
+        "vtt": false,
+        "timestamps": false,
+        "url_input": false
+      }
+    },
+    {
+      "provider": "cloudflare",
+      "model": "@cf/openai/whisper-large-v3-turbo",
+      "format": "cloudflare_workers_ai",
+      "timeout_seconds": 20,
+      "language_default": "en",
+      "capabilities": {
+        "streaming": false,
+        "text": true,
+        "verbose_json": true,
+        "srt": false,
+        "vtt": true,
+        "timestamps": false,
+        "url_input": false
+      }
+    },
+    {
       "provider": "groq",
       "model": "whisper-large-v3",
       "format": "openai_audio",

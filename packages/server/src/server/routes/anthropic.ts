@@ -41,7 +41,6 @@ import {
 import { principal, requireAuth } from "../auth.ts";
 import { formatAnthropicError } from "../error-formatters.ts";
 import {
-  estimateRequestTokens,
   recordRequestAbort,
   recordRequestFinish,
   recordRequestProgress,
@@ -91,7 +90,6 @@ export function createAnthropicRoutes(): Hono {
     const requestDict: Record<string, unknown> = { ...request };
     const isStream = Boolean(requestDict["stream"]);
     const p = principal(c);
-    const estimatedPromptTokens = estimateRequestTokens(requestDict);
     try {
       assertCanUseLogicalModel(p, request.model);
     } catch (err) {
@@ -100,7 +98,7 @@ export function createAnthropicRoutes(): Hono {
       }
       throw err;
     }
-    const limitDecision = reserveRequest(p, estimatedPromptTokens ?? 0);
+    const limitDecision = reserveRequest(p);
     if (!limitDecision.allowed) {
       return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
     }
@@ -146,8 +144,6 @@ export function createAnthropicRoutes(): Hono {
       wireProtocol: "anthropic",
       isStreaming: isStream,
       enforceMode: enforceConfig.enabled,
-      promptTokens: estimatedPromptTokens,
-      promptTokensEstimated: true,
       requestBody: requestDict,
       persistCompletions,
       userId: p?.userId,
@@ -621,8 +617,6 @@ function handleAnthropicFusionStream(
               promptTokens: fusionUsage.promptTokens,
               completionTokens: fusionUsage.completionTokens,
               totalTokens: fusionUsage.totalTokens,
-              promptTokensEstimated: true,
-              completionTokensEstimated: true,
             }
           : {}),
       });

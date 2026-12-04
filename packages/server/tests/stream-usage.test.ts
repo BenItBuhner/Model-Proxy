@@ -79,24 +79,32 @@ describe("StreamUsageTracker (anthropic)", () => {
   });
 });
 
-describe("StreamUsageTracker estimation", () => {
-  test("estimates completion tokens from content chars, not framing", () => {
+describe("StreamUsageTracker never estimates", () => {
+  test("openai stream without usage reports unknown completion tokens", () => {
     const tracker = makeTracker("openai");
     tracker.ingest('data: {"choices":[{"index":0,"delta":{"content":"12345678"}}]}\n\n');
     tracker.ingest("data: [DONE]\n\n");
     const result = tracker.finish();
     expect(result.usage).toBeUndefined();
-    expect(result.completionTokens).toBe(2);
-    expect(result.completionTokensEstimated).toBe(true);
+    expect(result.completionTokens).toBeUndefined();
+    expect(result.completionTokensEstimated).toBe(false);
   });
 
-  test("counts anthropic text deltas toward the estimate", () => {
+  test("anthropic stream without usage reports unknown completion tokens", () => {
     const tracker = makeTracker("anthropic");
     tracker.ingest(
       'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"12345678"}}\n\n',
     );
     const result = tracker.finish();
-    expect(result.completionTokens).toBe(2);
-    expect(result.completionTokensEstimated).toBe(true);
+    expect(result.completionTokens).toBeUndefined();
+    expect(result.completionTokensEstimated).toBe(false);
+  });
+
+  test("ignores a usage block marked estimated", () => {
+    const tracker = makeTracker("openai");
+    tracker.ingest('data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":9,"estimated":true}}\n\n');
+    const result = tracker.finish();
+    expect(result.usage).toBeUndefined();
+    expect(result.completionTokens).toBeUndefined();
   });
 });
