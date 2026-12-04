@@ -81,12 +81,12 @@ const STREAM_HEARTBEAT_MS = parsePositiveInt(process.env.STREAM_HEARTBEAT_MS) ??
 const NONSTREAM_KEEPALIVE_MS = parsePositiveInt(process.env.NONSTREAM_KEEPALIVE_MS) ?? 15_000;
 
 /**
- * Slow, queue-bound providers (kimi-web: Kimi's free-plan server queue can hold a reply for minutes) would hit
- * Cloudflare's 100 s origin timeout (524) on NON-stream requests. Opt-in per model via `nonstream_keepalive`,
- * on by default for kimi-web routes.
+ * Slow upstreams can hit a CDN's origin timeout on non-stream requests. Models
+ * can opt into early response headers and whitespace keepalives with
+ * `nonstream_keepalive`.
  */
 export function wantsNonStreamKeepalive(mc: ModelRoutingConfig): boolean {
-  return mc.nonstream_keepalive ?? mc.model_routings.some((r) => r.provider === "kimi-web");
+  return mc.nonstream_keepalive ?? false;
 }
 
 /**
@@ -177,10 +177,10 @@ function routingErrorStatus(err: RoutingError): {
 
 /**
  * Resolve a RoutingError to the client-facing status/type/message/code. When
- * every route failure collapses to one actionable cause (e.g. a Prism
- * session/usage rejection or an oversized payload), surface that specific
- * error verbatim so clients like OpenCode show the real reason instead of an
- * opaque "all routes failed" 503 with a null code (the silent-empty symptom).
+ * every route failure collapses to one actionable cause (e.g. an
+ * authentication/usage rejection or an oversized payload), surface that
+ * specific error verbatim instead of an opaque "all routes failed" 503 with a
+ * null code.
  */
 function resolveRoutingErrorResponse(
   err: RoutingError,
@@ -558,11 +558,6 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p);
-  if (!limitDecision.allowed) {
-    return c.json(formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
-  }
-
   let modelConfig: ModelRoutingConfig;
   try {
     modelConfig = modelConfigLoader.loadConfig(model);
@@ -593,6 +588,11 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       formatOpenAIError(400, "conversation state is only supported by native Responses routes", "invalid_request_error"),
       400,
     );
+  }
+
+  const limitDecision = reserveRequest(p, 0, requestId);
+  if (!limitDecision.allowed) {
+    return c.json(formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
   }
 
   if (modelConfig.fusion?.enabled === true) {
@@ -930,7 +930,7 @@ async function handleResponsesFusion(
 }
 
 
-/** Normalize inbound chat tools[] so Zod + Prism always see function tools. */
+/** Normalize inbound chat tools[] so validation and upstream calls see function tools. */
 function normalizeChatToolsForParse(tools: unknown[]): unknown[] {
   const out: unknown[] = [];
   for (const tool of tools) {
@@ -1024,14 +1024,6 @@ async function handleChatCompletions(
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p);
-  if (!limitDecision.allowed) {
-    return c.json(
-      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
-      429,
-    );
-  }
-
   // Confirm the logical model is known up front.
   let modelConfig: ModelRoutingConfig;
   try {
@@ -1049,6 +1041,14 @@ async function handleChatCompletions(
       );
     }
     throw err;
+  }
+
+  const limitDecision = reserveRequest(p, 0, requestId);
+  if (!limitDecision.allowed) {
+    return c.json(
+      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
   }
 
   // ── Fusion dispatch ───────────────────────────────────────────────

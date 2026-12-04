@@ -73,7 +73,7 @@ export function extractStatusCode(err: unknown): number | undefined {
 
 /**
  * Best-effort machine-readable error code for a provider failure. Prefers a
- * top-level `code` (e.g. `PrismError.code`), then the `code` inside an
+ * top-level `code`, then the `code` inside an
  * OpenAI-shaped JSON body (`{error:{code}}`). Returns undefined when none.
  */
 export function extractErrorCode(err: unknown): string | undefined {
@@ -89,7 +89,7 @@ export function extractErrorCode(err: unknown): string | undefined {
     }
   }
   // The executor wraps provider errors in RouteExecutionError; the concrete
-  // provider error (e.g. PrismError carrying `prism_usage_limited`) survives as
+  // A provider error's machine-readable code survives as
   // `originalError`. Unwrap it so the specific code still reaches the client.
   if (err instanceof RouteExecutionError && err.originalError !== undefined) {
     return extractErrorCode(err.originalError);

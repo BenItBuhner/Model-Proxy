@@ -8,7 +8,7 @@ import {
   normalizeUsageFromResponse,
   type UsageSnapshot,
 } from "../observability/usage.ts";
-import { commitRequestUsage } from "../storage/limit-store.ts";
+import { commitRequestUsage, resetLimitStoreForTests } from "../storage/limit-store.ts";
 import { writeCompletionEnvelope } from "../storage/completion-store.ts";
 import { writeRequestMetric } from "../storage/metrics-store.ts";
 import type { CompletionEnvelope } from "../storage/types.ts";
@@ -314,6 +314,7 @@ export function requestLogCount(): number {
 export function resetRequestLogForTests(): void {
   inflight.clear();
   requestLogRingBuffer.clear();
+  resetLimitStoreForTests();
 }
 
 function buildUsageSnapshot(base: InflightRecord, entry: FinishEntry): UsageSnapshot {

@@ -46,7 +46,7 @@ beforeAll(() => {
   setPrimaryConfigDirForTests(tmpRoot);
   setStorageRootForTests(join(tmpRoot, "storage"));
 
-  writeFileSync(join(tmpRoot, "providers", "opencode.json"), JSON.stringify(provider("opencode", "public")));
+  writeFileSync(join(tmpRoot, "providers", "fake-public.json"), JSON.stringify(provider("fake-public", "public")));
   writeFileSync(join(tmpRoot, "providers", "nvidia.json"), JSON.stringify(provider("nvidia")));
   process.env.NVIDIA_API_KEY = "nv-test";
 });
@@ -75,7 +75,7 @@ describe("discoverProxies", () => {
 
     const report = await discoverProxies({
       targetCount: 2,
-      providers: ["opencode", "nvidia"],
+      providers: ["fake-public", "nvidia"],
       sources: ["source://proxies"],
       persist: false,
       fetcher,

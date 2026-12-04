@@ -118,10 +118,10 @@ describe("zod schemas", () => {
 
   test("RouteConfig accepts auth_mode and egress_proxy_env", () => {
     const result = RouteConfigSchema.safeParse({
-      provider: "opencode",
-      model: "deepseek-v4-flash-free",
+      provider: "fake-openai",
+      model: "fake-model",
       auth_mode: "public",
-      egress_proxy_env: "OPENCODE_EGRESS_PROXY_1",
+      egress_proxy_env: "FAKE_OPENAI_EGRESS_PROXY_1",
     });
     expect(result.success).toBe(true);
   });

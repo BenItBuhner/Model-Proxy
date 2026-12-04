@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { RequestLogRecord } from "../observability/ring-buffer.ts";
 import type { Principal } from "./identity-store.ts";
 import { readSignupSettings } from "./identity-store.ts";
@@ -64,17 +66,40 @@ export function setUserLimits(userId: string, limits: UserLimits): UserLimits {
   return getUserLimits(userId);
 }
 
-export function reserveRequest(p: Principal | undefined, estimatedTokens = 0): LimitDecision {
+// A reservation begins at reserveRequest and ends when request-log finalizes the
+// same request. Keyed reservations make duplicate finalization harmless. The
+// unkeyed queue preserves compatibility for callers using the original API.
+const activeReservations = new Map<string, string>();
+const unkeyedReservations = new Map<string, string[]>();
+const committedUsage = new Set<string>();
+const MAX_COMMITTED_USAGE_IDS = 10_000;
+
+export function reserveRequest(
+  p: Principal | undefined,
+  estimatedTokens = 0,
+  requestId?: string,
+): LimitDecision {
   if (p === undefined || p.ownerBypass || p.isOwner || p.userId === undefined) return { allowed: true };
   const userId = p.userId;
+  const reservationId = requestId ?? randomUUID();
+  const key = reservationKey(userId, reservationId);
+  if (requestId !== undefined && activeReservations.has(key)) return { allowed: true };
+
   const limits = getUserLimits(userId);
   const now = new Date();
   const minute = bucketStart(now, "minute");
   const day = bucketStart(now, "day");
+  const estimated = Number.isFinite(estimatedTokens) ? Math.max(0, estimatedTokens) : 0;
   const db = getOperationalDb();
   // Check-and-increment runs inside one transaction so concurrent requests
   // cannot race past the configured limits.
   const decision = db.transaction((): LimitDecision => {
+    if (
+      limits.concurrentRequests !== undefined &&
+      activeRequestCountForUser(userId) >= limits.concurrentRequests
+    ) {
+      return { allowed: false, reason: "Concurrent-request limit exceeded.", limitType: "concurrent_requests" };
+    }
     const minuteCount = getBucketCount(userId, "minute", minute, "request_count");
     if (limits.requestsPerMinute !== undefined && minuteCount >= limits.requestsPerMinute) {
       return { allowed: false, reason: "Request-per-minute limit exceeded.", limitType: "requests_per_minute" };
@@ -84,25 +109,89 @@ export function reserveRequest(p: Principal | undefined, estimatedTokens = 0): L
       return { allowed: false, reason: "Request-per-day limit exceeded.", limitType: "requests_per_day" };
     }
     const dayTokens = getBucketCount(userId, "day", day, "token_count");
-    if (limits.tokensPerDay !== undefined && dayTokens + estimatedTokens > limits.tokensPerDay) {
+    if (
+      limits.tokensPerDay !== undefined &&
+      (dayTokens >= limits.tokensPerDay || dayTokens + estimated > limits.tokensPerDay)
+    ) {
       return { allowed: false, reason: "Token-per-day limit exceeded.", limitType: "tokens_per_day" };
+    }
+    const dayCost = getBucketCount(userId, "day", day, "cost_usd");
+    if (limits.costUsdPerDay !== undefined && dayCost >= limits.costUsdPerDay) {
+      return { allowed: false, reason: "Cost-per-day limit exceeded.", limitType: "cost_usd_per_day" };
     }
     incrementBucket(userId, "minute", minute, { requests: 1 });
     incrementBucket(userId, "day", day, { requests: 1 });
     return { allowed: true };
   });
-  return decision();
+  const result = decision();
+  if (result.allowed) {
+    activeReservations.set(key, userId);
+    if (requestId === undefined) {
+      const queue = unkeyedReservations.get(userId) ?? [];
+      queue.push(key);
+      unkeyedReservations.set(userId, queue);
+    }
+  }
+  return result;
+}
+
+/** Release a concurrency reservation. Finalization is idempotent per request. */
+export function releaseRequest(userId: string, requestId?: string): boolean {
+  if (requestId !== undefined && activeReservations.delete(reservationKey(userId, requestId))) {
+    return true;
+  }
+  const queue = unkeyedReservations.get(userId);
+  if (queue === undefined) return false;
+  while (queue.length > 0) {
+    const key = queue.shift()!;
+    if (activeReservations.delete(key)) {
+      if (queue.length === 0) unkeyedReservations.delete(userId);
+      return true;
+    }
+  }
+  unkeyedReservations.delete(userId);
+  return false;
 }
 
 export function commitRequestUsage(record: RequestLogRecord): void {
   if (record.userId === undefined || record.ownerBypass === true) return;
+  const userId = record.userId;
+  releaseRequest(userId, record.requestId);
+
+  const usageKey = reservationKey(userId, record.requestId);
+  if (committedUsage.has(usageKey)) return;
+  committedUsage.add(usageKey);
+  if (committedUsage.size > MAX_COMMITTED_USAGE_IDS) {
+    const oldest = committedUsage.values().next().value;
+    if (oldest !== undefined) committedUsage.delete(oldest);
+  }
+
   const totalTokens = record.totalTokens ?? 0;
   const userCostUsd = record.userCostUsd ?? 0;
   if (totalTokens <= 0 && userCostUsd <= 0) return;
-  incrementBucket(record.userId, "day", bucketStart(new Date(record.completedAt ?? record.timestamp), "day"), {
+  incrementBucket(userId, "day", bucketStart(new Date(record.completedAt ?? record.timestamp), "day"), {
     tokens: totalTokens,
     costUsd: userCostUsd,
   });
+}
+
+/** Clear process-local reservation/finalization state between isolated tests. */
+export function resetLimitStoreForTests(): void {
+  activeReservations.clear();
+  unkeyedReservations.clear();
+  committedUsage.clear();
+}
+
+function activeRequestCountForUser(userId: string): number {
+  let count = 0;
+  for (const reservedUserId of activeReservations.values()) {
+    if (reservedUserId === userId) count += 1;
+  }
+  return count;
+}
+
+function reservationKey(userId: string, requestId: string): string {
+  return `${userId}\0${requestId}`;
 }
 
 function incrementBucket(
@@ -140,7 +229,7 @@ function getBucketCount(
   userId: string,
   bucketType: "minute" | "day",
   bucket: string,
-  column: "request_count" | "token_count",
+  column: "request_count" | "token_count" | "cost_usd",
 ): number {
   const row = getOperationalDb()
     .query(`SELECT ${column} AS value FROM usage_buckets WHERE user_id = $user_id AND bucket_type = $bucket_type AND bucket_start = $bucket_start`)

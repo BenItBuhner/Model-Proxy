@@ -335,7 +335,7 @@ export class TaskDividerAgent {
    */
   private buildTruncatedMessages(messages: unknown[], systemPrompt: string): unknown[] {
     const availableTokens = 800_000;
-    let contextMessages = [...messages];
+    const contextMessages = [...messages];
 
     const systemTokens = estimateTokens(systemPrompt);
     const taskPromptTokens = estimateTokens(
@@ -434,7 +434,7 @@ export class TaskDividerAgent {
     const lines = content.split("\n");
 
     let currentTask: string[] = [];
-    const bulletPattern = /^[\s]*[-*\d]+[\.\)]\s+(.+)/i;
+    const bulletPattern = /^\s*[-*\d]+[.)]\s+(.+)/i;
 
     for (const line of lines) {
       const match = line.match(bulletPattern);

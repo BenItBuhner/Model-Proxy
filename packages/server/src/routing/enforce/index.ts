@@ -75,7 +75,7 @@ export interface EnforceCallArgs {
   targetProtocol: EnforceProtocol;
   signal?: AbortSignal;
   principal?: Principal;
-  /** Extra headers forwarded to upstream providers (e.g. x-opencode-*). */
+  /** Extra headers forwarded to upstream providers. */
   extraHeaders?: Record<string, string>;
   /** Optional per-request overrides (header / query). */
   overrides?: PerRequestOverrides;

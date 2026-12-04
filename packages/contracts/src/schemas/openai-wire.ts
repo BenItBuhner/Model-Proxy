@@ -36,7 +36,7 @@ export type OpenAIToolCall = z.infer<typeof OpenAIToolCall>;
 
 export const OpenAIMessage = z
   .object({
-    role: z.enum(["system", "user", "assistant", "tool"]),
+    role: z.enum(["system", "developer", "user", "assistant", "tool"]),
     content: z
       .union([z.string(), z.array(OpenAIMessageContentPart), z.null()])
       .optional(),

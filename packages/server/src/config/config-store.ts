@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { openCredential, sealCredential } from "../accounts/secret-box.ts";
@@ -46,6 +47,14 @@ interface SecretsFileShape {
   secrets: Record<string, string>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
 function settingsPath(): string {
   return join(getWritableConfigDir(), SETTINGS_FILE);
 }
@@ -54,32 +63,51 @@ function secretsPath(): string {
   return join(getWritableConfigDir(), SECRETS_FILE);
 }
 
-function readJson<T>(path: string, fallback: T): T {
+function readJson(path: string, fallback: unknown): unknown {
   if (!existsSync(path)) return fallback;
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as T;
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
   } catch (err) {
-    log.warn("unreadable config store file; treating as empty", {
+    log.error("unreadable config store file; failing closed", {
       path,
       err: String(err),
     });
-    return fallback;
+    throw new Error(`Cannot read config store file ${path}: ${(err as Error).message}`, {
+      cause: err,
+    });
   }
 }
 
-function writeJson(path: string, value: unknown, mode?: number): void {
+function writeJson(path: string, value: unknown, mode = 0o600): void {
   mkdirSync(dirname(path), { recursive: true });
-  const options: { encoding: "utf8"; mode?: number } = { encoding: "utf8" };
-  if (mode !== undefined) options.mode = mode;
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n", options);
+  const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tempPath, JSON.stringify(value, null, 2) + "\n", {
+      encoding: "utf8",
+      mode,
+      flag: "wx",
+    });
+    renameSync(tempPath, path);
+  } catch (err) {
+    rmSync(tempPath, { force: true });
+    throw err;
+  }
 }
 
 function readSettingsFile(): Record<string, string> {
-  return readJson<SettingsFileShape>(settingsPath(), { version: 1, settings: {} }).settings;
+  const file = readJson(settingsPath(), { version: 1, settings: {} });
+  if (!isRecord(file) || file["version"] !== 1 || !isStringRecord(file["settings"])) {
+    throw new Error(`Invalid settings config store shape in ${settingsPath()}`);
+  }
+  return { ...file["settings"] };
 }
 
 function readSecretsFile(): Record<string, string> {
-  const sealed = readJson<SecretsFileShape>(secretsPath(), { version: 1, secrets: {} }).secrets;
+  const file = readJson(secretsPath(), { version: 1, secrets: {} });
+  if (!isRecord(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
+    throw new Error(`Invalid secrets config store shape in ${secretsPath()}`);
+  }
+  const sealed = file["secrets"];
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(sealed)) {
     try {
@@ -159,6 +187,35 @@ export function listConfigEntries(options: { includeValues?: boolean } = {}): Co
 
 const VALID_KEY = /^[A-Z_][A-Z0-9_]*$/;
 
+// Track values written by this module separately from the operator's process
+// environment. A UI write or delete must never overwrite an operator override,
+// including when the override appeared after this module was imported.
+const operatorEnvKeys = new Set(Object.keys(process.env));
+const managedEnvValues = new Map<string, string>();
+
+function refreshOperatorEnv(): void {
+  for (const [key, managedValue] of managedEnvValues) {
+    if (process.env[key] !== managedValue) {
+      operatorEnvKeys.add(key);
+      managedEnvValues.delete(key);
+    }
+  }
+  for (const key of Object.keys(process.env)) {
+    if (!managedEnvValues.has(key)) operatorEnvKeys.add(key);
+  }
+}
+
+function setManagedEnv(key: string, value: string): void {
+  if (operatorEnvKeys.has(key)) return;
+  process.env[key] = value;
+  managedEnvValues.set(key, value);
+}
+
+function deleteManagedEnv(key: string): void {
+  managedEnvValues.delete(key);
+  if (!operatorEnvKeys.has(key)) delete process.env[key];
+}
+
 /**
  * Replace the full stored config with `entries` (the admin editor semantics —
  * same as the old whole-file `.env` write). Empty values delete the key.
@@ -184,13 +241,16 @@ export function replaceConfigValues(entries: Array<{ key: string; value: string 
   persistSettings(settings);
   persistSecrets(secrets);
 
-  // Apply live so key rotation picks up changes immediately.
+  // Apply live so key rotation picks up changes immediately. Operator-owned
+  // variables remain authoritative even when the same stored key is replaced
+  // or deleted through the UI.
+  refreshOperatorEnv();
   const after = { ...settings, ...secrets };
   for (const key of Object.keys(before)) {
-    if (!(key in after)) delete process.env[key];
+    if (!(key in after)) deleteManagedEnv(key);
   }
   for (const [key, value] of Object.entries(after)) {
-    process.env[key] = value;
+    setManagedEnv(key, value);
   }
 
   log.info("config store persisted", {
@@ -238,12 +298,13 @@ export function upsertConfigValues(
   persistSettings(settings);
   persistSecrets(secrets);
 
+  refreshOperatorEnv();
   for (const [key, value] of Object.entries(updates)) {
-    if (value.length === 0) delete process.env[key];
-    else process.env[key] = value;
+    if (value.length === 0) deleteManagedEnv(key);
+    else setManagedEnv(key, value);
   }
   for (const key of removed) {
-    if (!(key in updates)) delete process.env[key];
+    if (!(key in updates)) deleteManagedEnv(key);
   }
 
   log.info("config store updated in place", {
@@ -260,9 +321,15 @@ export function upsertConfigValues(
  */
 export function hydrateProcessEnv(): number {
   let applied = 0;
-  for (const [key, value] of Object.entries(readConfigValues())) {
-    if (process.env[key] !== undefined) continue;
-    process.env[key] = value;
+  const values = readConfigValues();
+  refreshOperatorEnv();
+  for (const [key, value] of Object.entries(values)) {
+    if (operatorEnvKeys.has(key)) continue;
+    if (process.env[key] !== undefined) {
+      operatorEnvKeys.add(key);
+      continue;
+    }
+    setManagedEnv(key, value);
     applied += 1;
   }
   return applied;

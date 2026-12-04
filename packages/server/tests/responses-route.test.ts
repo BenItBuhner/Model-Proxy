@@ -130,6 +130,7 @@ class FailingResponsesFake implements BaseProvider {
   }
 
   async *streamResponses(): AsyncGenerator<string, void, unknown> {
+    yield* [];
     throw new ProviderTimeoutError("intentional Responses stream timeout", 1);
   }
 }

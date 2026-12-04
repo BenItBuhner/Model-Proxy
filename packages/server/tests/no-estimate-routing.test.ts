@@ -266,7 +266,7 @@ describe("(e) only upstream usage is recorded", () => {
     expect(out.promptTokensEstimated).toBe(false);
   });
 
-  test("a provider usage block marked estimated (old Prism shape) is ignored", () => {
+  test("a provider usage block marked estimated is ignored", () => {
     const usage = normalizeUsageFromResponse("openai", {
       usage: { prompt_tokens: 50, completion_tokens: 5, total_tokens: 55, estimated: true },
     });
@@ -363,11 +363,19 @@ describe("(g) image requests never reach text-only routes", () => {
     expect((caught as { dominantError: () => { status: number } | undefined }).dominantError()?.status).toBe(400);
   });
 
-  test("shipped glm-5.3 config marks the NVIDIA z-ai/glm-5.3 route text-only", () => {
+  test("hermetic model config preserves an explicit text-only capability", () => {
     const cfg = JSON.parse(
-      readFileSync(resolve(import.meta.dir, "../../../config/models/glm-5.3.json"), "utf8"),
-    ) as { model_routings: Array<{ provider: string; model: string; capabilities?: { multimodal?: boolean } }> };
-    const nim = cfg.model_routings.find((r) => r.provider === "nvidia" && r.model === "z-ai/glm-5.3");
-    expect(nim?.capabilities?.multimodal).toBe(false);
+      readFileSync(resolve(tmpRoot, "models", "noest-text-only.json"), "utf8"),
+    ) as {
+      model_routings: Array<{
+        provider: string;
+        model: string;
+        capabilities?: { multimodal?: boolean };
+      }>;
+    };
+    const route = cfg.model_routings.find(
+      (candidate) => candidate.provider === "noest-a" && candidate.model === "text-only",
+    );
+    expect(route?.capabilities?.multimodal).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { OpenAIChatCompletionRequest } from "@model-proxy/contracts/schemas/openai-wire.ts";
 
 import {
   anthropicToOpenaiRequest,
@@ -40,6 +41,20 @@ describe("openaiToAnthropicRequest", () => {
     });
     expect(result["system"]).toBe("Be helpful.");
     expect((result["messages"] as unknown[]).length).toBe(1);
+  });
+
+  test("accepts developer messages and converts them to Anthropic system prompts", () => {
+    const request = OpenAIChatCompletionRequest.parse({
+      model: "m",
+      messages: [
+        { role: "system", content: "Be helpful." },
+        { role: "developer", content: "Follow the project conventions." },
+        { role: "user", content: "Hi" },
+      ],
+    });
+    const result = openaiToAnthropicRequest(request);
+    expect(result["system"]).toBe("Be helpful.\n\nFollow the project conventions.");
+    expect(result["messages"]).toEqual([{ role: "user", content: "Hi" }]);
   });
 
   test("converts tool message -> tool_result block on a user turn", () => {

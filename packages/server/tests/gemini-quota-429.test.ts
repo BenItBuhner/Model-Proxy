@@ -86,6 +86,7 @@ class GeminiFakeProvider implements BaseProvider {
     _args: OpenAICallArgs,
     _ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown> {
+    yield* [];
     throw new Error("not implemented");
   }
 

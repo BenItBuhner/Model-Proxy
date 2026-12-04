@@ -98,11 +98,6 @@ export function createAnthropicRoutes(): Hono {
       }
       throw err;
     }
-    const limitDecision = reserveRequest(p);
-    if (!limitDecision.allowed) {
-      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
-    }
-
     let modelConfig: ModelRoutingConfig;
     try {
       modelConfig = modelConfigLoader.loadConfig(request.model);
@@ -121,6 +116,11 @@ export function createAnthropicRoutes(): Hono {
         );
       }
       throw err;
+    }
+
+    const limitDecision = reserveRequest(p, 0, requestId);
+    if (!limitDecision.allowed) {
+      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
     }
 
     const fallback = new FallbackRouter({ principal: p });

@@ -542,12 +542,12 @@ export class ResponseFuser {
     let reasoningBuf = "";
     let previousSummary: string | undefined;
 
-    const self = this;
+    const summarizer = this.summarizer;
     async function* summarizeText(text: string): AsyncGenerator<string, void, unknown> {
       if (text.trim().length === 0) return;
       let summaryText = "";
       for await (const piece of streamSummaryPieces(
-        self.summarizer,
+        summarizer,
         ctx,
         { label: "synthesis", text },
         previousSummary,
@@ -858,7 +858,7 @@ Your job:
       add(i, 2);
     }
 
-    let candidates = [...selected.values()];
+    const candidates = [...selected.values()];
     let messages = this.materializeCandidates(candidates);
     let estimatedTokens = estimateMessageTokens(messages);
 

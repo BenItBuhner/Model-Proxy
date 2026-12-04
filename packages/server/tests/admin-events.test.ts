@@ -276,16 +276,18 @@ describe("request-scoped event tracing", () => {
       },
     ];
 
-    const id = "test-req-aaa";
+    const callerId = "test-req-aaa";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fakee-model",
         messages: [{ role: "user", content: "hi" }],
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
 
     const snapRes = await app.request(
       `/v1/admin/events/${encodeURIComponent(id)}`,
@@ -374,10 +376,10 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-e2e";
+    const callerId = "test-req-fusion-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         messages: [
@@ -393,6 +395,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const body = (await inferRes.json()) as {
       fusion_trace?: {
         fusionRunId?: string;
@@ -502,10 +506,10 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-stream-e2e";
+    const callerId = "test-req-fusion-stream-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         messages: [
@@ -522,6 +526,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("Streaming final fused answer from HTTP-level Fusion.");
     expect(streamText.trim().endsWith("data: [DONE]")).toBe(true);
@@ -614,10 +620,10 @@ describe("request-scoped event tracing", () => {
       input_schema: { type: "object", properties: { query: { type: "string" } } },
     }));
 
-    const id = "test-req-fusion-anthropic-stream-e2e";
+    const callerId = "test-req-fusion-anthropic-stream-e2e";
     const inferRes = await app.request("/v1/messages", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         max_tokens: 1024,
@@ -633,6 +639,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("event: message_start");
     expect(streamText).toContain("event: content_block_delta");
@@ -730,10 +738,10 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-summary-stream-e2e";
+    const callerId = "test-req-fusion-summary-stream-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e-summary",
         messages: [
@@ -750,6 +758,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("Streaming final answer with live summary events");
     expect(streamText).toContain("reasoning_content");
@@ -816,10 +826,10 @@ describe("request-scoped event tracing", () => {
     });
     FakeProvider.responses = [responsePromise];
 
-    const id = "test-req-running";
+    const callerId = "test-req-running";
     const inferPromise = app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fakee-model",
         messages: [{ role: "user", content: "please take your time" }],
@@ -844,9 +854,12 @@ describe("request-scoped event tracing", () => {
         promptTokensEstimated?: boolean;
       }>;
     };
-    const running = logs.records.find((record) => record.requestId === id);
+    const running = logs.records.find((record) =>
+      record.state === "running" && record.requestedModel === "fakee-model");
     expect(logs.active_count).toBe(1);
     expect(running).toBeDefined();
+    const id = running!.requestId;
+    expect(id).not.toBe(callerId);
     expect(running?.state).toBe("running");
     expect(running?.responseStatus).toBeUndefined();
     expect(running?.elapsedMs).toBeGreaterThanOrEqual(0);
@@ -916,16 +929,18 @@ describe("request-scoped event tracing", () => {
     resetProxyState("fakee-proxy");
 
     try {
-      const id = "test-req-proxy";
+      const callerId = "test-req-proxy";
       const inferRes = await app.request("/v1/chat/completions", {
         method: "POST",
-        headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+        headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
         body: JSON.stringify({
           model: "fakee-proxy-model",
           messages: [{ role: "user", content: "hi" }],
         }),
       });
       expect(inferRes.status).toBe(200);
+      const id = inferRes.headers.get("x-request-id")!;
+      expect(id).not.toBe(callerId);
 
       const snapRes = await app.request(
         `/v1/admin/events/${encodeURIComponent(id)}`,

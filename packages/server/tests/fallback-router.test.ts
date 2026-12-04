@@ -1971,48 +1971,48 @@ describe("extractErrorCode", () => {
   test("reads a top-level code, a body code, and unwraps RouteExecutionError", async () => {
     const { extractErrorCode } = await import("../src/routing/error-classification.ts");
     const { RouteExecutionError, ProviderAPIError } = await import("../src/providers/errors.ts");
-    expect(extractErrorCode({ code: "prism_usage_limited" })).toBe("prism_usage_limited");
+    expect(extractErrorCode({ code: "upstream_usage_limited" })).toBe("upstream_usage_limited");
     const apiErr = new ProviderAPIError("nope", 429, {
-      provider: "prism-astra",
-      body: JSON.stringify({ error: { message: "nope", type: "rate_limit_error", code: "prism_usage_limited" } }),
+      provider: "fake-openai",
+      body: JSON.stringify({ error: { message: "nope", type: "rate_limit_error", code: "upstream_usage_limited" } }),
     });
-    expect(extractErrorCode(apiErr)).toBe("prism_usage_limited");
-    const wrapped = new RouteExecutionError("Provider prism-astra/gpt-5.6-sol failed: nope", {
+    expect(extractErrorCode(apiErr)).toBe("upstream_usage_limited");
+    const wrapped = new RouteExecutionError("Provider fake-openai/fake-model failed: nope", {
       statusCode: 429,
       cause: apiErr,
     });
-    expect(extractErrorCode(wrapped)).toBe("prism_usage_limited");
+    expect(extractErrorCode(wrapped)).toBe("upstream_usage_limited");
     expect(extractErrorCode(new Error("plain"))).toBeUndefined();
   });
 });
 
 describe("RoutingError.dominantError", () => {
   const mk = (errors: Array<Record<string, unknown>>) =>
-    new RoutingError("gpt-5.6-sol", [], errors, "All routes failed");
+    new RoutingError("fake-model", [], errors, "All routes failed");
 
   test("surfaces a lone actionable failure with status/code", () => {
     const d = mk([
       {
         attempt: 1,
-        error: "Prism temporarily limited AI use on this account (429). Wait and retry.",
-        error_type: "PrismError",
+        error: "Upstream temporarily limited usage (429). Wait and retry.",
+        error_type: "ProviderAPIError",
         status_code: 429,
-        error_code: "prism_usage_limited",
+        error_code: "upstream_usage_limited",
       },
     ]).dominantError();
     expect(d).toBeDefined();
     expect(d?.status).toBe(429);
-    expect(d?.code).toBe("prism_usage_limited");
-    expect(d?.message).toContain("limited AI use");
+    expect(d?.code).toBe("upstream_usage_limited");
+    expect(d?.message).toContain("limited usage");
   });
 
   test("collapses homogeneous statuses to one actionable cause", () => {
     const d = mk([
-      { attempt: 1, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
-      { attempt: 2, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
+      { attempt: 1, error: "key rejected", error_type: "ProviderAPIError", status_code: 401, error_code: "upstream_key_expired" },
+      { attempt: 2, error: "key rejected", error_type: "ProviderAPIError", status_code: 401, error_code: "upstream_key_expired" },
     ]).dominantError();
     expect(d?.status).toBe(401);
-    expect(d?.code).toBe("prism_session_expired");
+    expect(d?.code).toBe("upstream_key_expired");
   });
 
   test("stays generic for heterogeneous statuses", () => {
@@ -2032,8 +2032,8 @@ describe("RoutingError.dominantError", () => {
 
   test("drops the code when codes disagree but status matches", () => {
     const d = mk([
-      { attempt: 1, error: "x", error_type: "X", status_code: 503, error_code: "sandbox_reconnecting" },
-      { attempt: 2, error: "y", error_type: "Y", status_code: 503, error_code: "prism_transient" },
+      { attempt: 1, error: "x", error_type: "X", status_code: 503, error_code: "upstream_reconnecting" },
+      { attempt: 2, error: "y", error_type: "Y", status_code: 503, error_code: "upstream_transient" },
     ]).dominantError();
     expect(d?.status).toBe(503);
     expect(d?.code).toBeUndefined();

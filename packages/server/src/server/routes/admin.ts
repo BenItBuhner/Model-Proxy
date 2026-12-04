@@ -190,6 +190,14 @@ function logUsage(row: ReturnType<typeof recentRequestLogs>[number]): UsageSnaps
   };
 }
 
+function hasAdminAccess(p: ReturnType<typeof principal>): boolean {
+  if (p === undefined) return false;
+  if (p.ownerBypass && p.scopes.includes("*")) return true;
+  if (!p.isOwner && p.role !== "admin") return false;
+  if (p.authMethod !== "api-key") return true;
+  return p.scopes.includes("admin") || p.scopes.includes("*");
+}
+
 export function createAdminRoutes(): Hono {
   const app = new Hono();
 
@@ -324,7 +332,10 @@ export function createAdminRoutes(): Hono {
 
   app.post("/v1/auth/logout", (c) => {
     revokeSessionToken(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    deleteCookie(c, SESSION_COOKIE, {
+      path: "/",
+      secure: shouldUseSecureSessionCookie(c.req.raw),
+    });
     return c.json({ success: true });
   });
 
@@ -338,43 +349,41 @@ export function createAdminRoutes(): Hono {
   });
 
   // -- Protected routes go into their own sub-Hono with gate middleware -----
-  // The middleware is scoped to admin paths only so that mounting this router
-  // at "/" does not accidentally gate the static UI or inference endpoints.
+  // Wildcards keep future endpoints protected by default. Authentication alone
+  // is sufficient for self-service routes; administration additionally requires
+  // an owner/admin role and, for API keys, an explicit administrative scope.
   const protectedApp = new Hono();
-  const gate: Parameters<Hono["use"]>[1] = async (c, next) => {
+  const authenticatedGate: Parameters<Hono["use"]>[1] = async (c, next) => {
     if (!isSameOriginMutation(c)) return c.json({ error: "Cross-origin mutation denied" }, 403);
     return requireAuth({ allowSession: true })(c, next);
   };
-  protectedApp.use("/v1/admin/logs", gate);
-  protectedApp.use("/v1/admin/analytics", gate);
-  protectedApp.use("/v1/admin/analytics/*", gate);
-  protectedApp.use("/v1/admin/storage/*", gate);
-  protectedApp.use("/v1/admin/config/*", gate);
-  protectedApp.use("/v1/admin/events/*", gate);
-  protectedApp.use("/v1/admin/proxies", gate);
-  protectedApp.use("/v1/admin/proxies/*", gate);
-  protectedApp.use("/v1/admin/users", gate);
-  protectedApp.use("/v1/admin/users/*", gate);
-  protectedApp.use("/v1/admin/invites", gate);
-  protectedApp.use("/v1/admin/invites/*", gate);
-  protectedApp.use("/v1/admin/signup-settings", gate);
-  protectedApp.use("/v1/user/*", gate);
+  const adminGate: Parameters<Hono["use"]>[1] = async (c, next) => {
+    return authenticatedGate(c, async () => {
+      if (!hasAdminAccess(principal(c))) {
+        c.res = c.json({ error: "Forbidden" }, 403);
+        return;
+      }
+      await next();
+    });
+  };
+  protectedApp.use("/v1/admin/*", adminGate);
+  protectedApp.use("/v1/user/*", authenticatedGate);
 
   protectedApp.get("/v1/admin/users", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ users: listUsers() });
   });
 
   protectedApp.get("/v1/admin/users/:userId/entitlements", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ entitlements: listUserEntitlements(c.req.param("userId")) });
   });
 
   protectedApp.put("/v1/admin/users/:userId/entitlements", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const entries = Array.isArray(body["entitlements"]) ? body["entitlements"] : [];
     const entitlements = entries.flatMap((entry): Array<{
@@ -403,13 +412,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/users/:userId/limits", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ limits: getUserLimits(c.req.param("userId")) });
   });
 
   protectedApp.put("/v1/admin/users/:userId/limits", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const userId = c.req.param("userId");
     const limits = setUserLimits(userId, limitsFromBody(body));
@@ -425,13 +434,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/invites", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ invites: listInvites() });
   });
 
   protectedApp.post("/v1/admin/invites", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const expiresAt = typeof body["expires_at"] === "string" ? body["expires_at"] : undefined;
     const email = typeof body["email"] === "string" ? body["email"] : undefined;
@@ -457,13 +466,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/signup-settings", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ signup: readSignupSettings() });
   });
 
   protectedApp.put("/v1/admin/signup-settings", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const signup = writeSignupSettings({
         multiUserEnabled: booleanField(body["multi_user_enabled"]),
@@ -989,8 +998,21 @@ function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string): vo
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
+    secure: shouldUseSecureSessionCookie(c.req.raw),
     maxAge: SESSION_MAX_AGE,
   });
+}
+
+/**
+ * Secure is inferred only from the actual request URL, never forwarded headers.
+ * TLS-terminating proxies must set MODEL_PROXY_SECURE_COOKIES=true explicitly;
+ * local HTTP deployments keep working without insecure-cookie warnings.
+ */
+export function shouldUseSecureSessionCookie(request: Request): boolean {
+  const configured = process.env.MODEL_PROXY_SECURE_COOKIES?.trim().toLowerCase();
+  if (configured !== undefined && ["1", "true", "yes", "on"].includes(configured)) return true;
+  if (configured !== undefined && ["0", "false", "no", "off"].includes(configured)) return false;
+  return new URL(request.url).protocol === "https:";
 }
 
 

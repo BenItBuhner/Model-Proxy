@@ -99,11 +99,6 @@ async function handleTranscription(
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p);
-  if (!limitDecision.allowed) {
-    return c.json(audioError(limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
-  }
-
   try {
     audioModelConfigLoader.loadConfig(request.model);
   } catch (err) {
@@ -122,6 +117,11 @@ async function handleTranscription(
       );
     }
     throw err;
+  }
+
+  const limitDecision = reserveRequest(p, 0, requestId);
+  if (!limitDecision.allowed) {
+    return c.json(audioError(limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
   }
 
   recordRequestStart({

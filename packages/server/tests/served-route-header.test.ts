@@ -85,7 +85,7 @@ describe("served-route headers name the upstream that actually answered", () => 
     });
     writeModel("sr-gated", {
       model_routings: [
-        { provider: "sr-gated-ok", model: "gated-backend", wire_protocol: "openai", auth_mode: "public", require_client_user_agent: "^opencode/" },
+        { provider: "sr-gated-ok", model: "gated-backend", wire_protocol: "openai", auth_mode: "public", require_client_user_agent: "^codex_cli" },
         { provider: "sr-fallback-ok", model: "open-backend", wire_protocol: "openai", auth_mode: "public" },
       ],
     });
@@ -147,7 +147,7 @@ describe("served-route headers name the upstream that actually answered", () => 
     await plain.text();
     const oc = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers({ "user-agent": "opencode/2.1.2" }),
+      headers: headers({ "user-agent": "codex_cli_rs/0.101.0" }),
       body: JSON.stringify({ model: "sr-gated", stream: true, messages: [{ role: "user", content: "hi" }] }),
     });
     expect(oc.headers.get("x-model-proxy-context-route")).toBe("sr-gated:sr-gated-ok/gated-backend");

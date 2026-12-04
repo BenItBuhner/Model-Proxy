@@ -37,11 +37,10 @@ describe("non-stream keepalive", () => {
     const body = JSON.parse(await res.text());
     expect(body.error.message).toContain("boom");
   });
-  test("default on for kimi-web routes, opt-out/in via nonstream_keepalive", () => {
-    const base = { logical_name: "m", model_routings: [{ provider: "kimi-web", model: "k" }] } as any;
-    expect(wantsNonStreamKeepalive(base)).toBe(true);
+  test("off by default and explicitly configurable per model", () => {
+    const base = { logical_name: "m", model_routings: [{ provider: "fake-openai", model: "k" }] } as any;
+    expect(wantsNonStreamKeepalive(base)).toBe(false);
     expect(wantsNonStreamKeepalive({ ...base, nonstream_keepalive: false })).toBe(false);
-    expect(wantsNonStreamKeepalive({ ...base, model_routings: [{ provider: "groq", model: "x" }] })).toBe(false);
-    expect(wantsNonStreamKeepalive({ ...base, model_routings: [{ provider: "groq", model: "x" }], nonstream_keepalive: true })).toBe(true);
+    expect(wantsNonStreamKeepalive({ ...base, nonstream_keepalive: true })).toBe(true);
   });
 });

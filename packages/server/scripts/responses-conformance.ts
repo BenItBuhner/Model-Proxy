@@ -168,7 +168,7 @@ async function testWsResponseCreate(): Promise<void> {
     const hasDelta = all.includes('"type":"response.output_text.delta"');
     const hasCompleted = all.includes('"type":"response.completed"');
     const hasText = all.toLowerCase().includes("wsok");
-    report("WebSocket response.create", hasCreated && hasCompleted && hasText,
+    report("WebSocket response.create", hasCreated && hasDelta && hasCompleted && hasText,
       `events=${events.length} completed=${hasCreated}`);
   } catch (err) {
     report("WebSocket response.create", false, String(err instanceof Error ? err.message : err));

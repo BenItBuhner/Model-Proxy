@@ -166,14 +166,14 @@ describe("EnforceRouter", () => {
       },
       targetProtocol: "openai",
       overrides: { header: "false" },
-      extraHeaders: { "x-opencode-session": "sess-1" },
+      extraHeaders: { "x-test-session": "sess-1" },
     })) {
       chunks.push(chunk);
     }
 
     expect(chunks.join("")).toContain("ok");
     expect(FakeProvider.calls[0]?.ctx.extraHeaders).toEqual({
-      "x-opencode-session": "sess-1",
+      "x-test-session": "sess-1",
     });
   });
 

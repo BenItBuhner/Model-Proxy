@@ -1,10 +1,14 @@
 import { rmWithRetry } from "./support.ts";
 
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
+import { modelConfigLoader } from "../src/config/model-loader.ts";
+import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
+import { providerConfigLoader } from "../src/config/provider-loader.ts";
 import { createApp } from "../src/server/app.ts";
 import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
 import {
@@ -18,15 +22,50 @@ const tmpRoot = join(tmpdir(), `mp-users-${process.pid}-${Date.now()}`);
 
 beforeEach(() => {
   process.env.CLIENT_API_KEY = "multi-user-admin-key";
-  setStorageRootForTests(tmpRoot);
+  setStorageRootForTests(join(tmpRoot, "storage"));
   closeOperationalDbForTests();
   rmWithRetry(tmpRoot, { recursive: true, force: true });
+  mkdirSync(join(tmpRoot, "config", "models"), { recursive: true });
+  mkdirSync(join(tmpRoot, "config", "providers"), { recursive: true });
+  writeFileSync(
+    join(tmpRoot, "config", "providers", "fixture.json"),
+    JSON.stringify({
+      name: "fixture",
+      display_name: "Fixture",
+      enabled: true,
+      api_keys: { env_var_patterns: ["FIXTURE_API_KEY"] },
+      endpoints: {
+        base_url: "http://127.0.0.1:1/v1",
+        completions: "/chat/completions",
+        compatible_format: "openai",
+      },
+      authentication: {
+        type: "bearer",
+        header_name: "Authorization",
+        header_format: "Bearer {api_key}",
+      },
+    }),
+  );
+  writeFileSync(
+    join(tmpRoot, "config", "models", "fixture-model.json"),
+    JSON.stringify({
+      logical_name: "fixture-model",
+      model_routings: [{ provider: "fixture", model: "fixture-upstream" }],
+      fallback_model_routings: [],
+    }),
+  );
+  setPrimaryConfigDirForTests(join(tmpRoot, "config"));
+  modelConfigLoader.clearCache();
+  providerConfigLoader.clearCache();
 });
 
 afterEach(() => {
   delete process.env.CLIENT_API_KEY;
   closeOperationalDbForTests();
   setStorageRootForTests(undefined);
+  setPrimaryConfigDirForTests(undefined);
+  modelConfigLoader.clearCache();
+  providerConfigLoader.clearCache();
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });
 
@@ -394,7 +433,7 @@ describe("multi-user auth", () => {
     expect(unauthorized.status).toBe(401);
   });
 
-  test("users with no model entitlements can list and use models", async () => {
+  test("users with no model entitlements can list every configured model", async () => {
     const app = createApp();
     const ownerSignup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -445,6 +484,6 @@ describe("multi-user auth", () => {
     const models = await app.request("/v1/models", { headers: { cookie: userCookie } });
     expect(models.status).toBe(200);
     const modelsBody = await models.json() as { data: Array<{ id: string }> };
-    expect(modelsBody.data.length).toBeGreaterThan(0);
+    expect(modelsBody.data.map((model) => model.id)).toEqual(["fixture-model"]);
   });
 });

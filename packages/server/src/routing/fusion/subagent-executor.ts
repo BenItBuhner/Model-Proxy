@@ -796,7 +796,7 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       addSelected(i, 60, "recent");
     }
 
-    let selectedMessages = [...selected.values()].sort((a, b) => a.index - b.index);
+    const selectedMessages = [...selected.values()].sort((a, b) => a.index - b.index);
     while (selectedMessages.length > MAX_CONTEXT_MESSAGES) {
       selectedMessages.splice(this.lowestPriorityRemovalIndex(selectedMessages), 1);
     }

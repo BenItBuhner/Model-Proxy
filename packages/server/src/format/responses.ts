@@ -202,10 +202,10 @@ function convertResponsesTools(tools: unknown): ConvertedResponsesTools {
       continue;
     }
 
-    // Responses API `custom` tools (and malformed top-level `.name` variants
-    // from OpenCode skill / 12th tool): normalize to chat `function` so Prism
-    // client_tools and Chat Completions never see `tools[i].name` under a
-    // custom type (OpenAI rejects that with tools[i].custom.name required).
+    // Responses API `custom` tools (and malformed top-level `.name` variants):
+    // normalize to chat `function` so Chat Completions never sees
+    // `tools[i].name` under a custom type (OpenAI rejects that with
+    // tools[i].custom.name required).
     if (type === "custom") {
       const custom = isObject(rawTool["custom"]) ? rawTool["custom"] : rawTool;
       const name = asString(custom["name"] || rawTool["name"]);
