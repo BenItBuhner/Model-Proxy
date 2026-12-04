@@ -1,15 +1,14 @@
 import { defineConfig } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const root = mkdtempSync(join(tmpdir(), "model-proxy-api-first-e2e-"));
-// Playwright evaluates config in the runner and again in worker processes. A
-// PID-derived port gives each process a different baseURL/server destination.
+// Playwright evaluates config in the runner and again in worker/teardown
+// processes. Both the port and fixture root must be identical in every process.
 const port = Number(process.env.PLAYWRIGHT_API_FIRST_PORT ?? 19_876);
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error("PLAYWRIGHT_API_FIRST_PORT must be a valid TCP port");
 }
+const root = join(tmpdir(), `model-proxy-api-first-e2e-${port}`);
 const baseURL = `http://127.0.0.1:${port}`;
 const path = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
 const bun = process.env.BUN_BIN ?? "bun";
@@ -40,6 +39,10 @@ export default defineConfig({
   },
   webServer: {
     command: [
+      // Only the one-shot server command clears stale state from an interrupted
+      // prior run. Clearing during config evaluation would delete live fixtures.
+      `${shellQuote(bun)} -e ${shellQuote(`require("node:fs").rmSync(${JSON.stringify(root)}, { recursive: true, force: true });`)}`,
+      "&&",
       "env -i",
       `PATH=${shellQuote(path)}`,
       `HOME=${shellQuote(root)}`,
