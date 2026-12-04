@@ -34,9 +34,9 @@ export const RouteConfigSchema = z
     context_window: z.number().int().positive().optional(),
     /** Declared route capabilities used for request-aware preflight routing. */
     capabilities: RouteCapabilitiesSchema.optional(),
-    /** Pin this route to a single egress proxy env var (e.g. OPENCODE_EGRESS_PROXY_1). */
+    /** Pin this route to a single egress proxy env var (e.g. OPENAI_EGRESS_PROXY_1). */
     egress_proxy_env: z.string().min(1).optional(),
-    /** Auth mode override for providers like OpenCode Zen (`public` = Bearer public). */
+    /** Auth mode override (`public` uses the literal `public` credential). */
     auth_mode: z.enum(["public", "key"]).optional(),
     /** Route-level body fields used only when the request omits that OpenAI field. */
     openai_body_defaults: z.record(z.unknown()).optional(),
@@ -46,8 +46,8 @@ export const RouteConfigSchema = z
     pricing: PricingConfigSchema.optional(),
     /**
      * Only use this route when the inbound client's User-Agent matches this
-     * case-insensitive regex (e.g. "^opencode/" for upstream free tiers whose
-     * terms limit them to that client). Non-matching requests skip the route.
+     * case-insensitive regex (e.g. "^codex_cli"). Non-matching requests skip
+     * the route.
      */
     require_client_user_agent: z.string().min(1).optional(),
     /** Retry this route on upstream HTTP 429 with exponential backoff (honors Retry-After). */
@@ -89,7 +89,7 @@ export const ModelRoutingConfigSchema = z
     pricing: PricingConfigSchema.optional(),
     /** Persist full request/response envelopes for this logical model. Defaults off. */
     persist_completions: z.boolean().optional(),
-    /** Non-stream responses: send 200 headers early and drip whitespace until the JSON is ready (defeats CDN 100 s timeouts). Default: on for kimi-web routes. */
+    /** Non-stream responses: send 200 headers early and drip whitespace until the JSON is ready (defeats CDN origin timeouts). */
     nonstream_keepalive: z.boolean().optional(),
     model_routings: z.array(RouteConfigSchema).min(1),
     fallback_model_routings: z.array(z.string().min(1)).default([]),
@@ -117,7 +117,7 @@ export interface ResolvedRoute {
   egressProxyUrl?: string;
   /** Env var that supplied `egressProxyUrl`, for logging/cooldown scoping. */
   egressProxyEnvVar?: string;
-  /** Extra headers forwarded to the upstream provider (e.g. x-opencode-*). */
+  /** Extra headers forwarded to the upstream provider. */
   extraHeaders?: Record<string, string>;
   /** Route-level OpenAI body defaults applied before the client request. */
   openaiBodyDefaults?: Record<string, unknown>;
@@ -176,11 +176,10 @@ export class RoutingError extends Error {
    * (same specific status across all attempts, or a lone attempt), return that
    * cause so callers can surface the provider's real message/status/code to
    * the client instead of a generic "all routes failed" wrapper. This keeps
-   * conditions like a Prism session/usage rejection (401/403) or a payload
-   * that is too large (413) visible to clients such as OpenCode rather than
-   * flattening them into an opaque 503 with a null code (the silent-empty
-   * stream symptom). Returns undefined when the failures are heterogeneous or
-   * carry no specific status.
+   * conditions like an authentication/usage rejection (401/403) or a payload
+   * that is too large (413) visible to clients rather than flattening them
+   * into an opaque 503 with a null code. Returns undefined when failures are
+   * heterogeneous or carry no specific status.
    */
   dominantError():
     | { message: string; status: number; code: string | undefined; type: string | undefined; retryAfterSeconds?: number }

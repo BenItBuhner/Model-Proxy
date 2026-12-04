@@ -271,7 +271,7 @@ export interface CallWithFallbackArgs {
   signal?: AbortSignal;
   principal?: Principal;
   validateResponse?: boolean;
-  /** Extra headers forwarded to upstream providers (e.g. x-opencode-*). */
+  /** Extra headers forwarded to upstream providers. */
   extraHeaders?: Record<string, string>;
   /** Internal: skip the image-description fallback (vision description calls). */
   skipImageDescription?: boolean;
@@ -546,7 +546,6 @@ export class FallbackRouter {
     routeConfig: RouteConfig,
     modelConfig: ModelRoutingConfig,
     maxKeyCycles: number | undefined,
-    principal: Principal | undefined,
   ): KeyCycleTracker {
     let providerCooldown: number | undefined;
     try {
@@ -562,7 +561,6 @@ export class FallbackRouter {
     const options: ConstructorParameters<typeof KeyCycleTracker>[0] = {
       provider: routeConfig.provider,
       model: routeConfig.model,
-      principal,
     };
     if (maxKeyCycles !== undefined) options.maxCycles = maxKeyCycles;
     if (providerCooldown !== undefined) options.providerCooldownSeconds = providerCooldown;
@@ -672,8 +670,7 @@ export class FallbackRouter {
    * (e.g. every API key or egress proxy is in cooldown), or undefined when it
    * is attemptable. Callers surface the reason so a fully-cooled single route
    * yields an actionable client error instead of an empty "0 routes / 0
-   * errors" wrapper (the silent-empty symptom after a Prism usage-limit cools
-   * the only key).
+   * errors" wrapper after a rate-limit cools the only key.
    */
   private notifyRouteSelected(
     args: CallWithFallbackArgs,
@@ -831,7 +828,6 @@ export class FallbackRouter {
         routeConfig,
         modelConfig,
         maxKeyCycles,
-        principal,
       );
       const proxyProbe = this.createProxyTrackerForRoute(routeConfig, 1);
       if (this.shouldSkipRoute(routeConfig, tracker, proxyProbe)) continue;
@@ -1691,9 +1687,8 @@ export class FallbackRouter {
     this.maybeTripRouteBreaker(err, route, errStatus, action, tracker, errors, streaming);
     const errMessage = err instanceof Error ? err.message : String(err);
     const errType = err instanceof Error ? err.name : "Unknown";
-    // Preserve the provider's machine-readable code (e.g. Prism
-    // `prism_session_expired`) so a single-route failure can surface a
-    // specific, actionable client error instead of a generic wrapper.
+    // Preserve the provider's machine-readable code so a single-route failure
+    // can surface a specific, actionable client error instead of a wrapper.
     const contextOverflow = isContextLengthError(err);
     const errCode = contextOverflow ? "context_length_exceeded" : extractErrorCode(err);
     const errorInfo = {
@@ -1791,7 +1786,7 @@ export class FallbackRouter {
       });
       errors.push(errorInfo);
       // 4xx client errors (except 429) are not fixed by rotating egress
-      // proxies — doing so hung OpenCode FreeTierError 403s for ~90s on dead
+      // proxies — doing so can stall actionable upstream errors on dead
       // proxies. Only rotate proxies for transport/5xx and rate-limit cases.
       const proxyRotatable =
         errStatus === undefined ||
@@ -1940,7 +1935,6 @@ export class FallbackRouter {
         routeConfig,
         modelConfig,
         maxKeyCycles,
-        principal ?? this.principal,
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
@@ -2230,7 +2224,6 @@ export class FallbackRouter {
         routeConfig,
         modelConfig,
         maxKeyCycles,
-        principal ?? this.principal,
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 

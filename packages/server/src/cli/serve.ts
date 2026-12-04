@@ -1,5 +1,5 @@
 import { createApp } from "../server/app.ts";
-import { isDraining, markDraining } from "../server/lifecycle.ts";
+import { markDraining } from "../server/lifecycle.ts";
 import { activeRequestCount } from "../server/request-log.ts";
 import { warmupMetricsCache } from "../storage/metrics-store.ts";
 import { warmupUpstreamCatalogs } from "../config/upstream-model-catalog.ts";
@@ -13,10 +13,6 @@ import {
   responsesWsAuth,
   type WsData,
 } from "../server/routes/responses-ws.ts";
-import { getKimiWorkerHub } from "../providers/kimi/worker-hub.ts";
-import { hasKimiWorkerToken, KIMI_WORKER_WS_PATH } from "../server/routes/kimi-worker.ts";
-
-type ServeWsData = WsData & { kimiWorker?: string };
 
 const log = createLogger("cli");
 
@@ -92,20 +88,10 @@ export function serve(argv: string[]): void {
 
   const app = createApp();
 
-  const server = Bun.serve<ServeWsData>({
+  const server = Bun.serve<WsData>({
     async fetch(req, server) {
       const url = new URL(req.url);
       const upgradeHeader = req.headers.get("upgrade")?.toLowerCase();
-      if (url.pathname === KIMI_WORKER_WS_PATH) {
-        if (upgradeHeader !== "websocket") return new Response("WebSocket required", { status: 426 });
-        if (!hasKimiWorkerToken(req)) return new Response("Unauthorized", { status: 401 });
-        // A draining color refuses new worker sockets so the bridge lands on the new active color.
-        if (isDraining()) return new Response("Draining", { status: 503, headers: { "Retry-After": "2" } });
-        const workerId = (req.headers.get("x-kimi-worker") ?? "worker").replace(/[^\w.-]/g, "").slice(0, 64) || "worker";
-        return server.upgrade(req, { data: { request: req, kimiWorker: workerId } })
-          ? undefined
-          : new Response("WebSocket upgrade failed", { status: 426 });
-      }
       if (isResponsesWsPath(url.pathname) && upgradeHeader === "websocket") {
         const principal = await responsesWsAuth(req);
         if (principal === undefined) {
@@ -122,10 +108,10 @@ export function serve(argv: string[]): void {
       return app.fetch(req, server);
     },
     websocket: {
-      open(ws) { if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onOpen(ws, ws.data.kimiWorker); else onWsOpen(ws); },
-      message(ws, raw) { if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onMessage(ws, raw); else onWsMessage(ws, raw); },
-      close(ws) { if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onClose(ws); else onWsClose(ws); },
-      drain(ws) { if (ws.data.kimiWorker === undefined) onWsDrain(ws); },
+      open: onWsOpen,
+      message: onWsMessage,
+      close: onWsClose,
+      drain: onWsDrain,
     },
     hostname: args.host,
     port: args.port,

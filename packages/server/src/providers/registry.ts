@@ -3,13 +3,8 @@ import type { ProviderConfig, ProviderType } from "@model-proxy/contracts/schema
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { BaseProvider } from "./base.ts";
 import { AnthropicProvider } from "./anthropic-provider.ts";
-import { CodexProvider } from "./codex-provider.ts";
 import { GeminiOpenAIProvider } from "./gemini-provider.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
-import { OpenCodeProvider } from "./opencode-provider.ts";
-import { KimiWebProvider } from "./kimi/kimi-web-provider.ts";
-import { PrismAstraProvider } from "./prism/prism-astra-provider.ts";
-import { SuperGrokProvider } from "./supergrok-provider.ts";
 
 type ProviderFactory = () => BaseProvider;
 
@@ -23,22 +18,12 @@ const typeFactories: Record<ProviderType, (name: string) => BaseProvider> = {
   "openai-compat": (name) => new OpenAIProvider(name),
   anthropic: (name) => new AnthropicProvider(name),
   gemini: (name) => new GeminiOpenAIProvider(name),
-  opencode: (name) => new OpenCodeProvider(name),
-  codex: (name) => new CodexProvider(name),
-  supergrok: (name) => new SuperGrokProvider(name),
-  "prism-astra": (name) => new PrismAstraProvider(name),
-  "kimi-web": (name) => new KimiWebProvider(name),
 };
 
 /** Well-known names keep their specialty adapters when `type` is omitted. */
 const inferredTypeByName: Record<string, ProviderType> = {
   anthropic: "anthropic",
   gemini: "gemini",
-  opencode: "opencode",
-  codex: "codex",
-  supergrok: "supergrok",
-  "prism-astra": "prism-astra",
-  "kimi-web": "kimi-web",
 };
 
 const customFactories = new Map<string, ProviderFactory>();

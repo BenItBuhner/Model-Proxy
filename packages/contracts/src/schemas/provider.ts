@@ -12,7 +12,7 @@ export const ApiKeyPatternSchema = z
   .object({
     env_var_pattern: z.string().optional(),
     env_var_patterns: z.array(z.string().min(1)).default([]),
-    /** Used when no env vars match (e.g. OpenCode Zen free tier uses `"public"`). */
+    /** Optional fixed credential used when no environment variables match. */
     default_value: z.string().optional(),
     description: z.string().optional(),
     pricing_by_env_var: z.record(PricingConfigSchema).optional(),
@@ -112,11 +112,6 @@ export const ProviderTypeSchema = z.enum([
   "openai-compat",
   "anthropic",
   "gemini",
-  "opencode",
-  "codex",
-  "supergrok",
-  "prism-astra",
-  "kimi-web",
 ]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
@@ -134,9 +129,9 @@ export const ProviderConfigSchema = z
     rate_limiting: RateLimitingSchema.default({}),
     models: z.record(z.unknown()).default({}),
     /**
-     * Set to `false` for upstreams that have no `GET /v1/models` (browser
-     * session transports, job brokers). Context windows then come from
-     * `models.<id>.context_length` or the route/model config.
+     * Set to `false` for upstreams that have no `GET /v1/models`. Context
+     * windows then come from `models.<id>.context_length` or the route/model
+     * config.
      */
     model_discovery: z.boolean().optional(),
     default_pricing: PricingConfigSchema.optional(),
