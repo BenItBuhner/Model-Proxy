@@ -12,12 +12,16 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 - **Format conversion** — OpenAI ↔ Anthropic at the proxy boundary
 - **Streaming** — SSE for chat completions
 - **Context window metadata** — `GET /v1/models` exposes `context_window`, `context_length`, and `limit.context` for harness compaction
-- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Gemini 3.5 Transcribe (native API) with Groq Whisper fallbacks
+- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Groq Whisper models with Gemini 3.5 Transcribe (native API) as fallback
 - **Admin UI** — Next.js static app served at `/` (models, providers, keys, test bench, bundle import/export)
+
+## API-first boundary
+
+Only official provider HTTP APIs with operator-supplied credentials are supported upstream. Consumer OAuth, attached subscription accounts, captured browser sessions, Prism/Astra, Kimi Web, DeepSeek Web, and OpenCode Zen emulation are intentionally removed. Codex CLI remains supported as a **client**, not as a consumer-OAuth upstream. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
 
 ## Requirements
 
-- [Bun](https://bun.sh) ≥ 1.1 (runtime and tests)
+- [Bun](https://bun.sh) 1.3.14 (pinned in `.bun-version` for runtime, CI, and tests)
 - Docker optional (recommended for production)
 
 ## Quick start (Docker)
@@ -68,7 +72,7 @@ Bun workspaces monorepo:
 | `config/providers/` | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo) |
 | `config/models/` | Per logical model routing JSON (gitignored locally) |
 | `config/templates/` | Templates for new provider/model files |
-| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Gemini `gemini_transcribe` primary, Groq `openai_audio` fallbacks) |
+| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Groq `openai_audio` primary routes, Gemini `gemini_transcribe` fallback) |
 
 ## Configuration
 
@@ -201,11 +205,14 @@ installs never download Electron.
 ## Scripts
 
 ```bash
-bun run dev          # API with --hot
-bun run start        # API production mode
-bun test             # test suite
-bun run typecheck    # tsc --noEmit
-bun run build:web    # build admin UI → apps/web/out
+bun run dev             # API with --hot
+bun run start           # API production mode
+bun run test            # contracts + server + migration + UI tests
+bun run test:migration  # synthetic two-phase migration rehearsal
+bun run typecheck       # all workspaces, migration utility, and Playwright
+bun run build:web       # build admin UI → apps/web/out
+bun run demo:api-first  # static build + isolated real-browser demo
+bun run check           # format, lint, typecheck, tests, and all primary builds
 ```
 
 ## Docker
@@ -239,7 +246,7 @@ bun test
 bun run typecheck
 ```
 
-Tests live under `packages/server/tests/` (and `apps/web/tests/` for UI helpers). Config loaders use a temp directory in tests; production config is read from `config/` search paths (cwd, `~/.model-proxy/config`, package `config/`).
+Tests live under `packages/contracts/tests/`, `packages/server/tests/`, `apps/web/tests/`, `scripts/api-first-migration/tests/`, and `tests/e2e/`. Ordinary tests use temporary configuration/storage roots and fake providers; the server suite rejects unmocked non-loopback network access. The browser demo starts its own scrubbed loopback server and fake upstream rather than reusing a running service or default data directory.
 
 ## License
 

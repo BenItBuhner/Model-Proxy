@@ -63,15 +63,15 @@ Desktop.ini
 
 # Deploy state
 deploy/bluegreen-state.env
+deploy/bluegreen-state.env.bak*
+deploy/caddy/upstreams/active.caddy
+
+# Local migration backups and experiments
+*.bak*
+/data/
+/test-results/
 
 # Keep these tracked (negations):
 !config/providers/.gitkeep
 !config/models/.gitkeep
-# Prism Astra ships as a sample provider + effort-variant models
-!config/providers/prism-astra.json
-!config/models/gpt-6-astra.json
-!config/models/gpt-5.6-sol.json
-!config/models/gpt-5.6-terra.json
-!config/models/gpt-6-luna.json
-!config/models/gpt-6.1-sol.json
 backups/

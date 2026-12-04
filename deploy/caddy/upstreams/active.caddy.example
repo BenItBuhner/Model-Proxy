@@ -1,0 +1,14 @@
+# Copy to active.caddy for a new local deployment. The deploy script rewrites
+# active.caddy during cutovers; the active file is intentionally not tracked.
+reverse_proxy proxy-blue:9876 {
+	health_uri /health
+	health_interval 5s
+	health_timeout 8s
+	flush_interval -1
+	transport http {
+		response_header_timeout 15m
+		read_timeout 20m
+		write_timeout 20m
+		dial_timeout 30s
+	}
+}

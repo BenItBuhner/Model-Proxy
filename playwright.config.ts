@@ -1,0 +1,68 @@
+import { defineConfig } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = mkdtempSync(join(tmpdir(), "model-proxy-api-first-e2e-"));
+// Playwright evaluates config in the runner and again in worker processes. A
+// PID-derived port gives each process a different baseURL/server destination.
+const port = Number(process.env.PLAYWRIGHT_API_FIRST_PORT ?? 19_876);
+if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  throw new Error("PLAYWRIGHT_API_FIRST_PORT must be a valid TCP port");
+}
+const baseURL = `http://127.0.0.1:${port}`;
+const path = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+const bun = process.env.BUN_BIN ?? "bun";
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+
+export default defineConfig({
+  testDir: "./tests/e2e",
+  outputDir: "./test-results/playwright",
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: "list",
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  use: {
+    baseURL,
+    browserName: "chromium",
+    headless: true,
+    launchOptions:
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH !== undefined
+        ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+        : {},
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  webServer: {
+    command: [
+      "env -i",
+      `PATH=${shellQuote(path)}`,
+      `HOME=${shellQuote(root)}`,
+      "NODE_ENV=test",
+      "CLIENT_API_KEY=e2e-admin-key",
+      "E2E_UPSTREAM_API_KEY=e2e-provider-key",
+      `MODEL_PROXY_DATA_DIR=${shellQuote(join(root, "data"))}`,
+      `MODEL_PROXY_STORAGE_DIR=${shellQuote(join(root, "storage"))}`,
+      `MODEL_PROXY_ENV_FILE=${shellQuote(join(root, "absent.env"))}`,
+      `MODEL_PROXY_WEB_ROOT=${shellQuote(join(process.cwd(), "apps/web/out"))}`,
+      "UPSTREAM_MODELS_FETCH_TIMEOUT_MS=100",
+      "LOG_LEVEL=warn",
+      shellQuote(bun),
+      "run packages/server/src/cli/main.ts",
+      `--host 127.0.0.1 --port ${port}`,
+    ].join(" "),
+    url: `${baseURL}/health/ready`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+  globalTeardown: "./tests/e2e/teardown.ts",
+});
+
+process.env.MODEL_PROXY_E2E_ROOT = root;

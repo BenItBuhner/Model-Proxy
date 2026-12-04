@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run format:check
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+      - run: bun run build:web
+      - run: bun run build:cli
+      - run: bash -n scripts/deploy-model-proxy.sh
+      - name: Verify checks leave the checkout clean
+        run: test -z "$(git status --porcelain)"
+
+  e2e:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run build:web
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: test-results/playwright
+          retention-days: 7
+
+  docker-smoke:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag model-proxy-ci .
+      - id: container
+        run: |
+          container_id="$(docker run --detach --publish 127.0.0.1::9876 model-proxy-ci)"
+          echo "id=${container_id}" >> "${GITHUB_OUTPUT}"
+          echo "${container_id}" > /tmp/model-proxy-ci-container
+      - name: Verify health and static admin UI
+        run: |
+          container_id="$(cat /tmp/model-proxy-ci-container)"
+          port="$(docker port "${container_id}" 9876/tcp | sed 's/.*://')"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent "http://127.0.0.1:${port}/health" >/tmp/model-proxy-health.json; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent "http://127.0.0.1:${port}/health/ready"
+          curl --fail --silent "http://127.0.0.1:${port}/" | grep --quiet '<html'
+          status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${port}/v1/models")"
+          test "${status}" = "401"
+      - if: always()
+        run: docker rm --force "$(cat /tmp/model-proxy-ci-container)"
