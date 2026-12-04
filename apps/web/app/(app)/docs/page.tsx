@@ -11,11 +11,27 @@ export default function DocsPage(): React.ReactElement {
   }, []);
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="docs" title="Client Setup" description="OpenAI-compatible SDKs and agent configuration." />
-      <Snippet title="OpenAI SDK" text={`baseURL: "${baseUrl}"\napiKey: "mpu_..."\nmodel: "your-allowed-model"`} />
-      <Snippet title="curl smoke test" text={`curl ${baseUrl}/models \\\n  -H "Authorization: Bearer mpu_..."`} />
-      <Snippet title="OpenCode" text={`{\n  "provider": {\n    "model-proxy": {\n      "npm": "@ai-sdk/openai-compatible",\n      "options": { "baseURL": "${baseUrl}" }\n    }\n  }\n}`} />
-      <Snippet title="Zed / Codex / Claude Code" text={`Use OpenAI-compatible provider settings:\nbase URL: ${baseUrl}\nAPI key: mpu_...\nmodel: one of the models visible from /v1/models`} />
+      <PageHeader
+        eyebrow="docs"
+        title="Client Setup"
+        description="OpenAI-compatible SDKs and agent configuration."
+      />
+      <Snippet
+        title="OpenAI SDK"
+        text={`baseURL: "${baseUrl}"\napiKey: "mpu_..."\nmodel: "your-allowed-model"`}
+      />
+      <Snippet
+        title="curl smoke test"
+        text={`curl ${baseUrl}/models \\\n  -H "Authorization: Bearer mpu_..."`}
+      />
+      <Snippet
+        title="OpenCode"
+        text={`{\n  "provider": {\n    "model-proxy": {\n      "npm": "@ai-sdk/openai-compatible",\n      "options": { "baseURL": "${baseUrl}" }\n    }\n  }\n}`}
+      />
+      <Snippet
+        title="Zed / Codex / Claude Code"
+        text={`Use OpenAI-compatible provider settings:\nbase URL: ${baseUrl}\nAPI key: mpu_...\nmodel: one of the models visible from /v1/models`}
+      />
     </div>
   );
 }

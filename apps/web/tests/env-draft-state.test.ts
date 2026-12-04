@@ -80,6 +80,11 @@ describe("environment polling and reveal snapshots", () => {
 
     expect(next).not.toBe(initial);
     expect(next.dirty).toBe(false);
-    expect(next.rows[0]).toEqual({ key: "OPENAI_API_KEY", value: "actual-secret", masked: false, touched: false });
+    expect(next.rows[0]).toEqual({
+      key: "OPENAI_API_KEY",
+      value: "actual-secret",
+      masked: false,
+      touched: false,
+    });
   });
 });

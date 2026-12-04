@@ -1,9 +1,7 @@
 {
   "name": "Cesium engine",
   "image": "mcr.microsoft.com/devcontainers/universal:2",
-  "forwardPorts": [
-    9100
-  ],
+  "forwardPorts": [9100],
   "portsAttributes": {
     "9100": {
       "label": "Cesium engine",

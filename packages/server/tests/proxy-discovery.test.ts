@@ -24,7 +24,11 @@ function provider(name: string, auth: "public" | "provider_key" = "provider_key"
       completions: "/chat/completions",
       compatible_format: "openai",
     },
-    authentication: { type: "bearer", header_name: "Authorization", header_format: "Bearer {api_key}" },
+    authentication: {
+      type: "bearer",
+      header_name: "Authorization",
+      header_format: "Bearer {api_key}",
+    },
     egress_proxies: {
       enabled: true,
       env_var_patterns: ["MODEL_PROXY_EGRESS_PROXY_{INDEX}"],
@@ -46,7 +50,10 @@ beforeAll(() => {
   setPrimaryConfigDirForTests(tmpRoot);
   setStorageRootForTests(join(tmpRoot, "storage"));
 
-  writeFileSync(join(tmpRoot, "providers", "fake-public.json"), JSON.stringify(provider("fake-public", "public")));
+  writeFileSync(
+    join(tmpRoot, "providers", "fake-public.json"),
+    JSON.stringify(provider("fake-public", "public")),
+  );
   writeFileSync(join(tmpRoot, "providers", "nvidia.json"), JSON.stringify(provider("nvidia")));
   process.env.NVIDIA_API_KEY = "nv-test";
 });
@@ -67,7 +74,7 @@ describe("discoverProxies", () => {
       if (url === "source://proxies") {
         return new Response("http://10.0.0.1:8080\nhttp://10.0.0.2:8080\n");
       }
-      const proxy = (init as RequestInit & { proxy?: string } | undefined)?.proxy;
+      const proxy = (init as (RequestInit & { proxy?: string }) | undefined)?.proxy;
       if (proxy === "http://10.0.0.1:8080") return new Response("{}", { status: 200 });
       if (url.includes("nvidia")) return new Response("no", { status: 403 });
       return new Response("{}", { status: 200 });

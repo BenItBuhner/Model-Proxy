@@ -10,8 +10,10 @@ import { ProviderAPIError } from "./errors.ts";
  * instead of passing an error blob through as a "successful" 200.
  */
 
-const RATE_LIMIT_RE = /rate[\s_-]?limit|too[\s_-]?many[\s_-]?requests|\b429\b|quota|resource[\s_-]?exhausted|per[\s_-](?:minute|hour|day)|\btpm\b|\brpm\b/i;
-const CONTEXT_LENGTH_RE = /context[_ ]length|context window|maximum context|prompt is too long|input (?:is )?too long|too many (?:input )?tokens/i;
+const RATE_LIMIT_RE =
+  /rate[\s_-]?limit|too[\s_-]?many[\s_-]?requests|\b429\b|quota|resource[\s_-]?exhausted|per[\s_-](?:minute|hour|day)|\btpm\b|\brpm\b/i;
+const CONTEXT_LENGTH_RE =
+  /context[_ ]length|context window|maximum context|prompt is too long|input (?:is )?too long|too many (?:input )?tokens/i;
 const UNAVAILABLE_RE = /overload|unavailable|\b503\b|capacity|try again later/i;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -133,9 +135,10 @@ export function streamErrorFromChunk(
     if (eventName === "error" || isStreamErrorPayload(parsed)) {
       const obj = asRecord(parsed) ?? { message: String(parsed) };
       const responseErr = asRecord(asRecord(obj["response"])?.["error"]);
-      const statusSource = obj["type"] === "response.failed" && responseErr !== undefined
-        ? { error: responseErr }
-        : obj;
+      const statusSource =
+        obj["type"] === "response.failed" && responseErr !== undefined
+          ? { error: responseErr }
+          : obj;
       return new ProviderAPIError(
         `Stream error from ${provider}: ${errorMessageOf(obj, data)}`,
         streamErrorStatus(statusSource),

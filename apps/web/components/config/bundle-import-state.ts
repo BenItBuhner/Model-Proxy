@@ -1,8 +1,4 @@
-import type {
-  BundleDiff,
-  ImportConflictPolicy,
-  ImportOptions,
-} from "@/lib/bundle-api";
+import type { BundleDiff, ImportConflictPolicy, ImportOptions } from "@/lib/bundle-api";
 
 export type BundleSection = "providers" | "models" | "env";
 
@@ -61,10 +57,7 @@ export function withSection(
   };
 }
 
-export function withStrict(
-  current: ExplicitImportOptions,
-  strict: boolean,
-): ExplicitImportOptions {
+export function withStrict(current: ExplicitImportOptions, strict: boolean): ExplicitImportOptions {
   return { ...cloneImportOptions(current), strict };
 }
 

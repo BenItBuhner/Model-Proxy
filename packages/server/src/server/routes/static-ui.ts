@@ -130,9 +130,7 @@ export function createStaticUIRoutes(): Hono {
 
   // Legacy bookmarks: the admin UI used to live under /setup/.
   app.get("/setup", (c) => c.redirect("/", 302));
-  app.get("/setup/*", (c) =>
-    c.redirect(c.req.path.replace(/^\/setup\/?/, "/"), 302),
-  );
+  app.get("/setup/*", (c) => c.redirect(c.req.path.replace(/^\/setup\/?/, "/"), 302));
 
   if (webRoot === undefined) {
     log.warn(
@@ -162,10 +160,7 @@ export function createStaticUIRoutes(): Hono {
 
     const assetPath = resolveAssetPath(c.req.path, webRoot);
     if (assetPath === undefined) {
-      return c.json(
-        { error: { message: "Forbidden path", type: "not_found" } },
-        403,
-      );
+      return c.json({ error: { message: "Forbidden path", type: "not_found" } }, 403);
     }
 
     const resolvedFile = loadFileOrDirIndex(assetPath);

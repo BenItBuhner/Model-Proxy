@@ -98,7 +98,9 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     await page.getByRole("button", { name: "enter control surface" }).click();
     await expect(page).toHaveURL(/\/account\/?$/);
     await expect(page.getByRole("heading", { name: /account/i }).first()).toBeVisible();
-    await expect(page.getByText(/connect (chatgpt|supergrok)|consumer subscription/i)).toHaveCount(0);
+    await expect(page.getByText(/connect (chatgpt|supergrok)|consumer subscription/i)).toHaveCount(
+      0,
+    );
   });
 
   await test.step("create and edit an official OpenAI-compatible provider", async () => {
@@ -146,13 +148,18 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     await expect(page.getByText("saved", { exact: true })).toBeVisible();
     const persisted = await page.request.get(`/v1/admin/config/models/${MODEL_NAME}`);
     expect(persisted.ok()).toBe(true);
-    expect(((await persisted.json()) as { model: { timeout_seconds: number } }).model.timeout_seconds).toBe(45);
+    expect(
+      ((await persisted.json()) as { model: { timeout_seconds: number } }).model.timeout_seconds,
+    ).toBe(45);
   });
 
   await test.step("route a real OpenAI-compatible completion to the local fake", async () => {
     const response = await page.request.post("/v1/chat/completions", {
       headers: { Authorization: `Bearer ${ADMIN_KEY}` },
-      data: { model: MODEL_NAME, messages: [{ role: "user", content: "Return the fixture response." }] },
+      data: {
+        model: MODEL_NAME,
+        messages: [{ role: "user", content: "Return the fixture response." }],
+      },
     });
     expect(response.status()).toBe(200);
     const completion = (await response.json()) as {
@@ -177,7 +184,9 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
       mimeType: "application/json",
       buffer: await readFile(path!),
     });
-    await expect(page.getByText(new RegExp(`preview · ${download.suggestedFilename()}`))).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`preview · ${download.suggestedFilename()}`)),
+    ).toBeVisible();
     const apply = page.getByRole("button", { name: "apply", exact: true });
     await expect(apply).toBeEnabled();
     await apply.click();
@@ -186,7 +195,12 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
   });
 
   await test.step("removed subscription account APIs stay absent", async () => {
-    for (const path of ["/v1/accounts", "/v1/accounts/codex/oauth/start", "/v1/prism-worker/health", "/v1/kimi-worker/health"]) {
+    for (const path of [
+      "/v1/accounts",
+      "/v1/accounts/codex/oauth/start",
+      "/v1/prism-worker/health",
+      "/v1/kimi-worker/health",
+    ]) {
       const response = await page.request.get(path);
       expect(response.status(), path).toBe(404);
     }

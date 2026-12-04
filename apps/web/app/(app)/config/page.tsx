@@ -16,9 +16,7 @@ import { BundlePanel } from "@/components/config/bundle-panel";
  * client gets a 401.
  */
 export default function ConfigPage(): React.ReactElement {
-  return (
-        <ConfigBody />
-  );
+  return <ConfigBody />;
 }
 
 function ConfigBody(): React.ReactElement {

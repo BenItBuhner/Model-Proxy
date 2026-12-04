@@ -17,7 +17,8 @@ describe("readSSELines first-payload timeout", () => {
     const lines: string[] = [];
     let err: unknown;
     try {
-      for await (const l of readSSELines(stalledAfter([": keep-alive\n\n"]), 5_000, 150)) lines.push(l);
+      for await (const l of readSSELines(stalledAfter([": keep-alive\n\n"]), 5_000, 150))
+        lines.push(l);
     } catch (e) {
       err = e;
     }
@@ -30,7 +31,8 @@ describe("readSSELines first-payload timeout", () => {
     let err: unknown;
     const got: string[] = [];
     try {
-      for await (const l of readSSELines(stalledAfter(['data: {"x":1}\n\n']), 400, 100)) got.push(l);
+      for await (const l of readSSELines(stalledAfter(['data: {"x":1}\n\n']), 400, 100))
+        got.push(l);
     } catch (e) {
       err = e;
     }

@@ -40,10 +40,10 @@ export const Effort2ConfigSchema = z
     tools: DeprecatedEffort2ToolsSchema,
   })
   .strict()
-  .refine(
-    (val) => val.subagent_count.min <= val.subagent_count.max,
-    { message: "subagent_count.min must be <= subagent_count.max", path: ["subagent_count"] },
-  );
+  .refine((val) => val.subagent_count.min <= val.subagent_count.max, {
+    message: "subagent_count.min must be <= subagent_count.max",
+    path: ["subagent_count"],
+  });
 
 export type Effort2Config = z.infer<typeof Effort2ConfigSchema>;
 
@@ -59,10 +59,10 @@ export const Effort3ConfigSchema = z
     tools: DeprecatedEffort3ToolsSchema,
   })
   .strict()
-  .refine(
-    (val) => val.subagent_count.min <= val.subagent_count.max,
-    { message: "subagent_count.min must be <= subagent_count.max", path: ["subagent_count"] },
-  );
+  .refine((val) => val.subagent_count.min <= val.subagent_count.max, {
+    message: "subagent_count.min must be <= subagent_count.max",
+    path: ["subagent_count"],
+  });
 
 export type Effort3Config = z.infer<typeof Effort3ConfigSchema>;
 
@@ -76,10 +76,10 @@ export const ComplexityScoringConfigSchema = z
     effort_2_threshold: z.number().min(0).max(1).default(0.45),
   })
   .strict()
-  .refine(
-    (val) => val.effort_1_threshold <= val.effort_2_threshold,
-    { message: "effort_1_threshold must be <= effort_2_threshold", path: ["effort_1_threshold"] },
-  );
+  .refine((val) => val.effort_1_threshold <= val.effort_2_threshold, {
+    message: "effort_1_threshold must be <= effort_2_threshold",
+    path: ["effort_1_threshold"],
+  });
 
 export type ComplexityScoringConfig = z.infer<typeof ComplexityScoringConfigSchema>;
 

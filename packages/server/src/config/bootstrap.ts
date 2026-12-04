@@ -10,11 +10,7 @@ import {
 import { join } from "node:path";
 
 import { createLogger } from "../observability/logger.ts";
-import {
-  hydrateProcessEnv,
-  readConfigValues,
-  upsertConfigValues,
-} from "./config-store.ts";
+import { hydrateProcessEnv, readConfigValues, upsertConfigValues } from "./config-store.ts";
 import { ensureDataDir } from "./data-dir.ts";
 import { getPackageConfigDir, getWritableConfigDir } from "./paths.ts";
 

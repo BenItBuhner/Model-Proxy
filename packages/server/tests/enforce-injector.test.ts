@@ -51,11 +51,7 @@ describe("injectGuidance (OpenAI)", () => {
 
 describe("injectGuidance (Anthropic)", () => {
   test("appends to existing string system", () => {
-    const out = injectGuidance(
-      { messages: [], system: "You are helpful." },
-      GUIDANCE,
-      "anthropic",
-    );
+    const out = injectGuidance({ messages: [], system: "You are helpful." }, GUIDANCE, "anthropic");
     expect(out["system"]).toBe("You are helpful." + GUIDANCE);
   });
 

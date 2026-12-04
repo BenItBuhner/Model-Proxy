@@ -8,10 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 
 import { providerRegistry } from "../src/providers/registry.ts";
 import { resetKeyState } from "../src/providers/api-key-manager.ts";
-import {
-  EnforceRouter,
-  EnforceValidationError,
-} from "../src/routing/enforce/index.ts";
+import { EnforceRouter, EnforceValidationError } from "../src/routing/enforce/index.ts";
 import { FallbackRouter } from "../src/routing/fallback.ts";
 import type {
   AnthropicCallArgs,
@@ -96,9 +93,7 @@ beforeAll(() => {
       timeout_seconds: 5,
       default_cooldown_seconds: 0,
       enforce_tool_call: { enabled: true, max_retries: 3 },
-      model_routings: [
-        { provider: "fakex", model: "fakex-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "fakex", model: "fakex-backend", wire_protocol: "openai" }],
     }),
   );
 
@@ -141,9 +136,7 @@ describe("EnforceRouter", () => {
       overrides: { header: "false" },
     });
     const choices = result["choices"] as Array<Record<string, unknown>>;
-    expect(
-      (choices[0]?.["message"] as Record<string, unknown>)["content"],
-    ).toBe("free text");
+    expect((choices[0]?.["message"] as Record<string, unknown>)["content"]).toBe("free text");
     expect(FakeProvider.calls.length).toBe(1);
   });
 
@@ -208,9 +201,7 @@ describe("EnforceRouter", () => {
     const router = new EnforceRouter(new FallbackRouter());
     FakeProvider.responses = [
       {
-        choices: [
-          { index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" },
-        ],
+        choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }],
       },
       {
         choices: [
@@ -229,9 +220,7 @@ describe("EnforceRouter", () => {
       targetProtocol: "openai",
     });
     const choices = result["choices"] as Array<Record<string, unknown>>;
-    expect(
-      (choices[0]?.["message"] as Record<string, unknown>)["content"],
-    ).toBe("here:");
+    expect((choices[0]?.["message"] as Record<string, unknown>)["content"]).toBe("here:");
     expect(FakeProvider.calls.length).toBe(2);
   });
 
@@ -259,14 +248,10 @@ describe("EnforceRouter", () => {
     const router = new EnforceRouter(new FallbackRouter());
     FakeProvider.responses = [
       {
-        choices: [
-          { index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" },
-        ],
+        choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }],
       },
       {
-        choices: [
-          { index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" },
-        ],
+        choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }],
       },
       {
         choices: [
@@ -287,9 +272,7 @@ describe("EnforceRouter", () => {
 
     // Third attempt should be: [system(guidance), user(original), user(retry #2)]
     // The context should NOT carry retry #1's correction message.
-    const thirdAttempt = FakeProvider.calls[2]?.args.messages as Array<
-      Record<string, unknown>
-    >;
+    const thirdAttempt = FakeProvider.calls[2]?.args.messages as Array<Record<string, unknown>>;
     expect(thirdAttempt.length).toBe(3);
     expect(thirdAttempt[0]?.["role"]).toBe("system");
     expect(thirdAttempt[1]?.["role"]).toBe("user");

@@ -20,8 +20,6 @@ mkdirSync(join(tmpRoot, "models"), { recursive: true });
 
 setPrimaryConfigDirForTests(tmpRoot);
 
-
-
 beforeAll(() => {
   setStorageRootForTests(join(tmpRoot, ".storage"));
 });
@@ -46,9 +44,7 @@ describe("bundle-exporter round trip", () => {
     const exportedProviderNames = new Set(
       exported.setup.providers.map((provider) => provider["name"]),
     );
-    const exportedModelNames = new Set(
-      exported.setup.models.map((model) => model["logical_name"]),
-    );
+    const exportedModelNames = new Set(exported.setup.models.map((model) => model["logical_name"]));
     for (const provider of initial.setup.providers) {
       expect(exportedProviderNames.has(provider["name"])).toBe(true);
     }

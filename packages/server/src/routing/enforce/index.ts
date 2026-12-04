@@ -7,23 +7,13 @@ import { resolveEnforceConfig, type PerRequestOverrides } from "./config.ts";
 import { injectGuidance } from "./injector.ts";
 import { scrubRetryMarkers, withRetryCorrection } from "./retry.ts";
 import { emulateStream } from "./stream-emulator.ts";
-import {
-  responseContainsFlag,
-  stripTerminationFlag,
-} from "./stripper.ts";
+import { responseContainsFlag, stripTerminationFlag } from "./stripper.ts";
 import type { EnforceProtocol, ResolvedEnforceConfig } from "./types.ts";
-import {
-  isEmptyContentResponse,
-  validateResponse,
-} from "./validator.ts";
+import { isEmptyContentResponse, validateResponse } from "./validator.ts";
 import type { EnforceToolCallConfig } from "@model-proxy/contracts/schemas/enforce.ts";
 import { modelConfigLoader } from "../../config/model-loader.ts";
 
-
-function contentBecameNull(
-  response: Record<string, unknown>,
-  protocol: EnforceProtocol,
-): boolean {
+function contentBecameNull(response: Record<string, unknown>, protocol: EnforceProtocol): boolean {
   if (protocol === "openai") {
     const choices = response["choices"];
     if (!Array.isArray(choices)) return false;
@@ -37,10 +27,7 @@ function contentBecameNull(
   return Array.isArray(content) && content.length === 0;
 }
 
-function hasToolCalls(
-  response: Record<string, unknown>,
-  protocol: EnforceProtocol,
-): boolean {
+function hasToolCalls(response: Record<string, unknown>, protocol: EnforceProtocol): boolean {
   if (protocol === "openai") {
     const choices = response["choices"];
     if (!Array.isArray(choices)) return false;
@@ -119,11 +106,7 @@ export class EnforceRouter {
       });
     }
 
-    const injected = injectGuidance(
-      args.requestData,
-      config.guidance,
-      args.targetProtocol,
-    );
+    const injected = injectGuidance(args.requestData, config.guidance, args.targetProtocol);
     emit({
       type: "enforce.injected",
       at: nowIso(),
@@ -140,17 +123,9 @@ export class EnforceRouter {
       config,
       args.onRouteSelected,
     );
-    const hadFlag = responseContainsFlag(
-      validated,
-      config.terminationFlag,
-      args.targetProtocol,
-    );
+    const hadFlag = responseContainsFlag(validated, config.terminationFlag, args.targetProtocol);
     const tools = hasToolCalls(validated, args.targetProtocol);
-    const stripped = stripTerminationFlag(
-      validated,
-      config.terminationFlag,
-      args.targetProtocol,
-    );
+    const stripped = stripTerminationFlag(validated, config.terminationFlag, args.targetProtocol);
     if (hadFlag) {
       emit({
         type: "enforce.stripped",
@@ -180,11 +155,7 @@ export class EnforceRouter {
       return;
     }
 
-    const injected = injectGuidance(
-      args.requestData,
-      config.guidance,
-      args.targetProtocol,
-    );
+    const injected = injectGuidance(args.requestData, config.guidance, args.targetProtocol);
     emit({
       type: "enforce.injected",
       at: nowIso(),
@@ -201,17 +172,9 @@ export class EnforceRouter {
       config,
       args.onRouteSelected,
     );
-    const hadFlag = responseContainsFlag(
-      validated,
-      config.terminationFlag,
-      args.targetProtocol,
-    );
+    const hadFlag = responseContainsFlag(validated, config.terminationFlag, args.targetProtocol);
     const tools = hasToolCalls(validated, args.targetProtocol);
-    const stripped = stripTerminationFlag(
-      validated,
-      config.terminationFlag,
-      args.targetProtocol,
-    );
+    const stripped = stripTerminationFlag(validated, config.terminationFlag, args.targetProtocol);
     if (hadFlag) {
       emit({
         type: "enforce.stripped",
@@ -271,12 +234,8 @@ export class EnforceRouter {
       });
 
       // 1. Explicit empty/whitespace guard — catches the null/empty-content bug.
-      if (
-        config.emptyResponsePolicy === "strict" &&
-        isEmptyContentResponse(response, protocol)
-      ) {
-        lastReason =
-          "response contained no tool_calls and all content was empty or whitespace";
+      if (config.emptyResponsePolicy === "strict" && isEmptyContentResponse(response, protocol)) {
+        lastReason = "response contained no tool_calls and all content was empty or whitespace";
         log.warn("enforce retry (empty response)", {
           logicalModel,
           attempt,

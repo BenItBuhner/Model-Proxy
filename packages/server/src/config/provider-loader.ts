@@ -30,9 +30,7 @@ export class ProviderConfigLoader {
    * overrides and data-dir changes apply to the shared singleton immediately.
    */
   private get searchPaths(): string[] {
-    return this.configDirOverride !== undefined
-      ? [this.configDirOverride]
-      : getConfigSearchPaths();
+    return this.configDirOverride !== undefined ? [this.configDirOverride] : getConfigSearchPaths();
   }
 
   private findConfigPath(provider: string): string | undefined {
@@ -69,9 +67,7 @@ export class ProviderConfigLoader {
       const text = readFileSync(configPath, "utf8");
       raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(
-        `Invalid JSON in ${configPath}: ${(err as Error).message}`,
-      );
+      throw new Error(`Invalid JSON in ${configPath}: ${(err as Error).message}`);
     }
 
     // Rewrite deprecated enum values so configs written by older versions
@@ -83,9 +79,7 @@ export class ProviderConfigLoader {
 
     const parsed = ProviderConfigSchema.safeParse(normalized);
     if (!parsed.success) {
-      throw new Error(
-        `Invalid provider config in ${configPath}: ${parsed.error.message}`,
-      );
+      throw new Error(`Invalid provider config in ${configPath}: ${parsed.error.message}`);
     }
 
     const stat = statSync(configPath);

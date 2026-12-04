@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { PricingConfigSchema } from "./pricing.ts";
 
-const EnvSubstitutedUrlSchema = z.string().min(1).refine(
-  (value) => value.includes("${") || z.string().url().safeParse(value).success,
-  "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
-);
+const EnvSubstitutedUrlSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => value.includes("${") || z.string().url().safeParse(value).success,
+    "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
+  );
 
 /** Schema for `config/providers/<name>.json` files. */
 
@@ -50,9 +53,7 @@ export const EndpointsSchema = z
     audio_transcriptions: z.string().min(1).optional(),
     audio_translations: z.string().min(1).optional(),
     audio_streaming: z.string().min(1).optional(),
-    compatible_format: z
-      .enum(["openai", "anthropic", "responses"])
-      .default("openai"),
+    compatible_format: z.enum(["openai", "anthropic", "responses"]).default("openai"),
   })
   .passthrough();
 
@@ -108,11 +109,7 @@ export const ErrorActionSchema = z
  * back to `openai-compat` — adding a new OpenAI-compatible provider is
  * pure JSON, zero code.
  */
-export const ProviderTypeSchema = z.enum([
-  "openai-compat",
-  "anthropic",
-  "gemini",
-]);
+export const ProviderTypeSchema = z.enum(["openai-compat", "anthropic", "gemini"]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
 

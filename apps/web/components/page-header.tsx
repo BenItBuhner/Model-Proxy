@@ -37,9 +37,7 @@ export function PageHeader({
           <p className="max-w-[58ch] text-sm text-bone-500">{description}</p>
         ) : null}
       </div>
-      {actions !== undefined ? (
-        <div className="flex items-center gap-2">{actions}</div>
-      ) : null}
+      {actions !== undefined ? <div className="flex items-center gap-2">{actions}</div> : null}
     </header>
   );
 }

@@ -43,7 +43,9 @@ function addHost(targets: Set<string>, value: string | undefined): void {
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   try {
     const url = new URL(withScheme);
-    targets.add(url.port === "" ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${url.port}`);
+    targets.add(
+      url.port === "" ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${url.port}`,
+    );
   } catch {
     targets.add(trimmed.toLowerCase());
   }
@@ -52,7 +54,9 @@ function addHost(targets: Set<string>, value: string | undefined): void {
 function hostOf(origin: string): string | undefined {
   try {
     const url = new URL(origin);
-    return url.port === "" ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${url.port}`;
+    return url.port === ""
+      ? url.hostname.toLowerCase()
+      : `${url.hostname.toLowerCase()}:${url.port}`;
   } catch {
     return undefined;
   }

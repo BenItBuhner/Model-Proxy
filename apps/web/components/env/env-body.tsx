@@ -42,7 +42,9 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
         const result = await getEnv(reveal);
         if (sequence !== loadSequenceRef.current) return;
         const current = draftRef.current;
-        const next = force ? envDraftFromEntries(result.entries) : applyEnvSnapshot(current, result.entries);
+        const next = force
+          ? envDraftFromEntries(result.entries)
+          : applyEnvSnapshot(current, result.entries);
         if (next !== current) commitDraft(next);
         setPath(result.path);
         setError(undefined);
@@ -150,7 +152,10 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
         subtitle={path}
         toolbar={
           status !== undefined ? (
-            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300" role="status">
+            <span
+              className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300"
+              role="status"
+            >
               {status}
             </span>
           ) : null
@@ -159,7 +164,9 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
         <div className="divide-y divide-ink-500">
           {rows.length === 0 ? (
             <div className="p-12 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
-              {draft.dirty ? "all rows marked for deletion · save to apply" : "no entries · click + row to add"}
+              {draft.dirty
+                ? "all rows marked for deletion · save to apply"
+                : "no entries · click + row to add"}
             </div>
           ) : (
             rows.map((row, index) => {
@@ -171,18 +178,24 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
                   className="grid grid-cols-[minmax(0,3fr)_minmax(0,6fr)_auto] items-center gap-3 px-5 py-3"
                 >
                   <div>
-                    <label className="sr-only" htmlFor={keyId}>Environment variable name, row {index + 1}</label>
+                    <label className="sr-only" htmlFor={keyId}>
+                      Environment variable name, row {index + 1}
+                    </label>
                     <Input
                       id={keyId}
                       value={row.key}
                       disabled={saving}
-                      onChange={(event) => changeRow(index, { key: event.target.value.toUpperCase() })}
+                      onChange={(event) =>
+                        changeRow(index, { key: event.target.value.toUpperCase() })
+                      }
                       placeholder="VAR_NAME"
                       monospace
                     />
                   </div>
                   <div className="relative">
-                    <label className="sr-only" htmlFor={valueId}>Environment variable value, row {index + 1}</label>
+                    <label className="sr-only" htmlFor={valueId}>
+                      Environment variable value, row {index + 1}
+                    </label>
                     <Input
                       id={valueId}
                       value={row.value}

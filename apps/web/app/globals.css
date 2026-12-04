@@ -95,11 +95,7 @@ body {
 body {
   min-height: 100vh;
   background-image:
-    radial-gradient(
-      ellipse 90% 70% at 50% -10%,
-      var(--ambient-glow),
-      transparent 70%
-    ),
+    radial-gradient(ellipse 90% 70% at 50% -10%, var(--ambient-glow), transparent 70%),
     linear-gradient(var(--grid-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size:

@@ -160,9 +160,7 @@ describe("OpenAIProvider buildPayload: chat_template_kwargs passthrough", () => 
 
   test("forwards max_completion_tokens when max_tokens is absent", () => {
     const provider = makeProvider();
-    const payload = provider["buildPayload"](
-      baseArgs({ max_completion_tokens: 1024 }),
-    );
+    const payload = provider["buildPayload"](baseArgs({ max_completion_tokens: 1024 }));
 
     expect(payload["max_completion_tokens"]).toBe(1024);
     expect("max_tokens" in payload).toBe(false);
@@ -170,12 +168,14 @@ describe("OpenAIProvider buildPayload: chat_template_kwargs passthrough", () => 
 
   test("forwards seed, parallel tool choice, and reasoning controls", () => {
     const provider = makeProvider("openai");
-    const payload = provider["buildPayload"](baseArgs({
-      seed: 7,
-      prompt_cache_key: "cache-key",
-      parallel_tool_calls: false,
-      reasoning: { effort: "medium" },
-    }));
+    const payload = provider["buildPayload"](
+      baseArgs({
+        seed: 7,
+        prompt_cache_key: "cache-key",
+        parallel_tool_calls: false,
+        reasoning: { effort: "medium" },
+      }),
+    );
     expect(payload["seed"]).toBe(7);
     expect(payload["prompt_cache_key"]).toBe("cache-key");
     expect(payload["parallel_tool_calls"]).toBe(false);

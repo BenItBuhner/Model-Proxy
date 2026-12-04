@@ -24,10 +24,7 @@ interface ParsedArgs {
 
 function parseArgs(argv: string[]): ParsedArgs {
   let host = process.env.HOST ?? process.env.MODEL_PROXY_HOST ?? "127.0.0.1";
-  let port = Number.parseInt(
-    process.env.PORT ?? process.env.MODEL_PROXY_PORT ?? "9876",
-    10,
-  );
+  let port = Number.parseInt(process.env.PORT ?? process.env.MODEL_PROXY_PORT ?? "9876", 10);
   let logLevel: LogLevel | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -46,12 +43,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       }
       case "--log-level": {
         const next = argv[++i];
-        if (
-          next === "debug" ||
-          next === "info" ||
-          next === "warn" ||
-          next === "error"
-        ) {
+        if (next === "debug" || next === "info" || next === "warn" || next === "error") {
           logLevel = next;
         }
         break;

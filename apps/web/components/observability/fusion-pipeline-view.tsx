@@ -106,7 +106,9 @@ export function FusionPipelineView({
               <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-ink-900">
                 <div
                   className="h-full rounded-full bg-phosphor-500 transition-all duration-700"
-                  style={{ width: `${Math.round(Math.min(1, Math.max(0, state.started.complexityScore)) * 100)}%` }}
+                  style={{
+                    width: `${Math.round(Math.min(1, Math.max(0, state.started.complexityScore)) * 100)}%`,
+                  }}
                 />
               </div>
               <span className="shrink-0 font-mono text-[11px] text-bone-700">
@@ -174,7 +176,10 @@ export function FusionPipelineView({
               {state.subTasks.map((task) => (
                 <div key={task.id} className="rounded-sm bg-ink-900 px-3 py-1.5">
                   <span className="font-mono text-[10px] text-bone-700">{task.id}</span>
-                  <span className="font-mono text-[10px] text-bone-400"> · {task.focus} · {task.model}</span>
+                  <span className="font-mono text-[10px] text-bone-400">
+                    {" "}
+                    · {task.focus} · {task.model}
+                  </span>
                 </div>
               ))}
             </div>
@@ -219,7 +224,10 @@ export function FusionPipelineView({
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 border-t border-ink-500 pt-3 sm:grid-cols-4">
             <Stat label="sub-tasks" value={`${trace.subTaskCount ?? state.subagents.length}`} />
             <Stat label="tokens" value={formatCount(trace.totalTokens)} />
-            <Stat label="cost" value={trace.totalCostUsd !== undefined ? formatUsd(trace.totalCostUsd) : "-"} />
+            <Stat
+              label="cost"
+              value={trace.totalCostUsd !== undefined ? formatUsd(trace.totalCostUsd) : "-"}
+            />
             <Stat label="fused by" value={trace.fusedByModelRouting ?? "-"} />
           </div>
         ) : null}
@@ -232,7 +240,10 @@ export function FusionPipelineView({
             </summary>
             <div className="mt-2 space-y-1">
               {trace.costs.map((cost, i) => (
-                <div key={i} className="flex items-baseline justify-between rounded-sm bg-ink-900 px-3 py-1.5">
+                <div
+                  key={i}
+                  className="flex items-baseline justify-between rounded-sm bg-ink-900 px-3 py-1.5"
+                >
                   <span className="font-mono text-[10px] text-bone-700">{cost.modelRouting}</span>
                   <span className="font-mono text-[10px] text-bone-400">
                     {formatCount(cost.totalTokens)} tok · {formatUsd(cost.userCostUsd)}
@@ -253,7 +264,8 @@ function PhaseChip({ phase, live }: { phase: PhaseState; live: boolean }): React
   const tone: BadgeTone =
     phase.status === "completed" ? "phosphor" : phase.status === "failed" ? "danger" : "warning";
   const reason = typeof phase.detail?.["reason"] === "string" ? phase.detail["reason"] : undefined;
-  const decision = typeof phase.detail?.["decision"] === "string" ? phase.detail["decision"] : undefined;
+  const decision =
+    typeof phase.detail?.["decision"] === "string" ? phase.detail["decision"] : undefined;
   return (
     <div
       className={`flex max-w-full items-center gap-2 rounded-sm bg-ink-900 px-2.5 py-1.5 shadow-edge ${
@@ -265,12 +277,16 @@ function PhaseChip({ phase, live }: { phase: PhaseState; live: boolean }): React
         {PHASE_LABEL[phase.key]}
       </span>
       {phase.durationMs !== undefined ? (
-        <span className="font-mono text-[10px] text-bone-400">{formatDurationMs(phase.durationMs)}</span>
+        <span className="font-mono text-[10px] text-bone-400">
+          {formatDurationMs(phase.durationMs)}
+        </span>
       ) : phase.status === "running" ? (
         <span className="font-mono text-[10px] text-bone-400">…</span>
       ) : null}
       {phase.modelRouting !== undefined ? (
-        <span className="hidden font-mono text-[9px] text-bone-300 sm:inline">{phase.modelRouting}</span>
+        <span className="hidden font-mono text-[9px] text-bone-300 sm:inline">
+          {phase.modelRouting}
+        </span>
       ) : null}
       {decision !== undefined || reason !== undefined ? (
         <span className="hidden max-w-56 truncate font-mono text-[9px] text-bone-300 md:inline">
@@ -286,13 +302,14 @@ function SubagentDecisionPanel({ phase }: { phase: PhaseState }): React.ReactEle
   const detail = phase.detail;
   if (detail === undefined) return null;
 
-  const useSubagents = typeof detail["useSubagents"] === "boolean"
-    ? detail["useSubagents"]
-    : detail["decision"] === "use"
-      ? true
-      : detail["decision"] === "skip"
-        ? false
-        : undefined;
+  const useSubagents =
+    typeof detail["useSubagents"] === "boolean"
+      ? detail["useSubagents"]
+      : detail["decision"] === "use"
+        ? true
+        : detail["decision"] === "skip"
+          ? false
+          : undefined;
   const reason = typeof detail["reason"] === "string" ? detail["reason"] : undefined;
   const activeWindow = asNumber(detail["activeFusionContextWindow"]);
   const declaredWindow = asNumber(detail["declaredFusionContextWindow"]);
@@ -301,10 +318,13 @@ function SubagentDecisionPanel({ phase }: { phase: PhaseState }): React.ReactEle
   const messageCount = asNumber(detail["messageCount"]);
   const toolCount = asNumber(detail["toolCount"]);
   const referencedFileCount = asNumber(detail["referencedFileCount"]);
-  const largeContext = typeof detail["largeContext"] === "boolean" ? detail["largeContext"] : undefined;
+  const largeContext =
+    typeof detail["largeContext"] === "boolean" ? detail["largeContext"] : undefined;
   const manyTools = typeof detail["manyTools"] === "boolean" ? detail["manyTools"] : undefined;
-  const toolUseAllowed = typeof detail["toolUseAllowed"] === "boolean" ? detail["toolUseAllowed"] : undefined;
-  const hasLargeEditIntent = typeof detail["hasLargeEditIntent"] === "boolean" ? detail["hasLargeEditIntent"] : undefined;
+  const toolUseAllowed =
+    typeof detail["toolUseAllowed"] === "boolean" ? detail["toolUseAllowed"] : undefined;
+  const hasLargeEditIntent =
+    typeof detail["hasLargeEditIntent"] === "boolean" ? detail["hasLargeEditIntent"] : undefined;
   const contextLoadPercent = asNumber(detail["contextLoadPercent"]);
   const activeTriggers = asStringArray(detail["activeTriggers"]);
   const suppressors = asStringArray(detail["suppressors"]);
@@ -344,20 +364,34 @@ function SubagentDecisionPanel({ phase }: { phase: PhaseState }): React.ReactEle
         {hasLargeEditIntent === true ? <Badge tone="warning">large edit</Badge> : null}
       </div>
       {reason !== undefined ? (
-        <div className="font-mono text-[10px] leading-4 text-bone-500">
-          {reason}
-        </div>
+        <div className="font-mono text-[10px] leading-4 text-bone-500">{reason}</div>
       ) : null}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-ink-700 pt-2 sm:grid-cols-4">
-        {tokenCount !== undefined ? <MiniStat label="tokens" value={formatCount(tokenCount)} /> : null}
-        {contextThreshold !== undefined ? <MiniStat label="threshold" value={`${formatCount(contextThreshold)} tok`} /> : null}
-        {activeWindow !== undefined ? <MiniStat label="active window" value={`${formatCount(activeWindow)} tok`} /> : null}
-        {declaredWindow !== undefined ? <MiniStat label="declared" value={`${formatCount(declaredWindow)} tok`} /> : null}
-        {messageCount !== undefined ? <MiniStat label="messages" value={formatCount(messageCount)} /> : null}
+        {tokenCount !== undefined ? (
+          <MiniStat label="tokens" value={formatCount(tokenCount)} />
+        ) : null}
+        {contextThreshold !== undefined ? (
+          <MiniStat label="threshold" value={`${formatCount(contextThreshold)} tok`} />
+        ) : null}
+        {activeWindow !== undefined ? (
+          <MiniStat label="active window" value={`${formatCount(activeWindow)} tok`} />
+        ) : null}
+        {declaredWindow !== undefined ? (
+          <MiniStat label="declared" value={`${formatCount(declaredWindow)} tok`} />
+        ) : null}
+        {messageCount !== undefined ? (
+          <MiniStat label="messages" value={formatCount(messageCount)} />
+        ) : null}
         {toolCount !== undefined ? <MiniStat label="tools" value={formatCount(toolCount)} /> : null}
-        {toolUseAllowed !== undefined ? <MiniStat label="tool use" value={toolUseAllowed ? "allowed" : "disabled"} /> : null}
-        {referencedFileCount !== undefined ? <MiniStat label="files" value={formatCount(referencedFileCount)} /> : null}
-        {contextLoadPercent !== undefined ? <MiniStat label="load" value={`${contextLoadPercent}%`} /> : null}
+        {toolUseAllowed !== undefined ? (
+          <MiniStat label="tool use" value={toolUseAllowed ? "allowed" : "disabled"} />
+        ) : null}
+        {referencedFileCount !== undefined ? (
+          <MiniStat label="files" value={formatCount(referencedFileCount)} />
+        ) : null}
+        {contextLoadPercent !== undefined ? (
+          <MiniStat label="load" value={`${contextLoadPercent}%`} />
+        ) : null}
       </div>
       {activeTriggers.length > 0 || suppressors.length > 0 ? (
         <div className="grid gap-2 border-t border-ink-700 pt-2 md:grid-cols-2">
@@ -387,7 +421,9 @@ function DecisionSignalList({
       <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">{title}</div>
       <div className="flex flex-wrap gap-1.5">
         {items.map((item) => (
-          <Badge key={item} tone={tone}>{item}</Badge>
+          <Badge key={item} tone={tone}>
+            {item}
+          </Badge>
         ))}
       </div>
     </div>
@@ -403,7 +439,8 @@ function SubagentLane({
   now: number;
   live: boolean;
 }): React.ReactElement {
-  const isActive = agent.status === "started" || agent.status === "progress" || agent.status === "retrying";
+  const isActive =
+    agent.status === "started" || agent.status === "progress" || agent.status === "retrying";
   const tone: BadgeTone =
     agent.status === "completed"
       ? "phosphor"
@@ -424,7 +461,9 @@ function SubagentLane({
             : "starting";
   const elapsedMs =
     agent.durationMs ??
-    (isActive && live && agent.startedAtMs !== undefined ? Math.max(0, now - agent.startedAtMs) : undefined);
+    (isActive && live && agent.startedAtMs !== undefined
+      ? Math.max(0, now - agent.startedAtMs)
+      : undefined);
   const contextWindow = asNumber(agent.detail?.["contextWindow"]);
   const inputBudget = asNumber(agent.detail?.["inputBudgetTokens"]);
   const outputBudget = asNumber(agent.detail?.["outputBudgetTokens"]);
@@ -439,11 +478,13 @@ function SubagentLane({
   const contextPackDropped = asNumber(contextPack?.["droppedMessages"]);
   const coveragePercent = asNumber(contextPack?.["coveragePercent"]);
   const relevantHits = asNumber(contextPack?.["relevantHitCount"]);
-  const selectedRanges = typeof contextPack?.["selectedRanges"] === "string" ? contextPack["selectedRanges"] : undefined;
+  const selectedRanges =
+    typeof contextPack?.["selectedRanges"] === "string" ? contextPack["selectedRanges"] : undefined;
   const mix = asRecord(contextPack?.["mix"]);
-  const mixText = mix !== undefined
-    ? `f${asNumber(mix["first"]) ?? 0}/r${asNumber(mix["relevant"]) ?? 0}/a${asNumber(mix["anchors"]) ?? 0}/n${asNumber(mix["recent"]) ?? 0}`
-    : undefined;
+  const mixText =
+    mix !== undefined
+      ? `f${asNumber(mix["first"]) ?? 0}/r${asNumber(mix["relevant"]) ?? 0}/a${asNumber(mix["anchors"]) ?? 0}/n${asNumber(mix["recent"]) ?? 0}`
+      : undefined;
   const stage = typeof agent.detail?.["stage"] === "string" ? agent.detail["stage"] : undefined;
   const hasContextPackStats =
     contextWindow !== undefined ||
@@ -471,14 +512,20 @@ function SubagentLane({
             {label}
           </Badge>
           <span className="truncate font-mono text-[11px] text-bone-700">{agent.id}</span>
-          <span className="hidden truncate font-mono text-[10px] text-bone-400 sm:inline">{agent.focus}</span>
+          <span className="hidden truncate font-mono text-[10px] text-bone-400 sm:inline">
+            {agent.focus}
+          </span>
         </div>
         <div className="flex shrink-0 items-center gap-3">
           {agent.chars !== undefined && agent.chars > 0 ? (
-            <span className="font-mono text-[10px] text-bone-400">{formatCount(agent.chars)} chars</span>
+            <span className="font-mono text-[10px] text-bone-400">
+              {formatCount(agent.chars)} chars
+            </span>
           ) : null}
           {elapsedMs !== undefined ? (
-            <span className="font-mono text-[10px] text-bone-500">{formatDurationMs(elapsedMs)}</span>
+            <span className="font-mono text-[10px] text-bone-500">
+              {formatDurationMs(elapsedMs)}
+            </span>
           ) : null}
         </div>
       </div>
@@ -556,15 +603,33 @@ function ContextPackDetail({
     <div className="mt-2 space-y-2 border-t border-ink-700 pt-2">
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4">
         {stage !== undefined ? <MiniStat label="stage" value={stage.replace(/_/g, " ")} /> : null}
-        {logicalWindow !== undefined ? <MiniStat label="logical" value={`${formatCount(logicalWindow)} tok`} /> : null}
-        {contextWindow !== undefined ? <MiniStat label="route window" value={`${formatCount(contextWindow)} tok`} /> : null}
-        {routeTokenBudget !== undefined ? <MiniStat label="pack budget" value={`${formatCount(routeTokenBudget)} tok`} /> : null}
-        {inputBudget !== undefined ? <MiniStat label="input" value={`${formatCount(inputBudget)} tok`} /> : null}
-        {outputBudget !== undefined ? <MiniStat label="output" value={`${formatCount(outputBudget)} tok`} /> : null}
-        {packedTokens !== undefined ? <MiniStat label="packed" value={`${formatCount(packedTokens)} tok`} /> : null}
-        {relevantHits !== undefined ? <MiniStat label="relevant hits" value={formatCount(relevantHits)} /> : null}
-        {totalMessages !== undefined ? <MiniStat label="total msgs" value={formatCount(totalMessages)} /> : null}
-        {supplied !== undefined ? <MiniStat label="supplied" value={formatCount(supplied)} /> : null}
+        {logicalWindow !== undefined ? (
+          <MiniStat label="logical" value={`${formatCount(logicalWindow)} tok`} />
+        ) : null}
+        {contextWindow !== undefined ? (
+          <MiniStat label="route window" value={`${formatCount(contextWindow)} tok`} />
+        ) : null}
+        {routeTokenBudget !== undefined ? (
+          <MiniStat label="pack budget" value={`${formatCount(routeTokenBudget)} tok`} />
+        ) : null}
+        {inputBudget !== undefined ? (
+          <MiniStat label="input" value={`${formatCount(inputBudget)} tok`} />
+        ) : null}
+        {outputBudget !== undefined ? (
+          <MiniStat label="output" value={`${formatCount(outputBudget)} tok`} />
+        ) : null}
+        {packedTokens !== undefined ? (
+          <MiniStat label="packed" value={`${formatCount(packedTokens)} tok`} />
+        ) : null}
+        {relevantHits !== undefined ? (
+          <MiniStat label="relevant hits" value={formatCount(relevantHits)} />
+        ) : null}
+        {totalMessages !== undefined ? (
+          <MiniStat label="total msgs" value={formatCount(totalMessages)} />
+        ) : null}
+        {supplied !== undefined ? (
+          <MiniStat label="supplied" value={formatCount(supplied)} />
+        ) : null}
         {dropped !== undefined ? <MiniStat label="dropped" value={formatCount(dropped)} /> : null}
         {mixText !== undefined ? <MiniStat label="mix" value={mixText} /> : null}
       </div>
@@ -586,8 +651,12 @@ function ContextPackDetail({
       ) : null}
       {selectedRanges !== undefined ? (
         <div className="space-y-0.5">
-          <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">selected ranges</div>
-          <div className="break-words font-mono text-[10px] leading-4 text-bone-600">{selectedRanges}</div>
+          <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">
+            selected ranges
+          </div>
+          <div className="break-words font-mono text-[10px] leading-4 text-bone-600">
+            {selectedRanges}
+          </div>
         </div>
       ) : null}
     </div>
@@ -626,9 +695,13 @@ function asNumber(value: unknown): number | undefined {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 function asStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 }

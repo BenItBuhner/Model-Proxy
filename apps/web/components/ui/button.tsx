@@ -24,12 +24,10 @@ const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {
 const variants: Record<ButtonVariant, string> = {
   primary:
     "bg-phosphor-500 text-ink-900 hover:bg-phosphor-400 active:bg-phosphor-300 shadow-[0_0_0_1px_rgba(205,255,0,0.85)]",
-  ghost:
-    "bg-transparent text-bone-700 hover:bg-ink-500 hover:text-bone-900",
+  ghost: "bg-transparent text-bone-700 hover:bg-ink-500 hover:text-bone-900",
   outline:
     "bg-transparent text-bone-700 shadow-edge hover:shadow-edge-phosphor hover:text-bone-900",
-  danger:
-    "bg-alert-500 text-ink-900 hover:brightness-110",
+  danger: "bg-alert-500 text-ink-900 hover:brightness-110",
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(

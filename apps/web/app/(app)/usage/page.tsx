@@ -5,9 +5,15 @@ import { useSearchParams } from "next/navigation";
 import { AnalyticsFilters } from "@/components/observability/analytics-filters";
 import { CostSettingsPanel } from "@/components/observability/cost-settings-panel";
 import { formatCount } from "@/lib/format";
-import { RequestDetailPanel, type RequestTrace } from "@/components/observability/request-detail-panel";
+import {
+  RequestDetailPanel,
+  type RequestTrace,
+} from "@/components/observability/request-detail-panel";
 import { RequestLogTable } from "@/components/observability/request-log-table";
-import { reconcileRequestSelection, traceForSelectedRequest } from "@/components/observability/request-selection";
+import {
+  reconcileRequestSelection,
+  traceForSelectedRequest,
+} from "@/components/observability/request-selection";
 import { AnalyticsDashboard } from "@/components/observability/analytics-dashboard";
 import { UsageBreakdownTable } from "@/components/observability/usage-breakdown";
 import { UsageTimeRangeControls } from "@/components/observability/usage-time-range";
@@ -29,7 +35,9 @@ export default function UsagePage(): React.ReactElement {
   return (
     <Suspense
       fallback={
-        <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">loading…</div>
+        <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
+          loading…
+        </div>
       }
     >
       <UsageBody />
@@ -65,7 +73,9 @@ function UsageBody(): React.ReactElement {
   // flashes the wrong view.
   if (principal === undefined && error === undefined) {
     return (
-      <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">loading…</div>
+      <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
+        loading…
+      </div>
     );
   }
 
@@ -145,7 +155,9 @@ function AdminUsageView({
     async function loadTrace(): Promise<void> {
       setLoadingTrace(true);
       try {
-        const next = await apiFetch<RequestTrace>(`/v1/admin/events/${encodeURIComponent(requestId)}`);
+        const next = await apiFetch<RequestTrace>(
+          `/v1/admin/events/${encodeURIComponent(requestId)}`,
+        );
         if (cancelled) return;
         setTrace(next);
         if (next.finished) return;
@@ -166,7 +178,9 @@ function AdminUsageView({
           },
           onDone: () => {
             if (cancelled) return;
-            setTrace((current) => (current === undefined ? current : { ...current, finished: true }));
+            setTrace((current) =>
+              current === undefined ? current : { ...current, finished: true },
+            );
           },
         });
       } catch {
@@ -246,11 +260,7 @@ function AdminUsageView({
         error={error}
       />
 
-      <Panel
-        title="usage trends"
-        subtitle={`hover any point · ${range.bucket} buckets`}
-        accent
-      >
+      <Panel title="usage trends" subtitle={`hover any point · ${range.bucket} buckets`} accent>
         <PanelBody>
           <UsageTrendChart
             points={points}
@@ -314,7 +324,11 @@ function AdminUsageView({
           <RequestLogTable records={records} selectedId={selectedId} onSelect={selectRequest} />
         </Panel>
 
-        <RequestDetailPanel record={selectedRecord} trace={selectedTrace} loadingTrace={loadingTrace} />
+        <RequestDetailPanel
+          record={selectedRecord}
+          trace={selectedTrace}
+          loadingTrace={loadingTrace}
+        />
       </div>
 
       <details>

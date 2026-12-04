@@ -45,10 +45,7 @@ export interface ExecuteArgs {
   validateResponse?: boolean;
 }
 
-function buildContext(
-  route: ResolvedRoute,
-  signal: AbortSignal | undefined,
-): ProviderCallContext {
+function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): ProviderCallContext {
   const ctx: ProviderCallContext = {
     apiKey: route.apiKey,
     baseUrlOverride: route.baseUrl,
@@ -66,10 +63,7 @@ function buildContext(
   return ctx;
 }
 
-function openaiArgsFromRequest(
-  request: Record<string, unknown>,
-  model: string,
-): OpenAICallArgs {
+function openaiArgsFromRequest(request: Record<string, unknown>, model: string): OpenAICallArgs {
   return {
     model,
     messages: (request["messages"] as unknown[]) ?? [],
@@ -97,9 +91,7 @@ function openaiArgsFromRequest(
     ...(request["thinking_budget"] !== undefined
       ? { thinking_budget: request["thinking_budget"] }
       : {}),
-    chat_template_kwargs: request["chat_template_kwargs"] as
-      | Record<string, unknown>
-      | undefined,
+    chat_template_kwargs: request["chat_template_kwargs"] as Record<string, unknown> | undefined,
   };
 }
 
@@ -111,8 +103,7 @@ function anthropicArgsFromRequest(
   return {
     model,
     messages: (request["messages"] as unknown[]) ?? [],
-    max_tokens:
-      typeof maxTokens === "number" && Number.isFinite(maxTokens) ? maxTokens : 4096,
+    max_tokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? maxTokens : 4096,
     system: request["system"],
     temperature: request["temperature"] as number | undefined,
     top_p: request["top_p"] as number | undefined,
@@ -143,7 +134,6 @@ function convertRequest(
   }
   return request;
 }
-
 
 function openaiToResponsesRequest(request: Record<string, unknown>): Record<string, unknown> {
   const messages = Array.isArray(request["messages"]) ? request["messages"] : [];
@@ -205,13 +195,17 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (request["top_p"] !== undefined) responses["top_p"] = request["top_p"];
   if (request["stream"] !== undefined) responses["stream"] = request["stream"];
   if (request["stop"] !== undefined) responses["stop"] = request["stop"];
-  if (request["presence_penalty"] !== undefined) responses["presence_penalty"] = request["presence_penalty"];
-  if (request["frequency_penalty"] !== undefined) responses["frequency_penalty"] = request["frequency_penalty"];
+  if (request["presence_penalty"] !== undefined)
+    responses["presence_penalty"] = request["presence_penalty"];
+  if (request["frequency_penalty"] !== undefined)
+    responses["frequency_penalty"] = request["frequency_penalty"];
   if (request["user"] !== undefined) responses["user"] = request["user"];
   if (request["seed"] !== undefined) responses["seed"] = request["seed"];
   if (request["tool_choice"] !== undefined) responses["tool_choice"] = request["tool_choice"];
-  if (request["parallel_tool_calls"] !== undefined) responses["parallel_tool_calls"] = request["parallel_tool_calls"];
-  if (request["response_format"] !== undefined) responses["text"] = { format: request["response_format"] };
+  if (request["parallel_tool_calls"] !== undefined)
+    responses["parallel_tool_calls"] = request["parallel_tool_calls"];
+  if (request["response_format"] !== undefined)
+    responses["text"] = { format: request["response_format"] };
   // The Responses API only understands `effort`/`summary` inside `reasoning`;
   // forwarding chat-style objects verbatim (e.g. OpenRouter's `max_tokens`)
   // would 400 upstream, so whitelist the known keys. Effort is an opaque
@@ -261,8 +255,10 @@ function convertResponse(
   requestData?: Record<string, unknown>,
 ): Record<string, unknown> {
   if (from === to) return response;
-  if (from === "openai" && to === "anthropic") return openaiToAnthropicResponse(response, modelName);
-  if (from === "anthropic" && to === "openai") return anthropicToOpenaiResponse(response, modelName);
+  if (from === "openai" && to === "anthropic")
+    return openaiToAnthropicResponse(response, modelName);
+  if (from === "anthropic" && to === "openai")
+    return anthropicToOpenaiResponse(response, modelName);
   if (from === "openai" && to === "responses") {
     return chatResponseToResponses(response, {
       model: modelName,
@@ -272,35 +268,41 @@ function convertResponse(
     });
   }
   if (from === "anthropic" && to === "responses") {
-    return chatResponseToResponses(
-      anthropicToOpenaiResponse(response, modelName),
-      {
-        model: modelName,
-        metadata: responseMetadata(requestData),
-        parallelToolCalls: responseParallelToolCalls(requestData),
-        requestTools: Array.isArray(requestData?.["tools"]) ? requestData["tools"] : undefined,
-      },
-    );
+    return chatResponseToResponses(anthropicToOpenaiResponse(response, modelName), {
+      model: modelName,
+      metadata: responseMetadata(requestData),
+      parallelToolCalls: responseParallelToolCalls(requestData),
+      requestTools: Array.isArray(requestData?.["tools"]) ? requestData["tools"] : undefined,
+    });
   }
-  if (from === "responses" && to === "openai") return responsesToOpenaiResponse(response, modelName);
-  if (from === "responses" && to === "anthropic") return openaiToAnthropicResponse(responsesToOpenaiResponse(response, modelName), modelName);
+  if (from === "responses" && to === "openai")
+    return responsesToOpenaiResponse(response, modelName);
+  if (from === "responses" && to === "anthropic")
+    return openaiToAnthropicResponse(responsesToOpenaiResponse(response, modelName), modelName);
   return response;
 }
 
-function responseMetadata(request: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+function responseMetadata(
+  request: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   const metadata = request?.["metadata"];
   return typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
-    ? metadata as Record<string, unknown>
+    ? (metadata as Record<string, unknown>)
     : undefined;
 }
 
-function responseParallelToolCalls(request: Record<string, unknown> | undefined): boolean | undefined {
+function responseParallelToolCalls(
+  request: Record<string, unknown> | undefined,
+): boolean | undefined {
   return typeof request?.["parallel_tool_calls"] === "boolean"
-    ? request["parallel_tool_calls"] as boolean
+    ? (request["parallel_tool_calls"] as boolean)
     : undefined;
 }
 
-function responsesToOpenaiResponse(response: Record<string, unknown>, modelName: string): Record<string, unknown> {
+function responsesToOpenaiResponse(
+  response: Record<string, unknown>,
+  modelName: string,
+): Record<string, unknown> {
   const normalized = normalizeResponsesResponse(response);
   const output = Array.isArray(normalized["output"]) ? normalized["output"] : [];
   const textParts: string[] = [];
@@ -318,15 +320,24 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
         for (const part of summary) {
           if (typeof part !== "object" || part === null) continue;
           const summaryPart = part as Record<string, unknown>;
-          if (summaryPart["type"] === "encrypted_content" || summaryPart["type"] === "reasoning_text") continue;
-          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0) bits.push(summaryPart["text"]);
+          if (
+            summaryPart["type"] === "encrypted_content" ||
+            summaryPart["type"] === "reasoning_text"
+          )
+            continue;
+          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0)
+            bits.push(summaryPart["text"]);
         }
       }
       if (bits.length === 0 && Array.isArray(obj["content"])) {
         for (const part of obj["content"]) {
           if (typeof part !== "object" || part === null) continue;
           const contentPart = part as Record<string, unknown>;
-          if (contentPart["type"] === "reasoning_text" && typeof contentPart["text"] === "string" && contentPart["text"].length > 0) {
+          if (
+            contentPart["type"] === "reasoning_text" &&
+            typeof contentPart["text"] === "string" &&
+            contentPart["text"].length > 0
+          ) {
             bits.push(contentPart["text"]);
           }
         }
@@ -369,23 +380,22 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
     (typeof normalized["output_text"] === "string" ? normalized["output_text"] : "") ||
     "";
   const finishReason =
-    toolCalls.length > 0
-      ? "tool_calls"
-      : normalized["status"] === "incomplete"
-        ? "length"
-        : "stop";
+    toolCalls.length > 0 ? "tool_calls" : normalized["status"] === "incomplete" ? "length" : "stop";
 
   return {
-    id: typeof normalized["id"] === "string" && normalized["id"].length > 0
-      ? `chatcmpl_${normalized["id"]}`
-      : `chatcmpl_${Date.now()}`,
+    id:
+      typeof normalized["id"] === "string" && normalized["id"].length > 0
+        ? `chatcmpl_${normalized["id"]}`
+        : `chatcmpl_${Date.now()}`,
     object: "chat.completion",
-    created: typeof normalized["created_at"] === "number"
-      ? normalized["created_at"]
-      : Math.floor(Date.now() / 1000),
-    model: (typeof normalized["model"] === "string" && normalized["model"].length > 0
-      ? normalized["model"]
-      : modelName),
+    created:
+      typeof normalized["created_at"] === "number"
+        ? normalized["created_at"]
+        : Math.floor(Date.now() / 1000),
+    model:
+      typeof normalized["model"] === "string" && normalized["model"].length > 0
+        ? normalized["model"]
+        : modelName,
     choices: [
       {
         index: 0,
@@ -414,7 +424,9 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
   };
 }
 
-function cachedTokensFromResponsesUsage(usage: Record<string, unknown> | undefined): number | undefined {
+function cachedTokensFromResponsesUsage(
+  usage: Record<string, unknown> | undefined,
+): number | undefined {
   const details = usage?.["input_tokens_details"];
   if (typeof details !== "object" || details === null) return undefined;
   const cached = (details as Record<string, unknown>)["cached_tokens"];
@@ -436,7 +448,10 @@ function normalizeConvertedResponse(
     if (typeof normalized["object"] !== "string" || normalized["object"].length === 0) {
       normalized["object"] = "response";
     }
-    if (typeof normalized["created_at"] !== "number" || !Number.isFinite(normalized["created_at"])) {
+    if (
+      typeof normalized["created_at"] !== "number" ||
+      !Number.isFinite(normalized["created_at"])
+    ) {
       normalized["created_at"] = now;
     }
     if (typeof normalized["model"] !== "string" || normalized["model"].length === 0) {
@@ -512,8 +527,9 @@ function hasReasoningText(obj: Record<string, unknown>): boolean {
 
 function normalizeToolCalls(toolCalls: unknown[]): Array<Record<string, unknown>> {
   return toolCalls
-    .filter((toolCall): toolCall is Record<string, unknown> =>
-      typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
+    .filter(
+      (toolCall): toolCall is Record<string, unknown> =>
+        typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
     )
     .map((toolCall, index) => {
       const normalized: Record<string, unknown> = { ...toolCall };
@@ -628,17 +644,13 @@ async function callProviderWithContext(
 ): Promise<Record<string, unknown>> {
   if (protocol === "anthropic") {
     if (provider.callAnthropic === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Anthropic protocol`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Anthropic protocol`);
     }
     return await provider.callAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
   }
   if (protocol === "responses") {
     if (provider.callResponses === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Responses protocol`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Responses protocol`);
     }
     return await provider.callResponses(
       { ...request, model: route.model } as ResponsesCallArgs,
@@ -646,9 +658,7 @@ async function callProviderWithContext(
     );
   }
   if (provider.callOpenAI === undefined) {
-    throw new Error(
-      `Provider '${provider.providerName}' does not support OpenAI protocol`,
-    );
+    throw new Error(`Provider '${provider.providerName}' does not support OpenAI protocol`);
   }
   return await provider.callOpenAI(openaiArgsFromRequest(request, route.model), ctx);
 }
@@ -673,29 +683,20 @@ async function* streamProviderWithContext(
 ): AsyncGenerator<string, void, unknown> {
   if (protocol === "anthropic") {
     if (provider.streamAnthropic === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Anthropic streaming`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Anthropic streaming`);
     }
     yield* provider.streamAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
     return;
   }
   if (protocol === "responses") {
     if (provider.streamResponses === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Responses streaming`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Responses streaming`);
     }
-    yield* provider.streamResponses(
-      { ...request, model: route.model } as ResponsesCallArgs,
-      ctx,
-    );
+    yield* provider.streamResponses({ ...request, model: route.model } as ResponsesCallArgs, ctx);
     return;
   }
   if (provider.streamOpenAI === undefined) {
-    throw new Error(
-      `Provider '${provider.providerName}' does not support OpenAI streaming`,
-    );
+    throw new Error(`Provider '${provider.providerName}' does not support OpenAI streaming`);
   }
   yield* provider.streamOpenAI(openaiArgsFromRequest(request, route.model), ctx);
 }
@@ -721,13 +722,7 @@ export async function execute({
       convertRequest(requestData, targetProtocol, sourceProtocol),
       route,
     );
-    const response = await callProvider(
-      provider,
-      sourceProtocol,
-      converted,
-      route,
-      signal,
-    );
+    const response = await callProvider(provider, sourceProtocol, converted, route, signal);
     const modelName =
       typeof requestData["model"] === "string" ? (requestData["model"] as string) : route.model;
     const convertedResponse = normalizeConvertedResponse(
@@ -781,9 +776,10 @@ export async function* executeStream({
         Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
       );
       for await (const chunk of sourceStream) {
-        const events = sourceProtocol === "anthropic"
-          ? anthropicStreamChunkToResponsesEvents(chunk, state)
-          : chatStreamChunkToResponsesEvents(chunk, state);
+        const events =
+          sourceProtocol === "anthropic"
+            ? anthropicStreamChunkToResponsesEvents(chunk, state)
+            : chatStreamChunkToResponsesEvents(chunk, state);
         for (const event of events) yield event;
       }
       for (const event of finalizeResponsesStream(state)) yield event;
@@ -803,10 +799,7 @@ export async function* executeStream({
           const payload = trimmed.slice("data:".length).trim();
           if (payload === "" || payload === "[DONE]") continue;
           try {
-            aggregateResponsesSseEvent(
-              aggregate,
-              JSON.parse(payload) as Record<string, unknown>,
-            );
+            aggregateResponsesSseEvent(aggregate, JSON.parse(payload) as Record<string, unknown>);
           } catch {
             // ignore partial / non-JSON frames
           }
@@ -828,10 +821,7 @@ export async function* executeStream({
           const payload = trimmed.slice("data:".length).trim();
           if (payload === "" || payload === "[DONE]") continue;
           try {
-            aggregateResponsesSseEvent(
-              aggregate,
-              JSON.parse(payload) as Record<string, unknown>,
-            );
+            aggregateResponsesSseEvent(aggregate, JSON.parse(payload) as Record<string, unknown>);
           } catch {
             // ignore
           }
@@ -852,15 +842,15 @@ export async function* executeStream({
   }
 }
 
-
 async function* synthesizeChatCompletionStream(
   completion: Record<string, unknown>,
 ): AsyncGenerator<string, void, unknown> {
   const model = typeof completion["model"] === "string" ? completion["model"] : "unknown";
   const id = typeof completion["id"] === "string" ? completion["id"] : `chatcmpl_${Date.now()}`;
-  const created = typeof completion["created"] === "number"
-    ? completion["created"]
-    : Math.floor(Date.now() / 1000);
+  const created =
+    typeof completion["created"] === "number"
+      ? completion["created"]
+      : Math.floor(Date.now() / 1000);
   const choices = Array.isArray(completion["choices"]) ? completion["choices"] : [];
   const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
   const message = (first["message"] as Record<string, unknown> | undefined) ?? {};

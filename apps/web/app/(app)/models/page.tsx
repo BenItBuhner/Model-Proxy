@@ -20,9 +20,7 @@ import { formatRelativeTime } from "@/lib/utils";
 import { planModelPersist, stateAfterModelCreate } from "@/components/models/model-editor-state";
 
 export default function ModelsPage(): React.ReactElement {
-  return (
-        <ModelsBody />
-  );
+  return <ModelsBody />;
 }
 
 interface EnforceConfig {
@@ -96,7 +94,10 @@ function ModelsBody(): React.ReactElement {
       const result = await getModel(name);
       const payload = result.model as Record<string, unknown>;
       setActive(name);
-      setDraft({ logical_name: String(payload["logical_name"] ?? name), raw: JSON.stringify(payload, null, 2) });
+      setDraft({
+        logical_name: String(payload["logical_name"] ?? name),
+        raw: JSON.stringify(payload, null, 2),
+      });
       setCreatingNew(false);
       setStatus(undefined);
     } catch (err) {
@@ -182,8 +183,7 @@ function ModelsBody(): React.ReactElement {
       const existing = (parsed["enforce_tool_call"] as EnforceConfig | undefined) ?? {};
       parsed["enforce_tool_call"] = {
         enabled: true,
-        termination_flag:
-          existing.termination_flag ?? '{"tool_loop":"completed"}',
+        termination_flag: existing.termination_flag ?? '{"tool_loop":"completed"}',
         max_retries: existing.max_retries ?? 10,
         empty_response_policy: existing.empty_response_policy ?? "strict",
         ...(existing.guidance !== undefined ? { guidance: existing.guidance } : {}),
@@ -213,8 +213,7 @@ function ModelsBody(): React.ReactElement {
           stagger_ms: existing.stagger_ms ?? 250,
           stagger_jitter_ms: existing.stagger_jitter_ms ?? 0,
           primary_bias: existing.primary_bias ?? 0.65,
-          include_fallback_model_routings:
-            existing.include_fallback_model_routings ?? true,
+          include_fallback_model_routings: existing.include_fallback_model_routings ?? true,
           winner_policy: "first_meaningful_event",
           stream_min_content_chars: existing.stream_min_content_chars ?? 1,
           cancel_losers: existing.cancel_losers ?? true,
@@ -283,7 +282,9 @@ function ModelsBody(): React.ReactElement {
             <Thead>
               <Tr>
                 <Th>Logical name</Th>
-                <Th align="right" width="18ch">Modified</Th>
+                <Th align="right" width="18ch">
+                  Modified
+                </Th>
               </Tr>
             </Thead>
             <tbody>
@@ -355,10 +356,9 @@ function ModelsBody(): React.ReactElement {
                       Tool-call enforcement
                     </div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[56ch]">
-                      Validates that the model either emits a real tool call or the
-                      termination flag. Fixes empty/whitespace responses and strips
-                      the flag before returning. Per-model. Env defaults apply when
-                      unset.
+                      Validates that the model either emits a real tool call or the termination
+                      flag. Fixes empty/whitespace responses and strips the flag before returning.
+                      Per-model. Env defaults apply when unset.
                     </p>
                   </div>
                   <Switch
@@ -369,9 +369,21 @@ function ModelsBody(): React.ReactElement {
                 </div>
                 {enforceConfig?.enabled === true ? (
                   <div className="grid gap-2 text-[11px] font-mono text-bone-500">
-                    <KV tone label="termination" value={enforceConfig.termination_flag ?? "(env)"} />
-                    <KV tone label="max_retries" value={String(enforceConfig.max_retries ?? "(env)")} />
-                    <KV tone label="empty_policy" value={enforceConfig.empty_response_policy ?? "(env)"} />
+                    <KV
+                      tone
+                      label="termination"
+                      value={enforceConfig.termination_flag ?? "(env)"}
+                    />
+                    <KV
+                      tone
+                      label="max_retries"
+                      value={String(enforceConfig.max_retries ?? "(env)")}
+                    />
+                    <KV
+                      tone
+                      label="empty_policy"
+                      value={enforceConfig.empty_response_policy ?? "(env)"}
+                    />
                   </div>
                 ) : null}
               </div>
@@ -383,9 +395,9 @@ function ModelsBody(): React.ReactElement {
                       Partial tool-call buffering
                     </div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
-                      Buffers streamed tool-call deltas until the provider emits
-                      a completed tool call. Keep this off for normal models and
-                      enable only for strict-client compatibility problems.
+                      Buffers streamed tool-call deltas until the provider emits a completed tool
+                      call. Keep this off for normal models and enable only for strict-client
+                      compatibility problems.
                     </p>
                   </div>
                   <Switch
@@ -403,9 +415,9 @@ function ModelsBody(): React.ReactElement {
                       Hedged routing
                     </div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
-                      Races a biased random spread of provider/key/proxy attempts
-                      and keeps the first usable response. Earlier model routes are
-                      preferred, while secondary routes can win when faster.
+                      Races a biased random spread of provider/key/proxy attempts and keeps the
+                      first usable response. Earlier model routes are preferred, while secondary
+                      routes can win when faster.
                     </p>
                   </div>
                   <Switch
@@ -468,7 +480,9 @@ function ModelsBody(): React.ReactElement {
                         onChange={(value) =>
                           patchHedged({ include_fallback_model_routings: value })
                         }
-                        label={hedgedConfig.include_fallback_model_routings !== false ? "yes" : "no"}
+                        label={
+                          hedgedConfig.include_fallback_model_routings !== false ? "yes" : "no"
+                        }
                       />
                     </div>
                   </div>

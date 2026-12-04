@@ -74,10 +74,31 @@ function countConversationTurns(messages: unknown[]): number {
 
 function hasCodeGeneration(messages: unknown[]): boolean {
   const codeKeywords = [
-    "implement", "function", "class ", "def ", "const ", "let ", "import ",
-    "require(", "component", "api", "endpoint", "database", "schema",
-    "algorithm", "optimize", "refactor", "bug", "error", "typescript",
-    "javascript", "scheduler", "queue", "migration", "adapter", "test",
+    "implement",
+    "function",
+    "class ",
+    "def ",
+    "const ",
+    "let ",
+    "import ",
+    "require(",
+    "component",
+    "api",
+    "endpoint",
+    "database",
+    "schema",
+    "algorithm",
+    "optimize",
+    "refactor",
+    "bug",
+    "error",
+    "typescript",
+    "javascript",
+    "scheduler",
+    "queue",
+    "migration",
+    "adapter",
+    "test",
   ];
   const text = JSON.stringify(messages).toLowerCase();
   let matches = 0;
@@ -91,11 +112,30 @@ function hasCodeGeneration(messages: unknown[]): boolean {
 
 function hasOpenEndedReasoning(messages: unknown[]): boolean {
   const reasoningKeywords = [
-    "explain", "analyze", "compare", "contrast", "research", "investigate",
-    "why", "how does", "what is the best", "evaluate", "assess",
-    "design", "architect", "plan", "strategy", "prove", "proof",
-    "invariant", "correctness", "complexity analysis", "counterexample",
-    "starvation", "bounded wait", "ranking function",
+    "explain",
+    "analyze",
+    "compare",
+    "contrast",
+    "research",
+    "investigate",
+    "why",
+    "how does",
+    "what is the best",
+    "evaluate",
+    "assess",
+    "design",
+    "architect",
+    "plan",
+    "strategy",
+    "prove",
+    "proof",
+    "invariant",
+    "correctness",
+    "complexity analysis",
+    "counterexample",
+    "starvation",
+    "bounded wait",
+    "ranking function",
   ];
   const text = JSON.stringify(messages).toLowerCase();
   let matches = 0;
@@ -150,17 +190,21 @@ export class ComplexityScorer {
     const turnsScore = this.normalizeTurns(turns);
 
     // Weighted combination — scales for 1M token contexts
-    const score = Math.min(1, Math.max(0,
-      tokenScore * 0.30 +
-      toolScore * 0.20 +
-      turnsScore * 0.10 +
-      (hasCode ? 0.25 : 0) +
-      (hasReasoning ? 0.15 : 0) +
-      (hasCode && hasReasoning ? 0.10 : 0) +
-      (hasImages ? 0.20 : 0) +
-      (tokenCount > 2000 ? 0.10 : 0) +
-      (turns >= 5 ? 0.10 : 0)
-    ));
+    const score = Math.min(
+      1,
+      Math.max(
+        0,
+        tokenScore * 0.3 +
+          toolScore * 0.2 +
+          turnsScore * 0.1 +
+          (hasCode ? 0.25 : 0) +
+          (hasReasoning ? 0.15 : 0) +
+          (hasCode && hasReasoning ? 0.1 : 0) +
+          (hasImages ? 0.2 : 0) +
+          (tokenCount > 2000 ? 0.1 : 0) +
+          (turns >= 5 ? 0.1 : 0),
+      ),
+    );
 
     const thresholds = fusionConfig.complexity_scoring;
     let effort: EffortLevel;

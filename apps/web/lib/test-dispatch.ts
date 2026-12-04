@@ -96,9 +96,7 @@ export interface DispatchResult {
  * Non-streaming dispatch. Returns the parsed JSON body (success or error
  * envelope) plus the HTTP status code.
  */
-export async function dispatchNonStreaming(
-  options: DispatchOptions,
-): Promise<DispatchResult> {
+export async function dispatchNonStreaming(options: DispatchOptions): Promise<DispatchResult> {
   const { requestId, protocol, body, enforceOverride = "default", signal } = options;
   const path = protocol === "openai" ? "/v1/chat/completions" : "/v1/messages";
   const headers: Record<string, string> = {

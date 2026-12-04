@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -89,14 +96,19 @@ describe("config store durability", () => {
     writeFileSync(path, "{not-json", "utf8");
 
     expect(() => readConfigValues()).toThrow(/Cannot read config store file/);
-    expect(() => replaceConfigValues([{ key: "MP_CONFIG_SHOULD_NOT_WRITE", value: "x" }]))
-      .toThrow(/Cannot read config store file/);
+    expect(() => replaceConfigValues([{ key: "MP_CONFIG_SHOULD_NOT_WRITE", value: "x" }])).toThrow(
+      /Cannot read config store file/,
+    );
     expect(readFileSync(path, "utf8")).toBe("{not-json");
     expect(readdirSync(configDir)).toEqual(["settings.json"]);
   });
 
   test("malformed secrets JSON also fails closed", () => {
-    writeFileSync(join(configDir, "settings.json"), JSON.stringify({ version: 1, settings: {} }), "utf8");
+    writeFileSync(
+      join(configDir, "settings.json"),
+      JSON.stringify({ version: 1, settings: {} }),
+      "utf8",
+    );
     writeFileSync(join(configDir, "secrets.json"), "[]", "utf8");
     expect(() => readConfigValues()).toThrow(/Invalid secrets config store shape/);
   });

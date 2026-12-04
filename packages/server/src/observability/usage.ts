@@ -80,10 +80,7 @@ export function normalizeUsageObject(
   return out;
 }
 
-export function mergeUsage(
-  base: UsageSnapshot,
-  override: Partial<UsageSnapshot>,
-): UsageSnapshot {
+export function mergeUsage(base: UsageSnapshot, override: Partial<UsageSnapshot>): UsageSnapshot {
   const defined = Object.fromEntries(
     Object.entries(override).filter(([, value]) => value !== undefined),
   ) as Partial<UsageSnapshot>;

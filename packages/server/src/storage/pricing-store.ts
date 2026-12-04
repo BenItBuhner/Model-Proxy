@@ -38,7 +38,11 @@ function fileSignature(path: string): string | undefined {
 export function readAnalyticsPricingSettings(): AnalyticsPricingSettings {
   const path = pricingPath();
   const signature = fileSignature(path);
-  if (cachedSettings !== undefined && cachedSettingsPath === path && cachedSignature === signature) {
+  if (
+    cachedSettings !== undefined &&
+    cachedSettingsPath === path &&
+    cachedSignature === signature
+  ) {
     return cachedSettings;
   }
   cachedSettingsPath = path;
@@ -65,7 +69,9 @@ export function readAnalyticsPricingSettings(): AnalyticsPricingSettings {
   }
 }
 
-export function writeAnalyticsPricingSettings(settings: AnalyticsPricingSettings): AnalyticsPricingSettings {
+export function writeAnalyticsPricingSettings(
+  settings: AnalyticsPricingSettings,
+): AnalyticsPricingSettings {
   const normalized: AnalyticsPricingSettings = {};
   if (settings.default_pricing !== undefined) {
     normalized.default_pricing = PricingConfigSchema.parse(settings.default_pricing);

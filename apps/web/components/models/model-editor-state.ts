@@ -17,10 +17,7 @@ export interface CreatedModelEditorState extends ModelEditorTarget {
 
 /** Resolve the write explicitly before issuing it. In particular, an editor
  * with no create flag and no active model has no valid save operation. */
-export function planModelPersist(
-  target: ModelEditorTarget,
-  raw: string,
-): ModelPersistOperation {
+export function planModelPersist(target: ModelEditorTarget, raw: string): ModelPersistOperation {
   const parsed = JSON.parse(raw) as unknown;
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Model JSON must be an object.");

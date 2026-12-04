@@ -64,14 +64,14 @@ bun run build:web
 
 Bun workspaces monorepo:
 
-| Path | Purpose |
-|------|---------|
-| `packages/server/` | Engine: Hono server, routing, providers, config, storage (+ `tests/`) |
-| `packages/contracts/` | Shared Zod schemas and API wire types (server + web) |
-| `apps/web/` | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker) |
-| `config/providers/` | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo) |
-| `config/models/` | Per logical model routing JSON (gitignored locally) |
-| `config/templates/` | Templates for new provider/model files |
+| Path                   | Purpose                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/server/`     | Engine: Hono server, routing, providers, config, storage (+ `tests/`)                                                      |
+| `packages/contracts/`  | Shared Zod schemas and API wire types (server + web)                                                                       |
+| `apps/web/`            | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker)                                            |
+| `config/providers/`    | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo)                                         |
+| `config/models/`       | Per logical model routing JSON (gitignored locally)                                                                        |
+| `config/templates/`    | Templates for new provider/model files                                                                                     |
 | `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Groq `openai_audio` primary routes, Gemini `gemini_transcribe` fallback) |
 
 ## Configuration
@@ -81,12 +81,12 @@ Bun workspaces monorepo:
 All persistent configuration lives in one data directory — default
 `~/.model-proxy` (override with `--data-dir` or `MODEL_PROXY_DATA_DIR`):
 
-| Path | Purpose |
-|------|---------|
-| `config/settings.json` | Plain runtime settings (managed from the admin UI) |
-| `config/secrets.json` | API keys and other secrets, sealed with AES-256-GCM |
-| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON |
-| `storage/` | SQLite, completions archive, analytics |
+| Path                                                        | Purpose                                             |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `config/settings.json`                                      | Plain runtime settings (managed from the admin UI)  |
+| `config/secrets.json`                                       | API keys and other secrets, sealed with AES-256-GCM |
+| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON                                        |
+| `storage/`                                                  | SQLite, completions archive, analytics              |
 
 On first boot an admin `CLIENT_API_KEY` is generated, persisted to the
 secrets store, and printed once to the console. Legacy `.env` files and
@@ -110,9 +110,7 @@ like `GROQ_API_KEY`. See [.env.example](.env.example) for the full list.
   "timeout_seconds": 20,
   "default_cooldown_seconds": 10,
   "context_window": 131072,
-  "model_routings": [
-    { "provider": "cerebras", "model": "zai-glm-4.7" }
-  ],
+  "model_routings": [{ "provider": "cerebras", "model": "zai-glm-4.7" }],
   "fallback_model_routings": []
 }
 ```
@@ -121,22 +119,22 @@ Optional `context_window` on the model or on a route overrides discovery when up
 
 ## API surface
 
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| GET | `/health` | No | Liveness |
-| GET | `/health/ready` | No | Readiness for blue/green deploys |
-| GET | `/health/detailed` | No | Models/providers counts, readiness, deploy metadata |
-| GET | `/v1/models` | Bearer | OpenAI list + context metadata |
-| POST | `/v1/chat/completions` | Bearer | OpenAI chat |
-| POST | `/v1/chat/completions/stream` | Bearer | Forces `stream: true` |
-| POST | `/v1/responses` | Bearer | OpenAI Responses, native or routed |
-| WS | `/v1/responses` | Bearer | Streaming `response.create` events |
-| GET | `/v1/responses/:responseId` | Bearer | Retrieve a stored response |
-| DELETE | `/v1/responses/:responseId` | Bearer | Delete a stored response |
-| POST | `/v1/messages` | Bearer | Anthropic messages |
-| POST | `/v1/audio/transcriptions` | Bearer | Audio STT |
-| GET | `/*` | Public assets; API calls need auth | Admin UI static assets (root) |
-| `/v1/admin/*` | Session or Bearer | Config CRUD, logs, bundle import |
+| Method        | Path                          | Auth                               | Notes                                               |
+| ------------- | ----------------------------- | ---------------------------------- | --------------------------------------------------- |
+| GET           | `/health`                     | No                                 | Liveness                                            |
+| GET           | `/health/ready`               | No                                 | Readiness for blue/green deploys                    |
+| GET           | `/health/detailed`            | No                                 | Models/providers counts, readiness, deploy metadata |
+| GET           | `/v1/models`                  | Bearer                             | OpenAI list + context metadata                      |
+| POST          | `/v1/chat/completions`        | Bearer                             | OpenAI chat                                         |
+| POST          | `/v1/chat/completions/stream` | Bearer                             | Forces `stream: true`                               |
+| POST          | `/v1/responses`               | Bearer                             | OpenAI Responses, native or routed                  |
+| WS            | `/v1/responses`               | Bearer                             | Streaming `response.create` events                  |
+| GET           | `/v1/responses/:responseId`   | Bearer                             | Retrieve a stored response                          |
+| DELETE        | `/v1/responses/:responseId`   | Bearer                             | Delete a stored response                            |
+| POST          | `/v1/messages`                | Bearer                             | Anthropic messages                                  |
+| POST          | `/v1/audio/transcriptions`    | Bearer                             | Audio STT                                           |
+| GET           | `/*`                          | Public assets; API calls need auth | Admin UI static assets (root)                       |
+| `/v1/admin/*` | Session or Bearer             | Config CRUD, logs, bundle import   |
 
 Chat responses keep the **logical** `model` id the client requested.
 

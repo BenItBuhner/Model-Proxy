@@ -54,7 +54,10 @@ export function resolveVisionModel(
     try {
       modelConfigLoader.loadConfig(envModel);
     } catch (err) {
-      log.warn("configured image description model is unavailable", { model: envModel, error: String(err) });
+      log.warn("configured image description model is unavailable", {
+        model: envModel,
+        error: String(err),
+      });
       return undefined;
     }
     return envModel;
@@ -120,7 +123,10 @@ function anthropicImageSource(part: Record<string, unknown>): ImageSource | unde
 function imageSourceOf(value: unknown): ImageSource | undefined {
   if (!isObject(value)) return undefined;
   const type = value["type"];
-  if (type === "image_url" || (type !== "image" && type !== "input_image" && "image_url" in value)) {
+  if (
+    type === "image_url" ||
+    (type !== "image" && type !== "input_image" && "image_url" in value)
+  ) {
     return openAiImageSource(value);
   }
   if (type === "input_image") return responsesInputImageSource(value);
@@ -195,9 +201,10 @@ async function describeImage(
   context: string,
   options: DescribeRequestImagesOptions,
 ): Promise<{ text: string; cacheable: boolean }> {
-  const prompt = context.trim().length > 0
-    ? `Context from the conversation:\n${context}\n\n${DESCRIPTION_PROMPT}`
-    : DESCRIPTION_PROMPT;
+  const prompt =
+    context.trim().length > 0
+      ? `Context from the conversation:\n${context}\n\n${DESCRIPTION_PROMPT}`
+      : DESCRIPTION_PROMPT;
   const visionRequest: Record<string, unknown> = {
     model: options.visionModel,
     messages: [
@@ -222,7 +229,10 @@ async function describeImage(
     log.error("image description call failed", { model: options.visionModel, error: message });
     // Keep the placeholder generic: provider error bodies can carry URLs, key
     // hints, or internal model names that must not leak into the conversation.
-    return { text: "[Image description unavailable - the vision model call failed]", cacheable: false };
+    return {
+      text: "[Image description unavailable - the vision model call failed]",
+      cacheable: false,
+    };
   }
 }
 function wrapDescription(detail: string | undefined, description: string): string {
@@ -256,7 +266,10 @@ export async function describeRequestImages(
         text = described.text;
         if (described.cacheable) cacheSet(key, described.text);
       }
-      occurrence.container[occurrence.index] = { type: "text", text: wrapDescription(occurrence.detail, text) };
+      occurrence.container[occurrence.index] = {
+        type: "text",
+        text: wrapDescription(occurrence.detail, text),
+      };
     }
   }
   log.info("replaced request images with descriptions", {

@@ -27,11 +27,7 @@ import {
   type ProxyDiscoveryReport,
 } from "../../providers/proxy-discovery.ts";
 import { exportBundle } from "../../config/bundle-exporter.ts";
-import {
-  applyBundle,
-  parseBundle,
-  previewBundle,
-} from "../../config/bundle-importer.ts";
+import { applyBundle, parseBundle, previewBundle } from "../../config/bundle-importer.ts";
 import type { ImportOptions } from "@model-proxy/contracts/schemas/config-bundle.ts";
 import { eventSink } from "../../observability/event-sink.ts";
 import { createLogger } from "../../observability/logger.ts";
@@ -64,17 +60,17 @@ import {
   type AnalyticsPricingSettings,
 } from "../../storage/pricing-store.ts";
 import type { RequestLogFilters } from "../../storage/types.ts";
-import {
-  getUserLimits,
-  setUserLimits,
-  type UserLimits,
-} from "../../storage/limit-store.ts";
+import { getUserLimits, setUserLimits, type UserLimits } from "../../storage/limit-store.ts";
 import {
   listUserEntitlements,
   setUserEntitlements,
   type EntitlementResourceType,
 } from "../../storage/policy-store.ts";
-import { activeRequestCount, activeRequestCountForUser, recentRequestLogs } from "../request-log.ts";
+import {
+  activeRequestCount,
+  activeRequestCountForUser,
+  recentRequestLogs,
+} from "../request-log.ts";
 import {
   authenticateRequest,
   isAuthConfigured,
@@ -123,7 +119,6 @@ function logsRange(query: (name: string) => string | undefined): { limit: number
   };
 }
 
-
 function logWithDerivedCosts(
   row: ReturnType<typeof recentRequestLogs>[number],
 ): ReturnType<typeof recentRequestLogs>[number] {
@@ -135,12 +130,15 @@ function logWithDerivedCosts(
   ) {
     return row;
   }
-  const costs = calculateCosts(logUsage(row), resolvePricing({
-    requestedModel: row.requestedModel,
-    resolvedProvider: row.resolvedProvider,
-    resolvedModel: row.resolvedModel,
-    apiKeyEnvVar: row.apiKeyEnvVar,
-  }));
+  const costs = calculateCosts(
+    logUsage(row),
+    resolvePricing({
+      requestedModel: row.requestedModel,
+      resolvedProvider: row.resolvedProvider,
+      resolvedModel: row.resolvedModel,
+      apiKeyEnvVar: row.apiKeyEnvVar,
+    }),
+  );
   return {
     ...row,
     userCostUsd: costs.userCostUsd,
@@ -160,8 +158,9 @@ function logsPayload({
   limit: number;
   offset: number;
 }) {
-  const filtered = recentRequestLogs(Number.MAX_SAFE_INTEGER, 0)
-    .filter((record) => matchesLogFilters(record, filters));
+  const filtered = recentRequestLogs(Number.MAX_SAFE_INTEGER, 0).filter((record) =>
+    matchesLogFilters(record, filters),
+  );
   const records = filtered.slice(offset, offset + limit).map(logWithDerivedCosts);
   return {
     count: records.length,
@@ -249,7 +248,10 @@ export function createAdminRoutes(): Hono {
     const password = typeof body["password"] === "string" ? body["password"] : "";
     const inviteToken = typeof body["invite_token"] === "string" ? body["invite_token"].trim() : "";
     if (!isValidSignupInput(email, password)) {
-      return c.json({ error: "Email and password are required; password must be at least 8 characters." }, 400);
+      return c.json(
+        { error: "Email and password are required; password must be at least 8 characters." },
+        400,
+      );
     }
 
     const usingInvite = inviteToken.length > 0;
@@ -280,7 +282,8 @@ export function createAdminRoutes(): Hono {
         completionLoggingEnabled: false,
       });
       const invite = usingInvite ? consumeInvite(inviteToken, user.id, email) : undefined;
-      if (usingInvite && invite === undefined) return c.json({ error: "Invite could not be consumed." }, 409);
+      if (usingInvite && invite === undefined)
+        return c.json({ error: "Invite could not be consumed." }, 409);
       if (invite) {
         const inviteLimits = invite.limits;
         if (inviteLimits && Object.keys(inviteLimits).length > 0) {
@@ -289,7 +292,11 @@ export function createAdminRoutes(): Hono {
         const modelAccess = listModelConfigs().map((model) => model.logical_name);
         const entitlements = modelAccess.flatMap((model) => [
           { resourceType: "model" as EntitlementResourceType, resourceId: model, allowed: true },
-          { resourceType: "fusion_model" as EntitlementResourceType, resourceId: model, allowed: true },
+          {
+            resourceType: "fusion_model" as EntitlementResourceType,
+            resourceId: model,
+            allowed: true,
+          },
         ]);
         setUserEntitlements(user.id, entitlements);
       }
@@ -386,18 +393,22 @@ export function createAdminRoutes(): Hono {
     if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const entries = Array.isArray(body["entitlements"]) ? body["entitlements"] : [];
-    const entitlements = entries.flatMap((entry): Array<{
-      resourceType: EntitlementResourceType;
-      resourceId: string;
-      allowed?: boolean;
-    }> => {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
-      const obj = entry as Record<string, unknown>;
-      const resourceType = obj["resource_type"];
-      const resourceId = obj["resource_id"];
-      if (!isEntitlementResourceType(resourceType) || typeof resourceId !== "string") return [];
-      return [{ resourceType, resourceId, allowed: booleanField(obj["allowed"]) }];
-    });
+    const entitlements = entries.flatMap(
+      (
+        entry,
+      ): Array<{
+        resourceType: EntitlementResourceType;
+        resourceId: string;
+        allowed?: boolean;
+      }> => {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+        const obj = entry as Record<string, unknown>;
+        const resourceType = obj["resource_type"];
+        const resourceId = obj["resource_id"];
+        if (!isEntitlementResourceType(resourceType) || typeof resourceId !== "string") return [];
+        return [{ resourceType, resourceId, allowed: booleanField(obj["allowed"]) }];
+      },
+    );
     const userId = c.req.param("userId");
     const saved = setUserEntitlements(userId, entitlements);
     recordAuditEvent({
@@ -450,9 +461,7 @@ export function createAdminRoutes(): Hono {
       createdByUserId: p.userId,
       limits: objectField(body["limits"]),
       accessProfileId:
-        typeof body["access_profile_id"] === "string"
-          ? body["access_profile_id"]
-          : undefined,
+        typeof body["access_profile_id"] === "string" ? body["access_profile_id"] : undefined,
     });
     recordAuditEvent({
       actorUserId: p.userId,
@@ -475,18 +484,18 @@ export function createAdminRoutes(): Hono {
     if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const signup = writeSignupSettings({
-        multiUserEnabled: booleanField(body["multi_user_enabled"]),
-        openSignupEnabled: booleanField(body["open_signup_enabled"]),
-        inviteSignupEnabled: booleanField(body["invite_signup_enabled"]),
-        allowUserKeyCreation: booleanField(body["allow_user_key_creation"]),
-        allowUserCompletionLogging: booleanField(body["allow_user_completion_logging"]),
-        defaultAccessProfileId:
-          typeof body["default_access_profile_id"] === "string"
-            ? body["default_access_profile_id"]
-            : undefined,
-        defaultLimits: objectField(body["default_limits"]),
-        inviteLimits: objectField(body["invite_limits"]),
-      });
+      multiUserEnabled: booleanField(body["multi_user_enabled"]),
+      openSignupEnabled: booleanField(body["open_signup_enabled"]),
+      inviteSignupEnabled: booleanField(body["invite_signup_enabled"]),
+      allowUserKeyCreation: booleanField(body["allow_user_key_creation"]),
+      allowUserCompletionLogging: booleanField(body["allow_user_completion_logging"]),
+      defaultAccessProfileId:
+        typeof body["default_access_profile_id"] === "string"
+          ? body["default_access_profile_id"]
+          : undefined,
+      defaultLimits: objectField(body["default_limits"]),
+      inviteLimits: objectField(body["invite_limits"]),
+    });
     recordAuditEvent({
       actorUserId: p.userId,
       eventType: "signup.settings.updated",
@@ -507,14 +516,19 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/limits", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     return c.json({ limits: getUserLimits(p.userId) });
   });
 
   protectedApp.get("/v1/user/analytics", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
     await new Promise((resolve) => setTimeout(resolve, 0));
     return c.json({
       filters_applied: filters,
@@ -524,8 +538,12 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/analytics/timeseries", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
     const bucket = c.req.query("bucket") === "day" ? "day" : "hour";
     await new Promise((resolve) => setTimeout(resolve, 0));
     return c.json({
@@ -537,17 +555,25 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/logs", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const { limit, offset } = logsRange((name) => c.req.query(name));
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
-    return c.json(logsPayload({ filters, activeCount: activeRequestCountForUser(p.userId), limit, offset }));
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
+    return c.json(
+      logsPayload({ filters, activeCount: activeRequestCountForUser(p.userId), limit, offset }),
+    );
   });
 
   protectedApp.post("/v1/user/api-keys", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const settings = readSignupSettings();
-    if (!p.isOwner && !settings.allowUserKeyCreation) return c.json({ error: "API key creation is disabled." }, 403);
+    if (!p.isOwner && !settings.allowUserKeyCreation)
+      return c.json({ error: "API key creation is disabled." }, 403);
     const body = await readJsonObject(c);
     const label = typeof body["label"] === "string" ? body["label"] : undefined;
     return c.json({ api_key: createUserApiKey({ userId: p.userId, label }) }, 201);
@@ -555,7 +581,8 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.delete("/v1/user/api-keys/:id", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const keyId = c.req.param("id");
     if (!deleteUserApiKey(p.userId, keyId)) return c.json({ error: "API key not found" }, 404);
     recordAuditEvent({
@@ -702,7 +729,6 @@ export function createAdminRoutes(): Hono {
     });
   });
 
-
   // -- Proxy discovery / status ----------------------------------------------
 
   let lastProxyDiscovery: ProxyDiscoveryReport | undefined;
@@ -719,9 +745,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/proxies", (c) => {
     const providersParam = c.req.query("providers");
-    const providers = providersParam !== undefined && providersParam.length > 0
-      ? providersParam.split(",").map((p) => p.trim()).filter((p) => p.length > 0)
-      : undefined;
+    const providers =
+      providersParam !== undefined && providersParam.length > 0
+        ? providersParam
+            .split(",")
+            .map((p) => p.trim())
+            .filter((p) => p.length > 0)
+        : undefined;
     return c.json({
       status: currentProxyStatus(providers),
       last_discovery: lastProxyDiscovery,
@@ -951,10 +981,7 @@ export function createAdminRoutes(): Hono {
     try {
       body = await c.req.json();
     } catch (err) {
-      return c.json(
-        { error: `Request body must be valid JSON: ${(err as Error).message}` },
-        400,
-      );
+      return c.json({ error: `Request body must be valid JSON: ${(err as Error).message}` }, 400);
     }
 
     const envelope = (body ?? {}) as {
@@ -1015,14 +1042,13 @@ export function shouldUseSecureSessionCookie(request: Request): boolean {
   return new URL(request.url).protocol === "https:";
 }
 
-
 function isValidSignupInput(email: string, password: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && password.length >= 8;
 }
 
 function objectField(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : undefined;
 }
 
@@ -1031,7 +1057,9 @@ function booleanField(value: unknown): boolean | undefined {
 }
 
 function isEntitlementResourceType(value: unknown): value is EntitlementResourceType {
-  return value === "model" || value === "audio_model" || value === "route" || value === "fusion_model";
+  return (
+    value === "model" || value === "audio_model" || value === "route" || value === "fusion_model"
+  );
 }
 
 function limitsFromBody(body: Record<string, unknown>): UserLimits {
@@ -1047,6 +1075,3 @@ function limitsFromBody(body: Record<string, unknown>): UserLimits {
 function numberField(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
-
-
-

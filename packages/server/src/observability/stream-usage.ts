@@ -120,14 +120,18 @@ function anthropicUsage(
   usage: Record<string, unknown>,
   previous: Partial<UsageSnapshot> | undefined,
 ): Partial<UsageSnapshot> {
-  const cacheReadTokens = numberField(usage, "cache_read_input_tokens") ?? previous?.cacheReadTokens;
-  const cacheCreationTokens = numberField(usage, "cache_creation_input_tokens") ?? previous?.cacheCreationTokens;
+  const cacheReadTokens =
+    numberField(usage, "cache_read_input_tokens") ?? previous?.cacheReadTokens;
+  const cacheCreationTokens =
+    numberField(usage, "cache_creation_input_tokens") ?? previous?.cacheCreationTokens;
   // Anthropic input_tokens excludes cache reads/writes; normalize to the full
   // prompt (OpenAI semantics) so totals and cost math stay consistent with the
   // non-streaming path in usage.ts.
   const previousInputTokens =
     previous?.promptTokens !== undefined
-      ? previous.promptTokens - (previous.cacheReadTokens ?? 0) - (previous.cacheCreationTokens ?? 0)
+      ? previous.promptTokens -
+        (previous.cacheReadTokens ?? 0) -
+        (previous.cacheCreationTokens ?? 0)
       : undefined;
   const inputTokens = numberField(usage, "input_tokens") ?? previousInputTokens;
   const promptTokens =
@@ -148,15 +152,11 @@ function anthropicUsage(
   };
 }
 
-
-
-
 function appendCaptured(existing: string, chunk: string, maxChars: number): string {
   const combined = existing + chunk;
   if (combined.length <= maxChars) return combined;
   return combined.slice(-maxChars);
 }
-
 
 function numberField(obj: Record<string, unknown>, key: string): number | undefined {
   const value = obj[key];

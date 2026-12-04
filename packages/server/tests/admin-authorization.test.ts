@@ -24,17 +24,33 @@ let app: ReturnType<typeof createApp>;
 const adminRoutes = [
   { name: "logs", method: "GET", path: "/v1/admin/logs", allowedStatus: 200 },
   { name: "analytics", method: "GET", path: "/v1/admin/analytics", allowedStatus: 200 },
-  { name: "storage", method: "GET", path: "/v1/admin/storage/completions/missing", allowedStatus: 404 },
+  {
+    name: "storage",
+    method: "GET",
+    path: "/v1/admin/storage/completions/missing",
+    allowedStatus: 404,
+  },
   { name: "models", method: "GET", path: "/v1/admin/config/models", allowedStatus: 200 },
   { name: "providers", method: "GET", path: "/v1/admin/config/providers", allowedStatus: 200 },
   { name: "env", method: "GET", path: "/v1/admin/config/env", allowedStatus: 200 },
   { name: "export", method: "GET", path: "/v1/admin/config/export", allowedStatus: 200 },
-  { name: "import", method: "POST", path: "/v1/admin/config/import", allowedStatus: 400, body: "{}" },
+  {
+    name: "import",
+    method: "POST",
+    path: "/v1/admin/config/import",
+    allowedStatus: 400,
+    body: "{}",
+  },
   { name: "proxies", method: "GET", path: "/v1/admin/proxies", allowedStatus: 200 },
   { name: "signup", method: "GET", path: "/v1/admin/signup-settings", allowedStatus: 200 },
   { name: "users", method: "GET", path: "/v1/admin/users", allowedStatus: 200 },
   { name: "events", method: "GET", path: "/v1/admin/events/missing", allowedStatus: 404 },
-  { name: "future wildcard route", method: "GET", path: "/v1/admin/future-route", allowedStatus: 404 },
+  {
+    name: "future wildcard route",
+    method: "GET",
+    path: "/v1/admin/future-route",
+    allowedStatus: 404,
+  },
 ] as const;
 
 const userRoutes = [
@@ -45,7 +61,10 @@ const userRoutes = [
   "/v1/user/logs",
 ] as const;
 
-const principals: Record<string, { headers: Record<string, string>; expected: number | "allowed" }> = {};
+const principals: Record<
+  string,
+  { headers: Record<string, string>; expected: number | "allowed" }
+> = {};
 
 beforeAll(() => {
   process.env.CLIENT_API_KEY = "admin-authorization-owner-key";
@@ -55,8 +74,16 @@ beforeAll(() => {
   setStorageRootForTests(join(root, "storage"));
   closeOperationalDbForTests();
 
-  const owner = createUser({ email: "owner@example.com", password: "correct-horse", role: "owner" });
-  const admin = createUser({ email: "admin@example.com", password: "correct-horse", role: "admin" });
+  const owner = createUser({
+    email: "owner@example.com",
+    password: "correct-horse",
+    role: "owner",
+  });
+  const admin = createUser({
+    email: "admin@example.com",
+    password: "correct-horse",
+    role: "admin",
+  });
   const user = createUser({ email: "user@example.com", password: "correct-horse", role: "user" });
 
   principals["anonymous"] = { headers: {}, expected: 401 };
@@ -64,11 +91,17 @@ beforeAll(() => {
   principals["user inference key"] = { headers: apiKey(user, ["inference"]), expected: 403 };
   principals["user admin-scope key"] = { headers: apiKey(user, ["admin"]), expected: 403 };
   principals["admin session"] = { headers: session(admin), expected: "allowed" };
-  principals["admin insufficient-scope key"] = { headers: apiKey(admin, ["inference"]), expected: 403 };
+  principals["admin insufficient-scope key"] = {
+    headers: apiKey(admin, ["inference"]),
+    expected: 403,
+  };
   principals["admin-scope key"] = { headers: apiKey(admin, ["admin"]), expected: "allowed" };
   principals["admin wildcard-scope key"] = { headers: apiKey(admin, ["*"]), expected: "allowed" };
   principals["owner session"] = { headers: session(owner), expected: "allowed" };
-  principals["owner insufficient-scope key"] = { headers: apiKey(owner, ["inference"]), expected: 403 };
+  principals["owner insufficient-scope key"] = {
+    headers: apiKey(owner, ["inference"]),
+    expected: 403,
+  };
   principals["owner admin-scope key"] = { headers: apiKey(owner, ["admin"]), expected: "allowed" };
   principals["owner bypass key"] = {
     headers: { authorization: "Bearer admin-authorization-owner-key" },
@@ -138,7 +171,11 @@ describe("admin authorization", () => {
     closeOperationalDbForTests();
     setStorageRootForTests(join(root, "bootstrap-only"));
     closeOperationalDbForTests();
-    const admin = createUser({ email: "bootstrap-admin@example.com", password: "correct-horse", role: "admin" });
+    const admin = createUser({
+      email: "bootstrap-admin@example.com",
+      password: "correct-horse",
+      role: "admin",
+    });
 
     const response = await app.request("/v1/auth/signup", {
       method: "POST",

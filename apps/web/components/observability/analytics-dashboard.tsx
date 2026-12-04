@@ -29,21 +29,36 @@ export function AnalyticsDashboard({
       : 0;
 
   return (
-    <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4" aria-busy={unresolved && view === "loading"}>
+    <div
+      className="grid gap-5 md:grid-cols-2 xl:grid-cols-4"
+      aria-busy={unresolved && view === "loading"}
+    >
       <MetricWidget
         label="Total tokens"
         value={unresolved ? placeholder : formatCount(summary.totalTokens)}
-        sublabel={unresolved ? unavailableLabel : `${formatCount(summary.promptTokens)} in · ${formatCount(summary.completionTokens)} out`}
+        sublabel={
+          unresolved
+            ? unavailableLabel
+            : `${formatCount(summary.promptTokens)} in · ${formatCount(summary.completionTokens)} out`
+        }
       />
       <MetricWidget
         label="Saved"
         value={unresolved ? placeholder : formatUsd(summary.savedCostUsd)}
-        sublabel={unresolved ? unavailableLabel : `${formatUsd(summary.userCostUsd)} spend · ${formatUsd(summary.typicalCostUsd)} typical`}
+        sublabel={
+          unresolved
+            ? unavailableLabel
+            : `${formatUsd(summary.userCostUsd)} spend · ${formatUsd(summary.typicalCostUsd)} typical`
+        }
       />
       <MetricWidget
         label="Cache hits"
         value={unresolved ? placeholder : `${cacheRate}%`}
-        sublabel={unresolved ? unavailableLabel : `${formatCount(summary.cacheReadTokens)} cached · ${formatCount(summary.matchedTokens)} matched`}
+        sublabel={
+          unresolved
+            ? unavailableLabel
+            : `${formatCount(summary.cacheReadTokens)} cached · ${formatCount(summary.matchedTokens)} matched`
+        }
       />
       <MetricWidget
         label="Requests"

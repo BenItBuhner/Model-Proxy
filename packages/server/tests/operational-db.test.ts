@@ -23,9 +23,11 @@ afterEach(() => {
 });
 
 function tableExists(name: string): boolean {
-  return getOperationalDb()
-    .query("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = $name")
-    .get({ $name: name }) !== null;
+  return (
+    getOperationalDb()
+      .query("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = $name")
+      .get({ $name: name }) !== null
+  );
 }
 
 describe("operational database provider-account cleanup", () => {

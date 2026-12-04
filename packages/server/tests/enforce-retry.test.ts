@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  scrubRetryMarkers,
-  withRetryCorrection,
-} from "../src/routing/enforce/retry.ts";
+import { scrubRetryMarkers, withRetryCorrection } from "../src/routing/enforce/retry.ts";
 
 describe("withRetryCorrection", () => {
   test("does not mutate the input request", () => {

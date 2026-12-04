@@ -6,11 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { listModels, type ModelListItem } from "@/lib/endpoints";
 import type { ReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
-import type {
-  EnforceOverride,
-  ParamState,
-  Protocol,
-} from "@/lib/test-session";
+import type { EnforceOverride, ParamState, Protocol } from "@/lib/test-session";
 
 interface ComposerProps {
   protocol: Protocol;
@@ -46,10 +42,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function updateParam<K extends keyof ParamState>(
-    key: K,
-    value: ParamState[K],
-  ): void {
+  function updateParam<K extends keyof ParamState>(key: K, value: ParamState[K]): void {
     props.onParamsChange({ ...props.params, [key]: value });
   }
 
@@ -85,7 +78,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
 
         {/* Model */}
         <div>
-          <Label htmlFor="test-logical-model" hint={error !== undefined ? error : `${models.length} available`}>
+          <Label
+            htmlFor="test-logical-model"
+            hint={error !== undefined ? error : `${models.length} available`}
+          >
             Logical model
           </Label>
           <select
@@ -247,7 +243,11 @@ export function Composer(props: ComposerProps): React.ReactElement {
                 <Badge tone="phosphor">override</Badge>
               ) : null}
             </div>
-            <div className="grid grid-cols-3 gap-1" role="group" aria-label="Enforce tool-call override">
+            <div
+              className="grid grid-cols-3 gap-1"
+              role="group"
+              aria-label="Enforce tool-call override"
+            >
               {(
                 [
                   { key: "default", label: "Default" },

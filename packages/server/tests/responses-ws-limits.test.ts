@@ -7,7 +7,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 
 import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { eventSink } from "../src/observability/event-sink.ts";
-import type { BaseProvider, ProviderCallContext, ResponsesCallArgs } from "../src/providers/base.ts";
+import type {
+  BaseProvider,
+  ProviderCallContext,
+  ResponsesCallArgs,
+} from "../src/providers/base.ts";
 import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { providerRegistry } from "../src/providers/registry.ts";
 import { createUser, writeSignupSettings, type Principal } from "../src/storage/identity-store.ts";
@@ -81,30 +85,41 @@ beforeEach(() => {
   rmWithRetry(root, { recursive: true, force: true });
   mkdirSync(join(root, "models"), { recursive: true });
   mkdirSync(join(root, "providers"), { recursive: true });
-  writeFileSync(join(root, "models", "quota-model.json"), JSON.stringify({
-    logical_name: "quota-model",
-    model_routings: [{ provider: "definitely-not-registered", model: "upstream" }],
-  }));
-  writeFileSync(join(root, "providers", "ws-quota-responses.json"), JSON.stringify({
-    name: "ws-quota-responses",
-    api_keys: { env_var_patterns: [], default_value: "public" },
-    endpoints: {
-      base_url: "http://127.0.0.1:9999",
-      completions: "/responses",
-      streaming: "/responses",
-      compatible_format: "responses",
-    },
-    authentication: { type: "none" },
-  }));
-  writeFileSync(join(root, "models", "ws-stream-model.json"), JSON.stringify({
-    logical_name: "ws-stream-model",
-    model_routings: [{
-      provider: "ws-quota-responses",
-      model: "upstream",
-      wire_protocol: "responses",
-      auth_mode: "public",
-    }],
-  }));
+  writeFileSync(
+    join(root, "models", "quota-model.json"),
+    JSON.stringify({
+      logical_name: "quota-model",
+      model_routings: [{ provider: "definitely-not-registered", model: "upstream" }],
+    }),
+  );
+  writeFileSync(
+    join(root, "providers", "ws-quota-responses.json"),
+    JSON.stringify({
+      name: "ws-quota-responses",
+      api_keys: { env_var_patterns: [], default_value: "public" },
+      endpoints: {
+        base_url: "http://127.0.0.1:9999",
+        completions: "/responses",
+        streaming: "/responses",
+        compatible_format: "responses",
+      },
+      authentication: { type: "none" },
+    }),
+  );
+  writeFileSync(
+    join(root, "models", "ws-stream-model.json"),
+    JSON.stringify({
+      logical_name: "ws-stream-model",
+      model_routings: [
+        {
+          provider: "ws-quota-responses",
+          model: "upstream",
+          wire_protocol: "responses",
+          auth_mode: "public",
+        },
+      ],
+    }),
+  );
   QuotaResponsesProvider.mode = "normal";
   setPrimaryConfigDirForTests(root);
   setStorageRootForTests(join(root, "storage"));
@@ -184,10 +199,16 @@ describe("Responses WebSocket limits", () => {
     });
     expect(requestLogCount()).toBe(1);
 
-    const row = getOperationalDb().query(
-      `SELECT request_count, token_count, cost_usd FROM usage_buckets
+    const row = getOperationalDb()
+      .query(
+        `SELECT request_count, token_count, cost_usd FROM usage_buckets
        WHERE user_id = $user_id AND bucket_type = 'day'`,
-    ).get({ $user_id: principal.userId! }) as { request_count: number; token_count: number; cost_usd: number };
+      )
+      .get({ $user_id: principal.userId! }) as {
+      request_count: number;
+      token_count: number;
+      cost_usd: number;
+    };
     expect(row.request_count).toBe(1);
     expect(row.token_count).toBe(0);
     expect(row.cost_usd).toBe(0);
@@ -195,33 +216,43 @@ describe("Responses WebSocket limits", () => {
 
   test("a socket send failure still finalizes a successful upstream reservation", async () => {
     setUserLimits(principal.userId!, limits({ requestsPerDay: 2, concurrentRequests: 1 }));
-    writeFileSync(join(root, "providers", "ws-close-provider.json"), JSON.stringify({
-      name: "ws-close-provider",
-      display_name: "WS close fixture",
-      enabled: true,
-      api_keys: { env_var_patterns: ["WS_CLOSE_API_KEY"] },
-      endpoints: {
-        base_url: "http://127.0.0.1:1/v1",
-        responses: "/responses",
-        completions: "/chat/completions",
-        compatible_format: "responses",
-      },
-      authentication: {
-        type: "bearer",
-        header_name: "Authorization",
-        header_format: "Bearer {api_key}",
-      },
-    }));
-    writeFileSync(join(root, "models", "quota-model.json"), JSON.stringify({
-      logical_name: "quota-model",
-      model_routings: [{ provider: "ws-close-provider", model: "upstream", wire_protocol: "responses" }],
-    }));
+    writeFileSync(
+      join(root, "providers", "ws-close-provider.json"),
+      JSON.stringify({
+        name: "ws-close-provider",
+        display_name: "WS close fixture",
+        enabled: true,
+        api_keys: { env_var_patterns: ["WS_CLOSE_API_KEY"] },
+        endpoints: {
+          base_url: "http://127.0.0.1:1/v1",
+          responses: "/responses",
+          completions: "/chat/completions",
+          compatible_format: "responses",
+        },
+        authentication: {
+          type: "bearer",
+          header_name: "Authorization",
+          header_format: "Bearer {api_key}",
+        },
+      }),
+    );
+    writeFileSync(
+      join(root, "models", "quota-model.json"),
+      JSON.stringify({
+        logical_name: "quota-model",
+        model_routings: [
+          { provider: "ws-close-provider", model: "upstream", wire_protocol: "responses" },
+        ],
+      }),
+    );
     process.env.WS_CLOSE_API_KEY = "ws-close-test-key";
     providerRegistry.registerProvider("ws-close-provider", () => new SuccessfulResponsesProvider());
 
     const ws = {
       data: { request: new Request("http://localhost/v1/responses"), principal },
-      send() { throw new Error("socket closed"); },
+      send() {
+        throw new Error("socket closed");
+      },
       close() {},
     } as unknown as ServerWebSocket<WsData>;
     sockets.push(ws);
@@ -274,12 +305,16 @@ describe("Responses WebSocket limits", () => {
     });
     const closedTrace = eventSink.get(recentRequestLogs()[0]!.requestId);
     expect(closedTrace?.finished).toBe(true);
-    expect(closedTrace?.events.filter((event) => event.type === "request.finished")).toHaveLength(1);
+    expect(closedTrace?.events.filter((event) => event.type === "request.finished")).toHaveLength(
+      1,
+    );
 
     QuotaResponsesProvider.mode = "normal";
     const second = fakeSocket(principal);
     onWsMessage(second.ws, JSON.stringify(streamResponseCreate()));
-    await waitFor(() => recentRequestLogs().length === 2 && activeRequestCountForUser(principal.userId!) === 0);
+    await waitFor(
+      () => recentRequestLogs().length === 2 && activeRequestCountForUser(principal.userId!) === 0,
+    );
 
     expect(second.sent.some((message) => message["type"] === "response.completed")).toBe(true);
     expect(second.sent.some((message) => message["type"] === "error")).toBe(false);
@@ -308,19 +343,27 @@ function streamResponseCreate(): Record<string, unknown> {
 }
 
 function dailyUsage(): { request_count: number; token_count: number; cost_usd: number } {
-  return getOperationalDb().query(
-    `SELECT request_count, token_count, cost_usd FROM usage_buckets
+  return getOperationalDb()
+    .query(
+      `SELECT request_count, token_count, cost_usd FROM usage_buckets
      WHERE user_id = $user_id AND bucket_type = 'day'`,
-  ).get({ $user_id: principal.userId! }) as { request_count: number; token_count: number; cost_usd: number };
+    )
+    .get({ $user_id: principal.userId! }) as {
+    request_count: number;
+    token_count: number;
+    cost_usd: number;
+  };
 }
 
-function limits(overrides: Partial<{
-  requestsPerMinute: number;
-  requestsPerDay: number;
-  tokensPerDay: number;
-  costUsdPerDay: number;
-  concurrentRequests: number;
-}>) {
+function limits(
+  overrides: Partial<{
+    requestsPerMinute: number;
+    requestsPerDay: number;
+    tokensPerDay: number;
+    costUsdPerDay: number;
+    concurrentRequests: number;
+  }>,
+) {
   return {
     requestsPerMinute: undefined,
     requestsPerDay: undefined,
@@ -331,7 +374,10 @@ function limits(overrides: Partial<{
   };
 }
 
-function fakeSocket(p: Principal, failSends = false): {
+function fakeSocket(
+  p: Principal,
+  failSends = false,
+): {
   ws: ServerWebSocket<WsData>;
   sent: Array<Record<string, unknown>>;
 } {

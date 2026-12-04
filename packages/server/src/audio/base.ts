@@ -79,10 +79,7 @@ export function requireAudioCapabilities(
       "Selected audio route does not support VTT transcription responses.",
     );
   }
-  if (
-    request.timestamp_granularities.length > 0 &&
-    capabilities.timestamps === false
-  ) {
+  if (request.timestamp_granularities.length > 0 && capabilities.timestamps === false) {
     throw new AudioProviderCapabilityError(
       "Selected audio route does not support timestamp granularities.",
     );
@@ -100,5 +97,3 @@ export function audioContentType(format: AudioResponseFormat): string {
   if (format === "vtt") return "text/vtt; charset=utf-8";
   return "application/json; charset=utf-8";
 }
-
-

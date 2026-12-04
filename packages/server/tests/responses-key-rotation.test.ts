@@ -55,10 +55,7 @@ describe("Responses API environment key rotation", () => {
         const authorization = request.headers.get("authorization");
         seen.push({ authorization, body });
         if (authorization === "Bearer expired-key") {
-          return Response.json(
-            { error: { message: "key quota reached" } },
-            { status: 429 },
-          );
+          return Response.json({ error: { message: "key quota reached" } }, { status: 429 });
         }
         return Response.json({
           id: "resp_generic",
@@ -83,10 +80,7 @@ describe("Responses API environment key rotation", () => {
         name: "responses-fake",
         type: "openai-compat",
         api_keys: {
-          env_var_patterns: [
-            "RESPONSES_FAKE_API_KEY",
-            "RESPONSES_FAKE_API_KEY_{INDEX}",
-          ],
+          env_var_patterns: ["RESPONSES_FAKE_API_KEY", "RESPONSES_FAKE_API_KEY_{INDEX}"],
         },
         endpoints: {
           base_url: `http://127.0.0.1:${upstream.port}`,

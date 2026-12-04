@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -30,7 +38,10 @@ export function listProviderConfigs(): Array<{
   modified_at: string;
   enabled: boolean;
 }> {
-  const items = new Map<string, { name: string; path: string; modified_at: string; enabled: boolean }>();
+  const items = new Map<
+    string,
+    { name: string; path: string; modified_at: string; enabled: boolean }
+  >();
 
   for (const root of getConfigSearchPaths()) {
     const dir = join(root, "providers");
@@ -93,9 +104,7 @@ export function writeProviderConfig(
     throw new Error(`Invalid provider config: ${parsed.error.message}`);
   }
   if (parsed.data.name !== name) {
-    throw new Error(
-      `provider name '${parsed.data.name}' must match path '${name}'`,
-    );
+    throw new Error(`provider name '${parsed.data.name}' must match path '${name}'`);
   }
   const path = join(providersRoot(), `${name}.json`);
   if (existsSync(path) && options.overwrite !== true) {
@@ -106,10 +115,7 @@ export function writeProviderConfig(
   return parsed.data;
 }
 
-export function patchProviderConfig(
-  name: string,
-  patch: Record<string, unknown>,
-): ProviderConfig {
+export function patchProviderConfig(name: string, patch: Record<string, unknown>): ProviderConfig {
   const existing = getRawProviderConfig(name);
   const merged = { ...existing, ...patch, name };
   return writeProviderConfig(name, merged, { overwrite: true });

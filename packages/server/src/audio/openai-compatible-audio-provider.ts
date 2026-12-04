@@ -46,8 +46,7 @@ export class OpenAICompatibleAudioProvider implements AudioProviderAdapter {
       else if (typeof value === "number") outbound.set(key, String(value));
       else if (typeof value === "string") {
         outbound.set(key, key === "language" ? normalizeLanguage(value) : value);
-      }
-      else outbound.set(key, JSON.stringify(value));
+      } else outbound.set(key, JSON.stringify(value));
     }
 
     for (const granularity of ctx.request.timestamp_granularities) {
@@ -68,10 +67,7 @@ async function fetchAudio(
   authHeaders: Record<string, string>,
 ): Promise<AudioProviderResponse> {
   const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(),
-    Math.max(1, ctx.route.timeoutSeconds) * 1000,
-  );
+  const timer = setTimeout(() => controller.abort(), Math.max(1, ctx.route.timeoutSeconds) * 1000);
 
   try {
     const response = await fetch(url, {
@@ -131,4 +127,3 @@ function normalizeLanguage(language: string): string {
   if (trimmed.toLowerCase() === "multi") return "multi";
   return trimmed.split("-")[0]?.toLowerCase() ?? trimmed.toLowerCase();
 }
-

@@ -8,8 +8,6 @@ export const SMOOTH_DELAY_MS = 24;
 /** Hard cap for a single piece; force-cut here when no whitespace exists. */
 export const SMOOTH_MAX_CHARS = 160;
 
-
-
 export function isSmoothStreamingGloballyEnabled(): boolean {
   const raw = process.env["MODEL_PROXY_SMOOTH_STREAMING"];
   if (raw === undefined) return false;

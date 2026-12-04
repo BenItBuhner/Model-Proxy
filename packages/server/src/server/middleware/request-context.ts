@@ -12,7 +12,10 @@ export function requestContextMiddleware(): MiddlewareHandler {
     const startedAt = performance.now();
 
     c.set("requestId", requestId);
-    c.set("callerRequestId", inboundId !== undefined && inboundId.length > 0 ? inboundId : undefined);
+    c.set(
+      "callerRequestId",
+      inboundId !== undefined && inboundId.length > 0 ? inboundId : undefined,
+    );
     c.set("startedAt", startedAt);
 
     c.header("X-Request-ID", requestId);

@@ -42,7 +42,12 @@ function parseRequestedEffort(requestData: Record<string, unknown>): RequestedRe
   const raw = requestData["fusion_effort"] ?? requestData["reasoning_effort"] ?? "auto";
   if (typeof raw !== "string") return "auto";
   const normalized = raw.toLowerCase();
-  if (normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "auto") {
+  if (
+    normalized === "low" ||
+    normalized === "medium" ||
+    normalized === "high" ||
+    normalized === "auto"
+  ) {
     return normalized;
   }
   return "auto";

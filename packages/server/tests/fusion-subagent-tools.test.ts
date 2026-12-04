@@ -21,12 +21,25 @@ const testFusionConfig: FusionConfig = {
   task_divider: { model_routing: "glm-5.2", timeout_seconds: 30, max_subtasks: 10 },
   effort_levels: {
     1: { model_routing: "glm-5.2" },
-    2: { subagent_count: { min: 1, max: 3 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
-    3: { subagent_count: { min: 1, max: 5 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
+    2: {
+      subagent_count: { min: 1, max: 3 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
+    3: {
+      subagent_count: { min: 1, max: 5 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
   },
   fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: false, scope: "permanent" },
-  summarizer: { enabled: true, model_routing: "turbo", segment_chars: 600, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: true,
+    model_routing: "turbo",
+    segment_chars: 600,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -91,7 +104,13 @@ describe("SubagentExecutor reasoning-only subagents", () => {
         timeout_seconds: 5,
         context_window: 64000,
         default_cooldown_seconds: 0,
-        model_routings: [{ provider: "openai", model: "fake-subagent-model", api_key_env: ["FAKE_SUBAGENT_API_KEY"] }],
+        model_routings: [
+          {
+            provider: "openai",
+            model: "fake-subagent-model",
+            api_key_env: ["FAKE_SUBAGENT_API_KEY"],
+          },
+        ],
         fallback_model_routings: [],
       }),
     );
@@ -102,7 +121,13 @@ describe("SubagentExecutor reasoning-only subagents", () => {
         timeout_seconds: 5,
         context_window: 4096,
         default_cooldown_seconds: 0,
-        model_routings: [{ provider: "openai", model: "fake-tiny-subagent-model", api_key_env: ["FAKE_SUBAGENT_API_KEY"] }],
+        model_routings: [
+          {
+            provider: "openai",
+            model: "fake-tiny-subagent-model",
+            api_key_env: ["FAKE_SUBAGENT_API_KEY"],
+          },
+        ],
         fallback_model_routings: [],
       }),
     );
@@ -151,11 +176,18 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The fallback router retries transient failures with exponential backoff; recommend tightening the retry predicate."));
+      return sseResponse(
+        contentEvents(
+          "The fallback router retries transient failures with exponential backoff; recommend tightening the retry predicate.",
+        ),
+      );
     }) as unknown as typeof fetch;
 
     const ctx = makeCtx([
-      { role: "user", content: "The fallback router retry behavior seems wrong when providers time out." },
+      {
+        role: "user",
+        content: "The fallback router retry behavior seems wrong when providers time out.",
+      },
     ]);
     ctx.obsEmit = (event) => emitted.push(event as Record<string, unknown>);
     const results = await executor.execute(ctx, [subTask]);
@@ -163,8 +195,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     expect(results.length).toBe(1);
     expect(results[0].success).toBe(true);
     expect(results[0].content).toContain("exponential backoff");
-    const completed = emitted.find((event) =>
-      event["type"] === "fusion.subagent" && event["status"] === "completed");
+    const completed = emitted.find(
+      (event) => event["type"] === "fusion.subagent" && event["status"] === "completed",
+    );
     const completedDetail = completed?.["detail"] as Record<string, unknown> | undefined;
     expect(completedDetail?.["stage"]).toBe("completed");
     expect(completedDetail?.["contextWindow"]).toBe(64_000);
@@ -196,7 +229,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The context pack includes broad coverage across the conversation."));
+      return sseResponse(
+        contentEvents("The context pack includes broad coverage across the conversation."),
+      );
     }) as unknown as typeof fetch;
 
     const filler = "context filler ".repeat(80);
@@ -246,7 +281,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The context pack retained relevant notes from multiple transcript regions."));
+      return sseResponse(
+        contentEvents("The context pack retained relevant notes from multiple transcript regions."),
+      );
     }) as unknown as typeof fetch;
 
     const filler = "large low priority payload ".repeat(450);
@@ -280,7 +317,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The pruned packet retained the important diagnostic context."));
+      return sseResponse(
+        contentEvents("The pruned packet retained the important diagnostic context."),
+      );
     }) as unknown as typeof fetch;
 
     const hugeFiller = "low priority context filler ".repeat(500);
@@ -294,7 +333,10 @@ describe("SubagentExecutor reasoning-only subagents", () => {
       tool_call_id: "call_retry_scan",
       content: `PRUNE_RELEVANT_SENTINEL fallback router retry behavior root cause: provider timeout status is misclassified. ${hugeFiller}`,
     };
-    messages[119] = { role: "user", content: `RECENT_PRUNE_SENTINEL final instruction ${hugeFiller}` };
+    messages[119] = {
+      role: "user",
+      content: `RECENT_PRUNE_SENTINEL final instruction ${hugeFiller}`,
+    };
 
     const ctx = makeCtx(messages);
     const results = await executor.execute(ctx, [subTask]);
@@ -316,7 +358,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The oversized context packet was reduced to fit the subagent route budget."));
+      return sseResponse(
+        contentEvents("The oversized context packet was reduced to fit the subagent route budget."),
+      );
     }) as unknown as typeof fetch;
 
     const oversized = [
@@ -348,7 +392,9 @@ describe("SubagentExecutor reasoning-only subagents", () => {
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       capturedBodies.push(body);
-      return sseResponse(contentEvents("The tiny model received a compact but valid research packet."));
+      return sseResponse(
+        contentEvents("The tiny model received a compact but valid research packet."),
+      );
     }) as unknown as typeof fetch;
 
     const tinyTask: SubTask = {
@@ -400,12 +446,14 @@ describe("SubagentExecutor reasoning-only subagents", () => {
         // Model hallucinates a harness tool it saw in the transcript
         return sseResponse(toolCallEvents("write_file", { path: "src/x.ts", content: "..." }));
       }
-      return sseResponse(contentEvents("Understood; providing plain-text analysis of the change instead of attempting edits."));
+      return sseResponse(
+        contentEvents(
+          "Understood; providing plain-text analysis of the change instead of attempting edits.",
+        ),
+      );
     }) as unknown as typeof fetch;
 
-    const ctx = makeCtx([
-      { role: "user", content: "Fix the retry bug in the router." },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "Fix the retry bug in the router." }]);
     const results = await executor.execute(ctx, [subTask]);
 
     expect(results[0].success).toBe(true);
@@ -421,9 +469,11 @@ describe("SubagentExecutor reasoning-only subagents", () => {
 
   it("strips hallucinated inline tool-call JSON from subagent content and segments", async () => {
     globalThis.fetch = (async () => {
-      return sseResponse(contentEvents(
-        'Analysis paragraph one about the retry predicate. <tool_call>{"name": "run_shell", "arguments": {"cmd": "bun test"}}</tool_call> Analysis paragraph two with the recommendation.',
-      ));
+      return sseResponse(
+        contentEvents(
+          'Analysis paragraph one about the retry predicate. <tool_call>{"name": "run_shell", "arguments": {"cmd": "bun test"}}</tool_call> Analysis paragraph two with the recommendation.',
+        ),
+      );
     }) as unknown as typeof fetch;
 
     const segments: SummarySegment[] = [];
@@ -443,9 +493,11 @@ describe("SubagentExecutor reasoning-only subagents", () => {
 
   it("strips impossible action claims from subagent content and segments", async () => {
     globalThis.fetch = (async () => {
-      return sseResponse(contentEvents(
-        "I edited src/routing/fusion/fallback.ts and ran bun test.\n\nRecommendation: update the retry predicate to treat transport resets as retryable.",
-      ));
+      return sseResponse(
+        contentEvents(
+          "I edited src/routing/fusion/fallback.ts and ran bun test.\n\nRecommendation: update the retry predicate to treat transport resets as retryable.",
+        ),
+      );
     }) as unknown as typeof fetch;
 
     const segments: SummarySegment[] = [];
@@ -503,9 +555,18 @@ describe("searchConversationContext", () => {
       role: index % 2 === 0 ? "user" : "assistant",
       content: `message-${index} unrelated deployment notes`,
     }));
-    messages[2] = { role: "user", content: "EARLY_SENTINEL websocket frame buffer backpressure details" };
-    messages[14] = { role: "assistant", content: "MIDDLE_SENTINEL websocket frames retry queue analysis" };
-    messages[29] = { role: "user", content: "RECENT_SENTINEL frames still drop under websocket load" };
+    messages[2] = {
+      role: "user",
+      content: "EARLY_SENTINEL websocket frame buffer backpressure details",
+    };
+    messages[14] = {
+      role: "assistant",
+      content: "MIDDLE_SENTINEL websocket frames retry queue analysis",
+    };
+    messages[29] = {
+      role: "user",
+      content: "RECENT_SENTINEL frames still drop under websocket load",
+    };
 
     const result = searchConversationContext(messages, "websocket frames");
 

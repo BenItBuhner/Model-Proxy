@@ -13,8 +13,7 @@ import {
  * failures to fallback actions, cooldowns, and log-safe summaries.
  */
 
-const VERBOSE_HTTP_ERRORS =
-  (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
+const VERBOSE_HTTP_ERRORS = (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
 
 export interface ErrorActionResult {
   action: ErrorAction;
@@ -113,8 +112,7 @@ export function isAbortLikeError(error: unknown): boolean {
 export function isProviderTimeout(err: unknown): boolean {
   return (
     err instanceof ProviderTimeoutError ||
-    (err instanceof RouteExecutionError &&
-      err.originalError instanceof ProviderTimeoutError)
+    (err instanceof RouteExecutionError && err.originalError instanceof ProviderTimeoutError)
   );
 }
 
@@ -168,7 +166,9 @@ export function shouldCooldownProxyForError(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== undefined) return status === 502 || status === 503 || status === 504;
   if (err instanceof Error) {
-    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(err.message);
+    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(
+      err.message,
+    );
   }
   return false;
 }
@@ -194,10 +194,7 @@ export function formatErrorForLog(
   return base;
 }
 
-export function resolveErrorAction(
-  providerName: string,
-  err: unknown,
-): ErrorActionResult {
+export function resolveErrorAction(providerName: string, err: unknown): ErrorActionResult {
   const status = extractStatusCode(err);
   if (isProviderTimeout(err)) return { action: "fallback_no_cooldown" };
   if (isAbortLikeError(err)) return { action: "fallback_no_cooldown" };
@@ -232,7 +229,8 @@ export function resolveErrorAction(
         ? err.originalError
         : undefined;
   const errBody = (
-    (providerErr?.body ?? (err instanceof Error ? err.message : "")) || ""
+    (providerErr?.body ?? (err instanceof Error ? err.message : "")) ||
+    ""
   ).toLowerCase();
 
   // Cloudflare WAF blocks (Error 1010 / browser_signature_banned) are edge

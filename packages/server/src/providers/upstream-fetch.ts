@@ -5,14 +5,16 @@ import { mergeAbortSignals } from "../shared/utils.ts";
 
 import { ProviderTimeoutError } from "./errors.ts";
 
-export type UpstreamFetcher = (input: string | URL | Request, init?: RequestInit & { proxy?: string }) => Promise<Response>;
+export type UpstreamFetcher = (
+  input: string | URL | Request,
+  init?: RequestInit & { proxy?: string },
+) => Promise<Response>;
 
 export interface UpstreamFetchOptions extends RequestInit {
   proxy?: string;
   timeoutMs?: number;
   fetcher?: UpstreamFetcher;
 }
-
 
 export async function upstreamFetch(
   url: string,
@@ -32,10 +34,7 @@ export async function upstreamFetch(
     timeoutSignal = controller.signal;
   }
 
-  const combinedSignal = mergeAbortSignals(
-    signal ?? undefined,
-    timeoutSignal,
-  );
+  const combinedSignal = mergeAbortSignals(signal ?? undefined, timeoutSignal);
 
   try {
     const fetchInit: RequestInit & { proxy?: string } = {
@@ -93,9 +92,7 @@ export async function readBodyWithDeadline<T>(
   }
 }
 
-export function parseRetryAfterHeader(
-  response: Response,
-): number | undefined {
+export function parseRetryAfterHeader(response: Response): number | undefined {
   const raw = response.headers.get("retry-after");
   if (raw === null || raw.length === 0) return undefined;
   const seconds = Number.parseInt(raw, 10);

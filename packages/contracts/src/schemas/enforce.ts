@@ -44,6 +44,6 @@ export interface ResolvedEnforceConfig {
 export const DEFAULT_TERMINATION_FLAG = '{"tool_loop":"completed"}';
 
 export const DEFAULT_GUIDANCE =
-  '\n\nIMPORTANT: When you are finished with all tool calls, ' +
+  "\n\nIMPORTANT: When you are finished with all tool calls, " +
   "respond with ONLY this JSON object and nothing else: " +
   '{"tool_loop": "completed"}';

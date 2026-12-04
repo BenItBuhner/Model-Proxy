@@ -104,10 +104,7 @@ export interface BaseProvider {
   readonly config: ProviderConfig;
   readonly wireProtocol: "openai" | "anthropic" | "responses";
 
-  callOpenAI?(
-    args: OpenAICallArgs,
-    ctx: ProviderCallContext,
-  ): Promise<Record<string, unknown>>;
+  callOpenAI?(args: OpenAICallArgs, ctx: ProviderCallContext): Promise<Record<string, unknown>>;
   streamOpenAI?(
     args: OpenAICallArgs,
     ctx: ProviderCallContext,
@@ -141,7 +138,8 @@ export abstract class AbstractProvider implements BaseProvider {
     this.providerName = providerName;
     this.config = providerConfigLoader.loadProvider(providerName);
     const fmt = this.config.endpoints.compatible_format ?? "openai";
-    this.wireProtocol = fmt === "anthropic" ? "anthropic" : fmt === "responses" ? "responses" : "openai";
+    this.wireProtocol =
+      fmt === "anthropic" ? "anthropic" : fmt === "responses" ? "responses" : "openai";
   }
 
   protected endpointUrl(
@@ -184,8 +182,7 @@ export abstract class AbstractProvider implements BaseProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
         },
       );
     }

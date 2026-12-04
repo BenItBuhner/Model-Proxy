@@ -221,7 +221,11 @@ export function verifyEmailPassword(email: string, password: string): StoredUser
   return userFromRow({ ...row, last_login_at: now, updated_at: now });
 }
 
-export function createSession(userId: string): { sessionId: string; token: string; expiresAt: string } {
+export function createSession(userId: string): {
+  sessionId: string;
+  token: string;
+  expiresAt: string;
+} {
   const token = randomSecret(32);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
@@ -366,11 +370,13 @@ export function createInvite(input: {
 }): InviteCreation {
   const token = randomSecret(32);
   const now = new Date();
-  const expiresAt = input.expiresAt ?? new Date(now.getTime() + 1000 * 60 * 60 * 24 * 7).toISOString();
+  const expiresAt =
+    input.expiresAt ?? new Date(now.getTime() + 1000 * 60 * 60 * 24 * 7).toISOString();
   const row = {
     id: randomUUID(),
     token_hash: hashSecret(token),
-    email: input.email !== undefined && input.email.trim() !== "" ? normalizeEmail(input.email) : null,
+    email:
+      input.email !== undefined && input.email.trim() !== "" ? normalizeEmail(input.email) : null,
     access_profile_id: input.accessProfileId ?? null,
     limits_json: JSON.stringify(input.limits ?? {}),
     expires_at: expiresAt,
@@ -406,7 +412,11 @@ export function createInvite(input: {
   };
 }
 
-export function consumeInvite(token: string, userId: string, email: string): StoredInvite | undefined {
+export function consumeInvite(
+  token: string,
+  userId: string,
+  email: string,
+): StoredInvite | undefined {
   const db = getOperationalDb();
   const now = new Date().toISOString();
   const row = db
@@ -420,8 +430,11 @@ export function consumeInvite(token: string, userId: string, email: string): Sto
     .get({ $token_hash: hashSecret(token), $now: now }) as InviteRow | null;
   if (row === null) return undefined;
   if (row.email !== null && row.email !== normalizeEmail(email)) return undefined;
-  db.query("UPDATE invites SET used_by_user_id = $user_id, used_at = $now WHERE id = $id")
-    .run({ $user_id: userId, $now: now, $id: row.id });
+  db.query("UPDATE invites SET used_by_user_id = $user_id, used_at = $now WHERE id = $id").run({
+    $user_id: userId,
+    $now: now,
+    $id: row.id,
+  });
   return inviteFromRow({ ...row, used_by_user_id: userId, used_at: now });
 }
 
@@ -495,7 +508,8 @@ export function writeSignupSettings(input: Partial<SignupSettings>): SignupSetti
     defaultLimits: input.defaultLimits ?? current.defaultLimits,
     inviteLimits: input.inviteLimits ?? current.inviteLimits,
     allowUserKeyCreation: input.allowUserKeyCreation ?? current.allowUserKeyCreation,
-    allowUserCompletionLogging: input.allowUserCompletionLogging ?? current.allowUserCompletionLogging,
+    allowUserCompletionLogging:
+      input.allowUserCompletionLogging ?? current.allowUserCompletionLogging,
     updatedAt: new Date().toISOString(),
   };
   getOperationalDb()
@@ -668,9 +682,7 @@ function verifyPassword(password: string, stored: string): boolean {
 function parseScopes(value: string): string[] {
   try {
     const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
-      ? parsed
-      : [];
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string") ? parsed : [];
   } catch {
     return [];
   }
@@ -681,7 +693,7 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
   try {
     const parsed = JSON.parse(value) as unknown;
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
+      ? (parsed as Record<string, unknown>)
       : {};
   } catch {
     return {};

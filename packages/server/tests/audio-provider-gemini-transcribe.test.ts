@@ -10,10 +10,7 @@ import type { AudioTranscriptionRequest } from "@model-proxy/contracts/schemas/a
 import { ProviderConfigSchema } from "@model-proxy/contracts/schemas/provider.ts";
 import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { providerConfigLoader } from "../src/config/provider-loader.ts";
-import {
-  AudioProviderCapabilityError,
-  AudioProviderUpstreamError,
-} from "../src/audio/base.ts";
+import { AudioProviderCapabilityError, AudioProviderUpstreamError } from "../src/audio/base.ts";
 import {
   GeminiTranscribeAudioProvider,
   resolveApiBase,
@@ -172,35 +169,36 @@ describe("GeminiTranscribeAudioProvider (inline audio)", () => {
   });
 
   test("diarized_json enables diarization and labels speakers", async () => {
-    const calls = recordFetch(() =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: "Hi.",
-                    audioTranscription: {
-                      speakerLabel: "spk_1",
-                      words: [{ word: "Hi.", startOffset: "0s", endOffset: "0.3s" }],
+    const calls = recordFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "Hi.",
+                      audioTranscription: {
+                        speakerLabel: "spk_1",
+                        words: [{ word: "Hi.", startOffset: "0s", endOffset: "0.3s" }],
+                      },
                     },
-                  },
-                  {
-                    text: "Hey.",
-                    audioTranscription: {
-                      speakerLabel: "spk_2",
-                      words: [{ word: "Hey.", startOffset: "1s", endOffset: "1.4s" }],
+                    {
+                      text: "Hey.",
+                      audioTranscription: {
+                        speakerLabel: "spk_2",
+                        words: [{ word: "Hey.", startOffset: "1s", endOffset: "1.4s" }],
+                      },
                     },
-                  },
-                ],
+                  ],
+                },
+                finishReason: "STOP",
               },
-              finishReason: "STOP",
-            },
-          ],
-        }),
-        { headers: { "content-type": "application/json" } },
-      ),
+            ],
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
     );
     const response = await new GeminiTranscribeAudioProvider().transcribe({
       route: route(),
@@ -244,11 +242,14 @@ describe("GeminiTranscribeAudioProvider (inline audio)", () => {
   });
 
   test("silent audio with finishReason STOP is a legitimate empty transcript", async () => {
-    recordFetch(() =>
-      new Response(
-        JSON.stringify({ candidates: [{ content: { parts: [], role: "model" }, finishReason: "STOP" }] }),
-        { headers: { "content-type": "application/json" } },
-      ),
+    recordFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [], role: "model" }, finishReason: "STOP" }],
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
     );
     const response = await new GeminiTranscribeAudioProvider().transcribe({
       route: route(),
@@ -281,7 +282,10 @@ describe("GeminiTranscribeAudioProvider (Files API for oversized audio)", () => 
           },
         });
       }
-      if (url === "https://generativelanguage.googleapis.com/v1beta/files/abc123" && init?.method === "DELETE") {
+      if (
+        url === "https://generativelanguage.googleapis.com/v1beta/files/abc123" &&
+        init?.method === "DELETE"
+      ) {
         return new Response("{}", { status: 200 });
       }
       if (url === "https://generativelanguage.googleapis.com/v1beta/files/abc123") {
@@ -297,7 +301,10 @@ describe("GeminiTranscribeAudioProvider (Files API for oversized audio)", () => 
     });
 
     const bigAudio = new File([new Uint8Array(32)], "podcast.mp3", { type: "audio/mpeg3" });
-    const provider = new GeminiTranscribeAudioProvider({ inlineMaxBytes: 16, filePollIntervalMs: 1 });
+    const provider = new GeminiTranscribeAudioProvider({
+      inlineMaxBytes: 16,
+      filePollIntervalMs: 1,
+    });
     const response = await provider.transcribe({
       route: route(),
       formData: new FormData(),
@@ -359,7 +366,11 @@ describe("GeminiTranscribeAudioProvider (Files API for oversized audio)", () => 
         signal: undefined,
         request: request({}),
       }),
-    ).rejects.toMatchObject({ name: "AudioProviderUpstreamError", statusCode: 503, retryable: true });
+    ).rejects.toMatchObject({
+      name: "AudioProviderUpstreamError",
+      statusCode: 503,
+      retryable: true,
+    });
   });
 });
 
@@ -390,9 +401,7 @@ describe("GeminiTranscribeAudioProvider (errors and capabilities)", () => {
   });
 
   test("blocked or empty responses are retryable 502s so the router can fall back", async () => {
-    recordFetch(() =>
-      jsonResponse({ candidates: [], promptFeedback: { blockReason: "SAFETY" } }),
-    );
+    recordFetch(() => jsonResponse({ candidates: [], promptFeedback: { blockReason: "SAFETY" } }));
     await expect(
       new GeminiTranscribeAudioProvider().transcribe({
         route: route(),
@@ -420,12 +429,17 @@ describe("GeminiTranscribeAudioProvider (errors and capabilities)", () => {
       });
 
     await expect(attempt({ stream: true })).rejects.toBeInstanceOf(AudioProviderCapabilityError);
-    await expect(attempt({ task: "translate" })).rejects.toBeInstanceOf(AudioProviderCapabilityError);
+    await expect(attempt({ task: "translate" })).rejects.toBeInstanceOf(
+      AudioProviderCapabilityError,
+    );
     await expect(attempt({ url: "https://example.com/a.mp3" }, undefined)).rejects.toBeInstanceOf(
       AudioProviderCapabilityError,
     );
     await expect(
-      attempt({}, new File([new Uint8Array(4)], "mystery.bin", { type: "application/octet-stream" })),
+      attempt(
+        {},
+        new File([new Uint8Array(4)], "mystery.bin", { type: "application/octet-stream" }),
+      ),
     ).rejects.toBeInstanceOf(AudioProviderCapabilityError);
     expect(calls).toHaveLength(0);
   });
@@ -492,7 +506,9 @@ describe("Gemini transcribe helpers", () => {
       },
       authentication: { type: "bearer", header_name: "Authorization" },
     });
-    expect(resolveApiBase(undefined, base)).toBe("https://generativelanguage.googleapis.com/v1beta");
+    expect(resolveApiBase(undefined, base)).toBe(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
     expect(resolveApiBase("https://proxy.example/gemini/v1beta/", base)).toBe(
       "https://proxy.example/gemini/v1beta",
     );
@@ -533,7 +549,9 @@ describe("Gemini transcribe helpers", () => {
     );
     expect(resolveMimeType(new File([], "a.opus", { type: "" }))).toBe("audio/opus");
     expect(resolveMimeType(new Blob([]))).toBeUndefined();
-    expect(resolveMimeType(new File([], "a.bin", { type: "application/octet-stream" }))).toBeUndefined();
+    expect(
+      resolveMimeType(new File([], "a.bin", { type: "application/octet-stream" })),
+    ).toBeUndefined();
   });
 });
 
@@ -596,7 +614,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function configOf(call: RecordedCall | undefined): unknown {
-  const body = call?.body as { generationConfig?: { audioTranscriptionConfig?: unknown } } | undefined;
+  const body = call?.body as
+    { generationConfig?: { audioTranscriptionConfig?: unknown } } | undefined;
   return body?.generationConfig?.audioTranscriptionConfig;
 }
 
@@ -605,7 +624,8 @@ function recordFetch(
 ): RecordedCall[] {
   const calls: RecordedCall[] = [];
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((value, key) => {
       headers[key.toLowerCase()] = value;

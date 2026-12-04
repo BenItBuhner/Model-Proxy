@@ -62,7 +62,9 @@ export function costSettingsReducer(
       if (!isCurrentLoad(state, action.generation)) return state;
       return { ...state, status: "error", saving: false, message: action.message };
     case "edit":
-      return canEditCostSettings(state) ? { ...state, text: action.text, message: undefined } : state;
+      return canEditCostSettings(state)
+        ? { ...state, text: action.text, message: undefined }
+        : state;
     case "saveStarted":
       return canSaveCostSettings(state) ? { ...state, saving: true, message: undefined } : state;
     case "saveSucceeded":

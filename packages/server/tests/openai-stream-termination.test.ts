@@ -483,9 +483,7 @@ describe("OpenAIProvider streaming termination", () => {
               ),
             );
             controller.enqueue(
-              encoder.encode(
-                'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
-              ),
+              encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'),
             );
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           },
@@ -517,8 +515,22 @@ describe("OpenAIProvider streaming termination", () => {
 
     const firstPayload = JSON.parse(result[0]!.slice("data: ".length)) as Record<string, unknown>;
     const secondPayload = JSON.parse(result[1]!.slice("data: ".length)) as Record<string, unknown>;
-    const firstCall = (((firstPayload["choices"] as Array<Record<string, unknown>>)[0]!["delta"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
-    const secondCall = (((secondPayload["choices"] as Array<Record<string, unknown>>)[0]!["delta"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
+    const firstCall = (
+      (
+        (firstPayload["choices"] as Array<Record<string, unknown>>)[0]!["delta"] as Record<
+          string,
+          unknown
+        >
+      )["tool_calls"] as Array<Record<string, unknown>>
+    )[0]!;
+    const secondCall = (
+      (
+        (secondPayload["choices"] as Array<Record<string, unknown>>)[0]!["delta"] as Record<
+          string,
+          unknown
+        >
+      )["tool_calls"] as Array<Record<string, unknown>>
+    )[0]!;
 
     expect(firstCall["id"]).toBe("call_a");
     expect(secondCall["id"]).toBe("call_b");
@@ -602,25 +614,25 @@ describe("OpenAIProvider streaming termination", () => {
     }
 
     // tool_calls:null keys are gone; the first delta keeps role + content "".
-    const firstDelta = ((payloads[0]!["choices"] as Array<Record<string, unknown>>)[0]![
+    const firstDelta = (payloads[0]!["choices"] as Array<Record<string, unknown>>)[0]![
       "delta"
-    ]) as Record<string, unknown>;
+    ] as Record<string, unknown>;
     expect("tool_calls" in firstDelta).toBe(false);
     expect(firstDelta["role"]).toBe("assistant");
 
     // First fragment carries id/type/name; repeated role/content spam is gone.
-    const startDelta = ((payloads[1]!["choices"] as Array<Record<string, unknown>>)[0]![
+    const startDelta = (payloads[1]!["choices"] as Array<Record<string, unknown>>)[0]![
       "delta"
-    ]) as Record<string, unknown>;
+    ] as Record<string, unknown>;
     expect("role" in startDelta).toBe(false);
     expect("content" in startDelta).toBe(false);
     const startCall = (startDelta["tool_calls"] as Array<Record<string, unknown>>)[0]!;
     expect(startCall["id"]).toBe("call_00_abc");
     expect((startCall["function"] as Record<string, unknown>)["name"]).toBe("write_file");
 
-    const contDelta = ((payloads[2]!["choices"] as Array<Record<string, unknown>>)[0]![
+    const contDelta = (payloads[2]!["choices"] as Array<Record<string, unknown>>)[0]![
       "delta"
-    ]) as Record<string, unknown>;
+    ] as Record<string, unknown>;
     expect("role" in contDelta).toBe(false);
     expect("content" in contDelta).toBe(false);
     const contCall = (contDelta["tool_calls"] as Array<Record<string, unknown>>)[0]!;
@@ -805,8 +817,7 @@ describe("OpenAIProvider streaming termination", () => {
 });
 
 describe("OpenAIProvider stream smoothing", () => {
-  const SENTENCE =
-    "Streaming feels much smoother when bursts are re-chunked into steady pieces. ";
+  const SENTENCE = "Streaming feels much smoother when bursts are re-chunked into steady pieces. ";
 
   function burstServer(): ReturnType<typeof Bun.serve> {
     const encoder = new TextEncoder();
@@ -856,8 +867,10 @@ describe("OpenAIProvider stream smoothing", () => {
   }
 
   function deltaOf(chunk: Record<string, unknown>): Record<string, unknown> {
-    return ((chunk["choices"] as Array<Record<string, unknown>>)[0]!["delta"] ??
-      {}) as Record<string, unknown>;
+    return ((chunk["choices"] as Array<Record<string, unknown>>)[0]!["delta"] ?? {}) as Record<
+      string,
+      unknown
+    >;
   }
 
   test("re-chunks content bursts into paced pieces with order preserved", async () => {
@@ -875,7 +888,10 @@ describe("OpenAIProvider stream smoothing", () => {
       .slice(0, -1)
       .map((c) => JSON.parse(c.slice("data: ".length)) as Record<string, unknown>);
     const finishFrame = parsed[parsed.length - 1]!;
-    expect(finishFrame["choices"] && (finishFrame["choices"] as Array<Record<string, unknown>>)[0]!["finish_reason"]).toBe("stop");
+    expect(
+      finishFrame["choices"] &&
+        (finishFrame["choices"] as Array<Record<string, unknown>>)[0]!["finish_reason"],
+    ).toBe("stop");
     const contentFrames = parsed.slice(0, -1);
     expect(contentFrames.length).toBeGreaterThan(2);
     expect(contentFrames.map((c) => deltaOf(c)["content"]).join("")).toBe(SENTENCE);
@@ -912,7 +928,12 @@ describe("OpenAIProvider stream smoothing", () => {
                       delta: {
                         role: "assistant",
                         tool_calls: [
-                          { index: 0, id: "call_0", type: "function", function: { name: "write", arguments: "" } },
+                          {
+                            index: 0,
+                            id: "call_0",
+                            type: "function",
+                            function: { name: "write", arguments: "" },
+                          },
                         ],
                       },
                     },
@@ -952,7 +973,14 @@ describe("OpenAIProvider stream smoothing", () => {
         ),
       );
       const first = JSON.parse(chunks[0]!.slice("data: ".length)) as Record<string, unknown>;
-      const tc = (((first["choices"] as Array<Record<string, unknown>>)[0]?.["delta"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
+      const tc = (
+        (
+          (first["choices"] as Array<Record<string, unknown>>)[0]?.["delta"] as Record<
+            string,
+            unknown
+          >
+        )["tool_calls"] as Array<Record<string, unknown>>
+      )[0]!;
       return tc["id"] as string;
     };
     const id1 = await runOnce();
@@ -976,7 +1004,11 @@ describe("OpenAIProvider stream smoothing", () => {
                 role: "assistant",
                 content: null,
                 tool_calls: [
-                  { id: "call_0", type: "function", function: { name: "write", arguments: '{"a":1}' } },
+                  {
+                    id: "call_0",
+                    type: "function",
+                    function: { name: "write", arguments: '{"a":1}' },
+                  },
                 ],
               },
               finish_reason: "tool_calls",
@@ -992,7 +1024,14 @@ describe("OpenAIProvider stream smoothing", () => {
         { model: "stream-model", messages: [{ role: "user", content: "hi" }], stream: false },
         { apiKey: "test-key", baseUrlOverride: undefined, timeoutSeconds: 30, signal: undefined },
       )) as Record<string, unknown>;
-      const tc = (((res["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<string, unknown>)["tool_calls"] as Array<Record<string, unknown>>)[0]!;
+      const tc = (
+        (
+          (res["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<
+            string,
+            unknown
+          >
+        )["tool_calls"] as Array<Record<string, unknown>>
+      )[0]!;
       return tc["id"] as string;
     };
     const id1 = await runOnce();
@@ -1011,7 +1050,9 @@ describe("OpenAIProvider stream smoothing", () => {
         return Response.json({
           id: "chatcmpl-cache-bust",
           object: "chat.completion",
-          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+          choices: [
+            { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+          ],
         });
       },
     });
@@ -1023,7 +1064,10 @@ describe("OpenAIProvider stream smoothing", () => {
         function: { name: "write", description: "Write a file.", parameters: { type: "object" } },
       },
     ];
-    const messages = [{ role: "system", content: "You are helpful." }, { role: "user", content: "hi" }];
+    const messages = [
+      { role: "system", content: "You are helpful." },
+      { role: "user", content: "hi" },
+    ];
     for (let i = 0; i < 2; i++) {
       await provider.callOpenAI(
         { model: "stream-model", messages, tools, stream: false },
@@ -1031,10 +1075,24 @@ describe("OpenAIProvider stream smoothing", () => {
       );
     }
     expect(seenBodies).toHaveLength(2);
-    const desc0 = (((seenBodies[0]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<string, unknown>)["description"] as string);
-    const desc1 = (((seenBodies[1]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<string, unknown>)["description"] as string);
-    const sys0 = ((seenBodies[0]!["messages"] as Array<Record<string, unknown>>)[0]!["content"] as string);
-    const sys1 = ((seenBodies[1]!["messages"] as Array<Record<string, unknown>>)[0]!["content"] as string);
+    const desc0 = (
+      (seenBodies[0]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<
+        string,
+        unknown
+      >
+    )["description"] as string;
+    const desc1 = (
+      (seenBodies[1]!["tools"] as Array<Record<string, unknown>>)[0]!["function"] as Record<
+        string,
+        unknown
+      >
+    )["description"] as string;
+    const sys0 = (seenBodies[0]!["messages"] as Array<Record<string, unknown>>)[0]![
+      "content"
+    ] as string;
+    const sys1 = (seenBodies[1]!["messages"] as Array<Record<string, unknown>>)[0]![
+      "content"
+    ] as string;
     expect(desc0).toMatch(/^\[req:[a-f0-9]{8}\] Write a file\.$/);
     expect(desc1).toMatch(/^\[req:[a-f0-9]{8}\] Write a file\.$/);
     expect(desc0).not.toBe(desc1);
@@ -1064,7 +1122,12 @@ describe("OpenAIProvider stream smoothing", () => {
               controller.enqueue(
                 encoder.encode(
                   `data: ${JSON.stringify({
-                    choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "corrupted copy-to-eos..." } }],
+                    choices: [
+                      {
+                        index: 0,
+                        delta: { role: "assistant", reasoning_content: "corrupted copy-to-eos..." },
+                      },
+                    ],
                   })}\n\n`,
                 ),
               );
@@ -1081,14 +1144,23 @@ describe("OpenAIProvider stream smoothing", () => {
               controller.enqueue(
                 encoder.encode(
                   `data: ${JSON.stringify({
-                    choices: [{ index: 0, delta: { role: "assistant", content: "Let me write the script." } }],
+                    choices: [
+                      {
+                        index: 0,
+                        delta: { role: "assistant", content: "Let me write the script." },
+                      },
+                    ],
                   })}\n\n`,
                 ),
               );
               controller.enqueue(
                 encoder.encode(
                   `data: ${JSON.stringify({
-                    error: { message: "response parser failed: ValueError: Inkling2 emitted an invalid JSON tool call", type: "server_error" },
+                    error: {
+                      message:
+                        "response parser failed: ValueError: Inkling2 emitted an invalid JSON tool call",
+                      type: "server_error",
+                    },
                   })}\n\n`,
                 ),
               );
@@ -1097,7 +1169,9 @@ describe("OpenAIProvider stream smoothing", () => {
               controller.enqueue(
                 encoder.encode(
                   `data: ${JSON.stringify({
-                    choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "clean plan" } }],
+                    choices: [
+                      { index: 0, delta: { role: "assistant", reasoning_content: "clean plan" } },
+                    ],
                   })}\n\n`,
                 ),
               );
@@ -1109,7 +1183,15 @@ describe("OpenAIProvider stream smoothing", () => {
                         index: 0,
                         delta: {
                           tool_calls: [
-                            { index: 0, id: "call_0", type: "function", function: { name: "write", arguments: '{"path":"ok.ts","content":"console.log(1)"}' } },
+                            {
+                              index: 0,
+                              id: "call_0",
+                              type: "function",
+                              function: {
+                                name: "write",
+                                arguments: '{"path":"ok.ts","content":"console.log(1)"}',
+                              },
+                            },
                           ],
                         },
                         finish_reason: "tool_calls",
@@ -1137,7 +1219,16 @@ describe("OpenAIProvider stream smoothing", () => {
         {
           model: "stream-model",
           messages: [{ role: "user", content: "write ok.ts" }],
-          tools: [{ type: "function", function: { name: "write", description: "Write file", parameters: { type: "object" } } }],
+          tools: [
+            {
+              type: "function",
+              function: {
+                name: "write",
+                description: "Write file",
+                parameters: { type: "object" },
+              },
+            },
+          ],
           stream: true,
         },
         {

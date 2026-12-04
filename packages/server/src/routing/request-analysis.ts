@@ -4,7 +4,6 @@ export interface RoutingRequestAnalysis {
   hasMultimodalContent: boolean;
 }
 
-
 function isImageLikeBlock(value: Record<string, unknown>): boolean {
   const type = value["type"];
   if (type === "image" || type === "image_url" || type === "input_image") {

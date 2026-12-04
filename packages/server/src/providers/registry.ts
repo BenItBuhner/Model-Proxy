@@ -65,10 +65,7 @@ export const providerRegistry = {
 
   getAvailableProviders(): string[] {
     return Array.from(
-      new Set([
-        ...providerConfigLoader.getAvailableProviders(),
-        ...customFactories.keys(),
-      ]),
+      new Set([...providerConfigLoader.getAvailableProviders(), ...customFactories.keys()]),
     ).sort();
   },
 

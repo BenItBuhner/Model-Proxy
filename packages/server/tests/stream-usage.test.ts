@@ -102,7 +102,9 @@ describe("StreamUsageTracker never estimates", () => {
 
   test("ignores a usage block marked estimated", () => {
     const tracker = makeTracker("openai");
-    tracker.ingest('data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":9,"estimated":true}}\n\n');
+    tracker.ingest(
+      'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":9,"estimated":true}}\n\n',
+    );
     const result = tracker.finish();
     expect(result.usage).toBeUndefined();
     expect(result.completionTokens).toBeUndefined();

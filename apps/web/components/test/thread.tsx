@@ -62,7 +62,10 @@ export function Thread(props: ThreadProps): React.ReactElement {
     props.onResetThread();
   }
 
-  function updateAt(index: number, patch: Partial<ThreadMessageOpenAI | ThreadMessageAnthropic>): void {
+  function updateAt(
+    index: number,
+    patch: Partial<ThreadMessageOpenAI | ThreadMessageAnthropic>,
+  ): void {
     const next = [...messages];
     const existing = next[index];
     if (existing === undefined) return;
@@ -108,9 +111,7 @@ export function Thread(props: ThreadProps): React.ReactElement {
             onContinue={props.onContinueWithToolResults}
           />
         ))}
-        {liveAssistant !== undefined ? (
-          <LiveAssistantCard message={liveAssistant} />
-        ) : null}
+        {liveAssistant !== undefined ? <LiveAssistantCard message={liveAssistant} /> : null}
       </div>
 
       <div className="shrink-0 border-t border-ink-500 bg-ink-900/50 px-4 py-3">
@@ -288,8 +289,7 @@ function OpenAIMessageEditor({
   isLast: boolean;
   onContinue: ThreadProps["onContinueWithToolResults"];
 }): React.ReactElement {
-  const hasToolCalls =
-    Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+  const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
 
   if (message.role === "tool") {
     return (
@@ -303,9 +303,7 @@ function OpenAIMessageEditor({
         <textarea
           rows={3}
           value={
-            typeof message.content === "string"
-              ? message.content
-              : JSON.stringify(message.content)
+            typeof message.content === "string" ? message.content : JSON.stringify(message.content)
           }
           onChange={(e) => onChange({ content: e.target.value })}
           className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
@@ -318,10 +316,10 @@ function OpenAIMessageEditor({
     <div className="space-y-2">
       <textarea
         rows={Math.max(2, String(message.content ?? "").split("\n").length)}
-        placeholder={
-          message.role === "system" ? "system instructions..." : "message content..."
+        placeholder={message.role === "system" ? "system instructions..." : "message content..."}
+        value={
+          typeof message.content === "string" ? message.content : message.content === null ? "" : ""
         }
-        value={typeof message.content === "string" ? message.content : message.content === null ? "" : ""}
         onChange={(e) => onChange({ content: e.target.value })}
         className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
       />
@@ -385,9 +383,7 @@ function ToolCallStubsOpenAI({
             rows={2}
             placeholder={`paste fake result for ${tc.function.name}`}
             value={outputs[tc.id] ?? ""}
-            onChange={(e) =>
-              setOutputs((prev) => ({ ...prev, [tc.id]: e.target.value }))
-            }
+            onChange={(e) => setOutputs((prev) => ({ ...prev, [tc.id]: e.target.value }))}
             className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono"
           />
         </div>
@@ -447,7 +443,7 @@ function AnthropicMessageEditor({
               rows={Math.max(2, block.text.split("\n").length)}
               value={block.text}
               onChange={(e) => {
-                const next = [...message.content as Array<unknown>];
+                const next = [...(message.content as Array<unknown>)];
                 next[index] = { ...block, text: e.target.value };
                 onChange({ content: next as ThreadMessageAnthropic["content"] });
               }}
@@ -458,9 +454,7 @@ function AnthropicMessageEditor({
         if (block.type === "tool_use") {
           return (
             <div key={block.id} className="bg-ink-800 p-2 shadow-edge">
-              <div className="font-mono text-[11px] text-bone-900">
-                tool_use · {block.name}
-              </div>
+              <div className="font-mono text-[11px] text-bone-900">tool_use · {block.name}</div>
               <pre className="bg-ink-700 mt-1 p-2 font-mono text-[10px] text-bone-500 overflow-x-auto">
                 {JSON.stringify(block.input, null, 2)}
               </pre>
@@ -543,9 +537,7 @@ function ToolUseStubsAnthropic({
             rows={2}
             placeholder={`paste fake result for ${b.name}`}
             value={outputs[b.id] ?? ""}
-            onChange={(e) =>
-              setOutputs((prev) => ({ ...prev, [b.id]: e.target.value }))
-            }
+            onChange={(e) => setOutputs((prev) => ({ ...prev, [b.id]: e.target.value }))}
             className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono"
           />
         </div>
@@ -561,11 +553,7 @@ function ToolUseStubsAnthropic({
   );
 }
 
-function LiveAssistantCard({
-  message,
-}: {
-  message: ThreadMessageOpenAI;
-}): React.ReactElement {
+function LiveAssistantCard({ message }: { message: ThreadMessageOpenAI }): React.ReactElement {
   return (
     <div className="bg-ink-700 shadow-edge-phosphor">
       <div className="flex items-center gap-2 border-b border-phosphor-500/40 px-3 py-1.5">

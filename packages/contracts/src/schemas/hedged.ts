@@ -19,13 +19,32 @@ export const HedgedRoutingConfigSchema = z
     enabled: z.boolean().default(HEDGED_ROUTING_DEFAULTS.enabled),
     min_parallel: z.number().int().min(1).max(30).default(HEDGED_ROUTING_DEFAULTS.min_parallel),
     max_parallel: z.number().int().min(1).max(30).default(HEDGED_ROUTING_DEFAULTS.max_parallel),
-    max_parallel_jitter: z.number().int().min(0).max(20).default(HEDGED_ROUTING_DEFAULTS.max_parallel_jitter),
+    max_parallel_jitter: z
+      .number()
+      .int()
+      .min(0)
+      .max(20)
+      .default(HEDGED_ROUTING_DEFAULTS.max_parallel_jitter),
     stagger_ms: z.number().int().min(0).max(30_000).default(HEDGED_ROUTING_DEFAULTS.stagger_ms),
-    stagger_jitter_ms: z.number().int().min(0).max(30_000).default(HEDGED_ROUTING_DEFAULTS.stagger_jitter_ms),
+    stagger_jitter_ms: z
+      .number()
+      .int()
+      .min(0)
+      .max(30_000)
+      .default(HEDGED_ROUTING_DEFAULTS.stagger_jitter_ms),
     primary_bias: z.number().min(0).max(1).default(HEDGED_ROUTING_DEFAULTS.primary_bias),
-    include_fallback_model_routings: z.boolean().default(HEDGED_ROUTING_DEFAULTS.include_fallback_model_routings),
-    winner_policy: z.literal("first_meaningful_event").default(HEDGED_ROUTING_DEFAULTS.winner_policy),
-    stream_min_content_chars: z.number().int().min(0).max(10_000).default(HEDGED_ROUTING_DEFAULTS.stream_min_content_chars),
+    include_fallback_model_routings: z
+      .boolean()
+      .default(HEDGED_ROUTING_DEFAULTS.include_fallback_model_routings),
+    winner_policy: z
+      .literal("first_meaningful_event")
+      .default(HEDGED_ROUTING_DEFAULTS.winner_policy),
+    stream_min_content_chars: z
+      .number()
+      .int()
+      .min(0)
+      .max(10_000)
+      .default(HEDGED_ROUTING_DEFAULTS.stream_min_content_chars),
     cancel_losers: z.boolean().default(HEDGED_ROUTING_DEFAULTS.cancel_losers),
   })
   .strict()

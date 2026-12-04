@@ -55,9 +55,7 @@ describe("model editor persistence", () => {
   });
 
   it("rejects missing create names and non-object JSON before any request", () => {
-    expect(() => planModelPersist({ creatingNew: true }, "{}")).toThrow(
-      "logical_name is required",
-    );
+    expect(() => planModelPersist({ creatingNew: true }, "{}")).toThrow("logical_name is required");
     expect(() => planModelPersist({ creatingNew: true }, "[]")).toThrow(
       "Model JSON must be an object",
     );

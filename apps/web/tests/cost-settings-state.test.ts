@@ -44,7 +44,10 @@ describe("cost settings loading lifecycle", () => {
     expect(empty.text).toBe("{}");
     expect(canSaveCostSettings(empty)).toBe(true);
 
-    const zero = costSettingsReducer(empty, { type: "edit", text: '{"default_pricing":{"user_cost":0}}' });
+    const zero = costSettingsReducer(empty, {
+      type: "edit",
+      text: '{"default_pricing":{"user_cost":0}}',
+    });
     expect(zero.status).toBe("ready");
     expect(zero.text).toContain(":0");
     expect(zero.message).toBeUndefined();
@@ -106,7 +109,9 @@ describe("cost settings save lifecycle", () => {
 
     const closed = costSettingsReducer(ready, { type: "close" });
     expect(costSettingsReducer(closed, { type: "saveSucceeded", generation: 1 })).toBe(closed);
-    expect(costSettingsReducer(closed, { type: "saveFailed", generation: 1, message: "late" })).toBe(closed);
+    expect(
+      costSettingsReducer(closed, { type: "saveFailed", generation: 1, message: "late" }),
+    ).toBe(closed);
   });
 
   it("accepts only the current save result", () => {

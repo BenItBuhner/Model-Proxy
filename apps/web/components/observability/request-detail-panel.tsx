@@ -133,14 +133,30 @@ export function RequestDetailPanel({
     setCompletionSourceId(undefined);
     try {
       const result = await getStoredCompletion(completionRequestId);
-      if (!isCurrentRequestResponse(requestIdRef.current, completionRequestId, sequence, completionSequenceRef.current)) return;
+      if (
+        !isCurrentRequestResponse(
+          requestIdRef.current,
+          completionRequestId,
+          sequence,
+          completionSequenceRef.current,
+        )
+      )
+        return;
       setCompletionBody(result.completion);
       setCompletionPreview(JSON.stringify(result.completion, null, 2).slice(0, 4000));
       setCompletionSourceId(completionRequestId);
       setCompletionError(undefined);
       setCompletionLoading(false);
     } catch (err) {
-      if (!isCurrentRequestResponse(requestIdRef.current, completionRequestId, sequence, completionSequenceRef.current)) return;
+      if (
+        !isCurrentRequestResponse(
+          requestIdRef.current,
+          completionRequestId,
+          sequence,
+          completionSequenceRef.current,
+        )
+      )
+        return;
       setCompletionPreview(undefined);
       setCompletionBody(undefined);
       setCompletionSourceId(completionRequestId);
@@ -167,11 +183,17 @@ export function RequestDetailPanel({
               <KV label="Request ID" value={record.requestId} />
               <KV label="State" value={record.state} />
               <KV label="Endpoint" value={`${record.method} ${record.endpoint}`} />
-              <KV label="Route" value={`${record.resolvedProvider ?? "-"}/${record.resolvedModel ?? "-"}`} />
+              <KV
+                label="Route"
+                value={`${record.resolvedProvider ?? "-"}/${record.resolvedModel ?? "-"}`}
+              />
               <KV label="API key" value={record.apiKeyEnvVar ?? "-"} />
               <KV label="Duration" value={formatDurationMs(record.elapsedMs)} />
               <KV label="Tokens" value={formatCount(record.totalTokens)} />
-              <KV label="Saved" value={`${formatUsd(record.savedCostUsd)} (${formatUsd(record.typicalCostUsd)} typical)`} />
+              <KV
+                label="Saved"
+                value={`${formatUsd(record.savedCostUsd)} (${formatUsd(record.typicalCostUsd)} typical)`}
+              />
               <KV
                 label="Cache"
                 value={cacheSummary(
@@ -216,8 +238,16 @@ export function RequestDetailPanel({
         fallbackTrace={fusionTrace as FusionTraceLike | undefined}
       />
 
-      <Panel title="verbose event trace" accent className="min-h-0 flex-1" bodyClassName="h-[520px]">
-        <EventTimeline events={selectedTrace?.events ?? []} live={selectedTrace?.finished === false} />
+      <Panel
+        title="verbose event trace"
+        accent
+        className="min-h-0 flex-1"
+        bodyClassName="h-[520px]"
+      >
+        <EventTimeline
+          events={selectedTrace?.events ?? []}
+          live={selectedTrace?.finished === false}
+        />
       </Panel>
     </div>
   );

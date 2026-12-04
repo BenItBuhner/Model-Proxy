@@ -1,7 +1,6 @@
 import { isObject } from "../../shared/utils.ts";
 import type { EnforceProtocol } from "./types.ts";
 
-
 async function sleep(ms: number): Promise<void> {
   if (ms <= 0) return;
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -32,10 +31,7 @@ async function* emulateOpenAI(
 ): AsyncGenerator<string, void, unknown> {
   const choices = Array.isArray(response["choices"]) ? response["choices"] : [];
   const choice = (isObject(choices[0]) ? choices[0] : {}) as Record<string, unknown>;
-  const message = (isObject(choice["message"]) ? choice["message"] : {}) as Record<
-    string,
-    unknown
-  >;
+  const message = (isObject(choice["message"]) ? choice["message"] : {}) as Record<string, unknown>;
   const content = message["content"];
   const toolCalls = message["tool_calls"];
   const finishReason =
@@ -54,9 +50,7 @@ async function* emulateOpenAI(
       ? (response["created"] as number)
       : Math.floor(Date.now() / 1000);
   const model =
-    typeof response["model"] === "string"
-      ? (response["model"] as string)
-      : modelFallback;
+    typeof response["model"] === "string" ? (response["model"] as string) : modelFallback;
 
   const delta: Record<string, unknown> = { role: "assistant" };
   if (typeof content === "string" && content.length > 0) delta["content"] = content;
@@ -99,13 +93,10 @@ async function* emulateAnthropic(
     typeof response["id"] === "string"
       ? (response["id"] as string)
       : `msg_${Math.floor(Date.now() / 1000)}`;
-  const model =
-    typeof response["model"] === "string" ? (response["model"] as string) : "unknown";
+  const model = typeof response["model"] === "string" ? (response["model"] as string) : "unknown";
   const usage = isObject(response["usage"]) ? response["usage"] : {};
   const stopReason =
-    typeof response["stop_reason"] === "string"
-      ? (response["stop_reason"] as string)
-      : "end_turn";
+    typeof response["stop_reason"] === "string" ? (response["stop_reason"] as string) : "end_turn";
   const contentBlocks = Array.isArray(response["content"])
     ? (response["content"] as Array<Record<string, unknown>>)
     : [];

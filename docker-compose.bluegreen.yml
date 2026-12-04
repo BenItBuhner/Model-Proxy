@@ -45,7 +45,13 @@ services:
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -81,7 +87,13 @@ services:
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:9876/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 6

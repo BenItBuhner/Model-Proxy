@@ -5,11 +5,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import type { RequestLogRecord } from "../src/observability/ring-buffer.ts";
-import {
-  createUser,
-  type Principal,
-  type StoredUser,
-} from "../src/storage/identity-store.ts";
+import { createUser, type Principal, type StoredUser } from "../src/storage/identity-store.ts";
 import {
   commitRequestUsage,
   reserveRequest,
@@ -128,10 +124,16 @@ describe("usage limits", () => {
     commitRequestUsage(record);
     commitRequestUsage(record);
 
-    const row = getOperationalDb().query(
-      `SELECT request_count, token_count, cost_usd FROM usage_buckets
+    const row = getOperationalDb()
+      .query(
+        `SELECT request_count, token_count, cost_usd FROM usage_buckets
        WHERE user_id = $user_id AND bucket_type = 'day'`,
-    ).get({ $user_id: user.id }) as { request_count: number; token_count: number; cost_usd: number };
+      )
+      .get({ $user_id: user.id }) as {
+      request_count: number;
+      token_count: number;
+      cost_usd: number;
+    };
     expect(row.request_count).toBe(1);
     expect(row.token_count).toBe(7);
     expect(row.cost_usd).toBeCloseTo(0.125);

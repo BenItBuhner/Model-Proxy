@@ -158,8 +158,9 @@ export function recordFusionConversationTurn(input: {
 }
 
 export function startFusionRun(input: FusionRunStart): void {
-  getOperationalDb().query(
-    `INSERT OR REPLACE INTO fusion_runs (
+  getOperationalDb()
+    .query(
+      `INSERT OR REPLACE INTO fusion_runs (
       fusion_run_id, request_id, turn_id, conversation_id, logical_model, effort,
       cache_key, cache_hit, input_fingerprint, config_fingerprint, status,
       started_at, completed_at, metadata_json
@@ -168,42 +169,46 @@ export function startFusionRun(input: FusionRunStart): void {
       NULL, 0, $input_fingerprint, $config_fingerprint, 'running',
       $started_at, NULL, $metadata_json
     )`,
-  ).run({
-    $fusion_run_id: input.fusionRunId,
-    $request_id: input.requestId,
-    $turn_id: input.turnId,
-    $conversation_id: input.conversationId,
-    $logical_model: input.logicalModel,
-    $effort: input.effort,
-    $input_fingerprint: input.inputFingerprint,
-    $config_fingerprint: input.configFingerprint ?? null,
-    $started_at: new Date().toISOString(),
-    $metadata_json: stringifyMetadata(input.metadata),
-  });
+    )
+    .run({
+      $fusion_run_id: input.fusionRunId,
+      $request_id: input.requestId,
+      $turn_id: input.turnId,
+      $conversation_id: input.conversationId,
+      $logical_model: input.logicalModel,
+      $effort: input.effort,
+      $input_fingerprint: input.inputFingerprint,
+      $config_fingerprint: input.configFingerprint ?? null,
+      $started_at: new Date().toISOString(),
+      $metadata_json: stringifyMetadata(input.metadata),
+    });
 }
 
 export function finishFusionRun(input: FusionRunFinish): void {
-  getOperationalDb().query(
-    `UPDATE fusion_runs SET
+  getOperationalDb()
+    .query(
+      `UPDATE fusion_runs SET
       status = $status,
       cache_key = COALESCE($cache_key, cache_key),
       cache_hit = COALESCE($cache_hit, cache_hit),
       completed_at = $completed_at,
       metadata_json = $metadata_json
     WHERE fusion_run_id = $fusion_run_id`,
-  ).run({
-    $fusion_run_id: input.fusionRunId,
-    $status: input.status,
-    $cache_key: input.cacheKey ?? null,
-    $cache_hit: input.cacheHit === undefined ? null : input.cacheHit ? 1 : 0,
-    $completed_at: new Date().toISOString(),
-    $metadata_json: stringifyMetadata(input.metadata),
-  });
+    )
+    .run({
+      $fusion_run_id: input.fusionRunId,
+      $status: input.status,
+      $cache_key: input.cacheKey ?? null,
+      $cache_hit: input.cacheHit === undefined ? null : input.cacheHit ? 1 : 0,
+      $completed_at: new Date().toISOString(),
+      $metadata_json: stringifyMetadata(input.metadata),
+    });
 }
 
 export function startFusionSubagentRun(input: FusionSubagentRunStart): void {
-  getOperationalDb().query(
-    `INSERT OR REPLACE INTO fusion_subagent_runs (
+  getOperationalDb()
+    .query(
+      `INSERT OR REPLACE INTO fusion_subagent_runs (
       subagent_run_id, fusion_run_id, parent_run_id, subtask_id, focus_area,
       description_hash, model_routing, attempt_count, status, started_at,
       completed_at, duration_ms, output_hash, metadata_json
@@ -212,22 +217,24 @@ export function startFusionSubagentRun(input: FusionSubagentRunStart): void {
       $description_hash, $model_routing, 0, 'running', $started_at,
       NULL, NULL, NULL, $metadata_json
     )`,
-  ).run({
-    $subagent_run_id: input.subagentRunId,
-    $fusion_run_id: input.fusionRunId,
-    $parent_run_id: input.parentRunId ?? null,
-    $subtask_id: input.subtaskId,
-    $focus_area: input.focusArea,
-    $description_hash: input.descriptionHash,
-    $model_routing: input.modelRouting,
-    $started_at: new Date().toISOString(),
-    $metadata_json: stringifyMetadata(input.metadata),
-  });
+    )
+    .run({
+      $subagent_run_id: input.subagentRunId,
+      $fusion_run_id: input.fusionRunId,
+      $parent_run_id: input.parentRunId ?? null,
+      $subtask_id: input.subtaskId,
+      $focus_area: input.focusArea,
+      $description_hash: input.descriptionHash,
+      $model_routing: input.modelRouting,
+      $started_at: new Date().toISOString(),
+      $metadata_json: stringifyMetadata(input.metadata),
+    });
 }
 
 export function finishFusionSubagentRun(input: FusionSubagentRunFinish): void {
-  getOperationalDb().query(
-    `UPDATE fusion_subagent_runs SET
+  getOperationalDb()
+    .query(
+      `UPDATE fusion_subagent_runs SET
       status = $status,
       attempt_count = COALESCE($attempt_count, attempt_count),
       completed_at = $completed_at,
@@ -235,22 +242,25 @@ export function finishFusionSubagentRun(input: FusionSubagentRunFinish): void {
       output_hash = COALESCE($output_hash, output_hash),
       metadata_json = $metadata_json
     WHERE subagent_run_id = $subagent_run_id`,
-  ).run({
-    $subagent_run_id: input.subagentRunId,
-    $status: input.status,
-    $attempt_count: input.attemptCount ?? null,
-    $completed_at: new Date().toISOString(),
-    $duration_ms: input.durationMs ?? null,
-    $output_hash: input.outputHash ?? null,
-    $metadata_json: stringifyMetadata(input.metadata),
-  });
+    )
+    .run({
+      $subagent_run_id: input.subagentRunId,
+      $status: input.status,
+      $attempt_count: input.attemptCount ?? null,
+      $completed_at: new Date().toISOString(),
+      $duration_ms: input.durationMs ?? null,
+      $output_hash: input.outputHash ?? null,
+      $metadata_json: stringifyMetadata(input.metadata),
+    });
 }
 
 export function recordFusionUpstreamAttempt(input: FusionUpstreamAttemptRecord): string {
-  const id = input.upstreamAttemptId ?? `fup_${stableHash({ ...input, nonce: randomUUID() }).slice(0, 32)}`;
+  const id =
+    input.upstreamAttemptId ?? `fup_${stableHash({ ...input, nonce: randomUUID() }).slice(0, 32)}`;
   const now = new Date().toISOString();
-  getOperationalDb().query(
-    `INSERT OR REPLACE INTO fusion_upstream_attempts (
+  getOperationalDb()
+    .query(
+      `INSERT OR REPLACE INTO fusion_upstream_attempts (
       upstream_attempt_id, parent_run_id, fusion_run_id, phase, provider, model,
       api_key_env_var, route_index, attempt_number, status, latency_ms,
       prompt_tokens, completion_tokens, total_tokens, started_at, completed_at, metadata_json
@@ -259,25 +269,26 @@ export function recordFusionUpstreamAttempt(input: FusionUpstreamAttemptRecord):
       $api_key_env_var, $route_index, $attempt_number, $status, $latency_ms,
       $prompt_tokens, $completion_tokens, $total_tokens, $started_at, $completed_at, $metadata_json
     )`,
-  ).run({
-    $upstream_attempt_id: id,
-    $parent_run_id: input.parentRunId,
-    $fusion_run_id: input.fusionRunId,
-    $phase: input.phase,
-    $provider: input.provider ?? null,
-    $model: input.model ?? null,
-    $api_key_env_var: input.apiKeyEnvVar ?? null,
-    $route_index: input.routeIndex ?? null,
-    $attempt_number: input.attemptNumber,
-    $status: input.status,
-    $latency_ms: input.latencyMs ?? null,
-    $prompt_tokens: input.promptTokens ?? null,
-    $completion_tokens: input.completionTokens ?? null,
-    $total_tokens: input.totalTokens ?? null,
-    $started_at: now,
-    $completed_at: input.status === "running" ? null : now,
-    $metadata_json: stringifyMetadata(input.metadata),
-  });
+    )
+    .run({
+      $upstream_attempt_id: id,
+      $parent_run_id: input.parentRunId,
+      $fusion_run_id: input.fusionRunId,
+      $phase: input.phase,
+      $provider: input.provider ?? null,
+      $model: input.model ?? null,
+      $api_key_env_var: input.apiKeyEnvVar ?? null,
+      $route_index: input.routeIndex ?? null,
+      $attempt_number: input.attemptNumber,
+      $status: input.status,
+      $latency_ms: input.latencyMs ?? null,
+      $prompt_tokens: input.promptTokens ?? null,
+      $completion_tokens: input.completionTokens ?? null,
+      $total_tokens: input.totalTokens ?? null,
+      $started_at: now,
+      $completed_at: input.status === "running" ? null : now,
+      $metadata_json: stringifyMetadata(input.metadata),
+    });
   return id;
 }
 
@@ -318,8 +329,6 @@ function hashLargeValue(value: unknown): unknown {
   if (text.length <= 2_000) return value;
   return { sha256: stableHash(value), originalLength: text.length };
 }
-
-
 
 function stringifyMetadata(metadata: Record<string, unknown> | undefined): string {
   return JSON.stringify(metadata ?? {});

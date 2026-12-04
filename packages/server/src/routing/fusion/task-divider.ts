@@ -12,7 +12,6 @@ const DIVIDER_MAX_TOKENS = 131072;
 /** Fallback division budget when task_divider.timeout_seconds is absent. */
 const DEFAULT_DIVIDER_BUDGET_SECONDS = 180;
 
-
 /** Rough token estimate. */
 
 // ── Tool schemas for the task divider agent ──────────────────────────
@@ -22,7 +21,8 @@ const DIVIDER_TOOLS = [
     type: "function",
     function: {
       name: "search_context",
-      description: "Search the full conversation context for relevant information. Unfiltered access to all prior messages.",
+      description:
+        "Search the full conversation context for relevant information. Unfiltered access to all prior messages.",
       parameters: {
         type: "object",
         properties: {
@@ -36,7 +36,8 @@ const DIVIDER_TOOLS = [
     type: "function",
     function: {
       name: "divide_task",
-      description: "Divide the current task into focused sub-tasks for parallel subagent execution. Each sub-task should be specific and independently solvable.",
+      description:
+        "Divide the current task into focused sub-tasks for parallel subagent execution. Each sub-task should be specific and independently solvable.",
       parameters: {
         type: "object",
         properties: {
@@ -46,9 +47,19 @@ const DIVIDER_TOOLS = [
               type: "object",
               properties: {
                 id: { type: "string", description: "Unique identifier for this sub-task" },
-                description: { type: "string", description: "Detailed description of what this sub-task should accomplish" },
-                focus_area: { type: "string", description: "Specific focus domain (e.g. 'styling', 'backend', 'database', 'api', 'testing', 'research', 'reasoning')" },
-                suggested_model_routing: { type: "string", description: "Existing model routing name best suited for this task" },
+                description: {
+                  type: "string",
+                  description: "Detailed description of what this sub-task should accomplish",
+                },
+                focus_area: {
+                  type: "string",
+                  description:
+                    "Specific focus domain (e.g. 'styling', 'backend', 'database', 'api', 'testing', 'research', 'reasoning')",
+                },
+                suggested_model_routing: {
+                  type: "string",
+                  description: "Existing model routing name best suited for this task",
+                },
               },
               required: ["id", "description", "focus_area", "suggested_model_routing"],
             },
@@ -61,9 +72,10 @@ const DIVIDER_TOOLS = [
 ];
 
 function buildDividerSystemPrompt(allowedModels: string[]): string {
-  const modelsLine = allowedModels.length > 0
-    ? `Available model routings for suggested_model_routing (use ONLY these exact names): ${allowedModels.join(", ")}.`
-    : "Use the routing name provided by the pipeline for suggested_model_routing.";
+  const modelsLine =
+    allowedModels.length > 0
+      ? `Available model routings for suggested_model_routing (use ONLY these exact names): ${allowedModels.join(", ")}.`
+      : "Use the routing name provided by the pipeline for suggested_model_routing.";
 
   return `You are an expert task division agent inside a multi-model fusion pipeline. Your role is to analyze the full conversation context and divide the CURRENT task into focused, independently solvable RESEARCH sub-tasks.
 
@@ -110,7 +122,8 @@ export class TaskDividerAgent {
     // Hard wall-clock budget for the entire division phase. Without this a
     // slow fallback model (5-min provider timeouts x 3 rounds x N models)
     // can starve the whole pipeline for 20+ minutes before heuristics kick in.
-    const budgetSeconds = fusionConfig.task_divider.timeout_seconds ?? DEFAULT_DIVIDER_BUDGET_SECONDS;
+    const budgetSeconds =
+      fusionConfig.task_divider.timeout_seconds ?? DEFAULT_DIVIDER_BUDGET_SECONDS;
     const deadlineAt = Date.now() + budgetSeconds * 1000;
     const budgetController = new AbortController();
     const budgetTimer = setTimeout(() => {
@@ -118,13 +131,27 @@ export class TaskDividerAgent {
       budgetController.abort();
     }, budgetSeconds * 1000);
 
-    log.info("dividing task", { primaryModel, maxSubtasks, budgetSeconds, messageCount: messages.length });
+    log.info("dividing task", {
+      primaryModel,
+      maxSubtasks,
+      budgetSeconds,
+      messageCount: messages.length,
+    });
 
     try {
       // Layer 1: Try with the primary divider model (tool-calling)
-      const subtasks1 = await this.tryDivideWithModel(ctx, primaryModel, maxSubtasks, deadlineAt, budgetController.signal);
+      const subtasks1 = await this.tryDivideWithModel(
+        ctx,
+        primaryModel,
+        maxSubtasks,
+        deadlineAt,
+        budgetController.signal,
+      );
       if (this.isRealDivision(subtasks1)) {
-        log.info("task division succeeded with primary model", { count: subtasks1.length, model: primaryModel });
+        log.info("task division succeeded with primary model", {
+          count: subtasks1.length,
+          model: primaryModel,
+        });
         return subtasks1;
       }
 
@@ -137,9 +164,18 @@ export class TaskDividerAgent {
           break;
         }
         log.info("trying alternative divider model", { model: altModel });
-        const subtasks2 = await this.tryDivideWithModel(ctx, altModel, maxSubtasks, deadlineAt, budgetController.signal);
+        const subtasks2 = await this.tryDivideWithModel(
+          ctx,
+          altModel,
+          maxSubtasks,
+          deadlineAt,
+          budgetController.signal,
+        );
         if (this.isRealDivision(subtasks2)) {
-          log.info("task division succeeded with alternative model", { count: subtasks2.length, model: altModel });
+          log.info("task division succeeded with alternative model", {
+            count: subtasks2.length,
+            model: altModel,
+          });
           return subtasks2;
         }
       }
@@ -177,9 +213,7 @@ export class TaskDividerAgent {
     const signal = mergeAbortSignals(ctx.signal, budgetSignal);
     const maxRounds = 3;
 
-    const systemPrompt = buildDividerSystemPrompt(
-      this.subagentModelRoutings(ctx),
-    );
+    const systemPrompt = buildDividerSystemPrompt(this.subagentModelRoutings(ctx));
 
     // Build context messages with token-aware truncation
     const contextMessages = this.buildTruncatedMessages(messages, systemPrompt);
@@ -203,9 +237,7 @@ export class TaskDividerAgent {
         model: modelRouting,
         messages: workingMessages,
         tools: DIVIDER_TOOLS,
-        tool_choice: forceDivide
-          ? { type: "function", function: { name: "divide_task" } }
-          : "auto",
+        tool_choice: forceDivide ? { type: "function", function: { name: "divide_task" } } : "auto",
         max_tokens: DIVIDER_MAX_TOKENS,
       };
 
@@ -234,11 +266,17 @@ export class TaskDividerAgent {
               extraHeaders: ctx.extraHeaders,
             });
           } catch (retryErr) {
-            log.warn(`division failed for model ${modelRouting}`, { round, error: String(retryErr) });
+            log.warn(`division failed for model ${modelRouting}`, {
+              round,
+              error: String(retryErr),
+            });
             return [this.createDefaultSubTask(modelRouting)];
           }
         } else {
-          log.warn(`division round failed for model ${modelRouting}`, { round, error: String(err) });
+          log.warn(`division round failed for model ${modelRouting}`, {
+            round,
+            error: String(err),
+          });
           return [this.createDefaultSubTask(modelRouting)];
         }
       }
@@ -251,7 +289,9 @@ export class TaskDividerAgent {
       // No divide_task yet — execute any search_context calls and loop
       const searchCalls = this.extractSearchContextCalls(response);
       if (searchCalls.length > 0 && !forceDivide) {
-        const assistantMessage = (response["choices"] as Array<Record<string, unknown>> | undefined)?.[0]?.["message"];
+        const assistantMessage = (
+          response["choices"] as Array<Record<string, unknown>> | undefined
+        )?.[0]?.["message"];
         if (assistantMessage !== undefined) workingMessages.push(assistantMessage);
         for (const call of searchCalls) {
           workingMessages.push({
@@ -261,16 +301,23 @@ export class TaskDividerAgent {
             content: this.searchContext(messages, call.query),
           });
         }
-        log.info("divider executed search_context, continuing loop", { round, searches: searchCalls.length });
+        log.info("divider executed search_context, continuing loop", {
+          round,
+          searches: searchCalls.length,
+        });
         continue;
       }
 
       if (!forceDivide) {
         workingMessages.push({
           role: "user",
-          content: "You did not call divide_task(). You MUST call the divide_task() function now with your sub-task division. Do not reply with plain text.",
+          content:
+            "You did not call divide_task(). You MUST call the divide_task() function now with your sub-task division. Do not reply with plain text.",
         });
-        log.info("divider produced no division, nudging and retrying", { round, model: modelRouting });
+        log.info("divider produced no division, nudging and retrying", {
+          round,
+          model: modelRouting,
+        });
       }
     }
 
@@ -284,7 +331,9 @@ export class TaskDividerAgent {
   }
 
   /** Extract pending search_context tool calls from a divider response. */
-  private extractSearchContextCalls(response: Record<string, unknown>): Array<{ id: string; query: string }> {
+  private extractSearchContextCalls(
+    response: Record<string, unknown>,
+  ): Array<{ id: string; query: string }> {
     const calls: Array<{ id: string; query: string }> = [];
     const choices = response["choices"] as Array<Record<string, unknown>> | undefined;
     const message = choices?.[0]?.["message"] as Record<string, unknown> | undefined;
@@ -297,7 +346,9 @@ export class TaskDividerAgent {
       try {
         const args = JSON.parse(String(fn["arguments"] ?? "{}"));
         query = typeof args?.query === "string" ? args.query : "";
-      } catch { /* ignore malformed args */ }
+      } catch {
+        /* ignore malformed args */
+      }
       calls.push({ id: String(tc["id"] ?? `search-${calls.length + 1}`), query });
     }
     return calls;
@@ -314,9 +365,8 @@ export class TaskDividerAgent {
   /** Subagent model routings for the active effort level (for the divider prompt). */
   private subagentModelRoutings(ctx: FusionRequestContext): string[] {
     const runtimeEffort = ctx.runtimeEffort ?? 2;
-    const effortConfig = runtimeEffort === 3
-      ? ctx.fusionConfig.effort_levels[3]
-      : ctx.fusionConfig.effort_levels[2];
+    const effortConfig =
+      runtimeEffort === 3 ? ctx.fusionConfig.effort_levels[3] : ctx.fusionConfig.effort_levels[2];
     return effortConfig?.model_routings ?? [ctx.fusionConfig.task_divider.model_routing];
   }
 
@@ -342,15 +392,25 @@ export class TaskDividerAgent {
       `Please analyze this conversation and divide the task into up to 10 focused sub-tasks. You MUST call the divide_task() function with your division.`,
     );
 
-    let totalMsgTokens = contextMessages.reduce<number>((t, m) => t + estimateTokens(JSON.stringify(m)), 0);
+    let totalMsgTokens = contextMessages.reduce<number>(
+      (t, m) => t + estimateTokens(JSON.stringify(m)),
+      0,
+    );
     let tries = 0;
-    while ((systemTokens + taskPromptTokens + totalMsgTokens) > availableTokens && contextMessages.length > 2 && tries < 10) {
+    while (
+      systemTokens + taskPromptTokens + totalMsgTokens > availableTokens &&
+      contextMessages.length > 2 &&
+      tries < 10
+    ) {
       if (contextMessages.length > 5) {
         contextMessages.splice(1, 1);
       } else {
         contextMessages.shift();
       }
-      totalMsgTokens = contextMessages.reduce<number>((t, m) => t + estimateTokens(JSON.stringify(m)), 0);
+      totalMsgTokens = contextMessages.reduce<number>(
+        (t, m) => t + estimateTokens(JSON.stringify(m)),
+        0,
+      );
       tries++;
     }
 
@@ -468,13 +528,24 @@ export class TaskDividerAgent {
   private makeSubTaskFromText(text: string, defaultModel: string, index: number): SubTask {
     const lower = text.toLowerCase();
     let focus = "general";
-    if (lower.includes("code") || lower.includes("implement") || lower.includes("function")) focus = "code";
+    if (lower.includes("code") || lower.includes("implement") || lower.includes("function"))
+      focus = "code";
     else if (lower.includes("api") || lower.includes("endpoint")) focus = "api";
-    else if (lower.includes("data") || lower.includes("database") || lower.includes("schema")) focus = "data";
-    else if (lower.includes("test") || lower.includes("debug") || lower.includes("bug")) focus = "testing";
-    else if (lower.includes("styl") || lower.includes("css") || lower.includes("ui") || lower.includes("design")) focus = "styling";
-    else if (lower.includes("research") || lower.includes("analy") || lower.includes("explain")) focus = "research";
-    else if (lower.includes("reason") || lower.includes("plan") || lower.includes("strategy")) focus = "reasoning";
+    else if (lower.includes("data") || lower.includes("database") || lower.includes("schema"))
+      focus = "data";
+    else if (lower.includes("test") || lower.includes("debug") || lower.includes("bug"))
+      focus = "testing";
+    else if (
+      lower.includes("styl") ||
+      lower.includes("css") ||
+      lower.includes("ui") ||
+      lower.includes("design")
+    )
+      focus = "styling";
+    else if (lower.includes("research") || lower.includes("analy") || lower.includes("explain"))
+      focus = "research";
+    else if (lower.includes("reason") || lower.includes("plan") || lower.includes("strategy"))
+      focus = "reasoning";
 
     return {
       id: `extracted-${index}`,
@@ -498,17 +569,35 @@ export class TaskDividerAgent {
 
     // Identify distinct focus areas from the conversation content
     const focusKeywords: Array<{ area: string; keywords: string[] }> = [
-      { area: "code", keywords: ["implement", "function", "class ", "def ", "const ", "import ", "require(", "component"] },
+      {
+        area: "code",
+        keywords: [
+          "implement",
+          "function",
+          "class ",
+          "def ",
+          "const ",
+          "import ",
+          "require(",
+          "component",
+        ],
+      },
       { area: "api", keywords: ["api", "endpoint", "route", "http", "rest", "graphql"] },
       { area: "data", keywords: ["database", "schema", "query", "data", "store", "migration"] },
       { area: "testing", keywords: ["test", "debug", "bug", "error", "fix", "lint"] },
       { area: "styling", keywords: ["style", "css", "ui", "design", "layout", "theme"] },
-      { area: "research", keywords: ["research", "analyze", "compare", "document", "explain", "investigate"] },
-      { area: "reasoning", keywords: ["reason", "plan", "strategy", "approach", "architecture", "design"] },
+      {
+        area: "research",
+        keywords: ["research", "analyze", "compare", "document", "explain", "investigate"],
+      },
+      {
+        area: "reasoning",
+        keywords: ["reason", "plan", "strategy", "approach", "architecture", "design"],
+      },
     ];
 
     const detectedAreas = focusKeywords
-      .filter(({ keywords }) => keywords.some(k => allText.includes(k)))
+      .filter(({ keywords }) => keywords.some((k) => allText.includes(k)))
       .map(({ area }) => area);
 
     if (detectedAreas.length >= 2) {
@@ -526,7 +615,8 @@ export class TaskDividerAgent {
     if (tasks.length > 0) {
       tasks.push({
         id: `heuristic-${tasks.length + 1}`,
-        description: "Handle any remaining aspects of the request not covered by the specialized sub-tasks above. Synthesize findings." ,
+        description:
+          "Handle any remaining aspects of the request not covered by the specialized sub-tasks above. Synthesize findings.",
         focus_area: "general",
         suggested_model_routing: defaultModel,
       });
@@ -543,18 +633,24 @@ export class TaskDividerAgent {
     if (jsonMatch) {
       try {
         return JSON.parse(jsonMatch[1]);
-      } catch { /* fall through */ }
+      } catch {
+        /* fall through */
+      }
     }
     // Try parsing the entire content
     try {
       return JSON.parse(content);
-    } catch { /* fall through */ }
+    } catch {
+      /* fall through */
+    }
     // Try finding a JSON object anywhere in the text
     const looseMatch = content.match(/\{[\s\S]*?"sub_tasks"[\s\S]*?\}/);
     if (looseMatch) {
       try {
         return JSON.parse(looseMatch[0]);
-      } catch { /* fall through */ }
+      } catch {
+        /* fall through */
+      }
     }
     return null;
   }

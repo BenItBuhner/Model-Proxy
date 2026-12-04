@@ -30,7 +30,10 @@ export function resolvePricing(input: PricingLookupInput): PricingConfig {
   return readAnalyticsPricingSettings().default_pricing ?? ZERO_PRICING;
 }
 
-export function calculateCosts(usage: UsageSnapshot, pricing: PricingConfig): {
+export function calculateCosts(
+  usage: UsageSnapshot,
+  pricing: PricingConfig,
+): {
   userCostUsd: number;
   typicalCostUsd: number;
   savedCostUsd: number;
@@ -85,7 +88,8 @@ function loadLogicalModel(name: string): ModelRoutingConfig | undefined {
 }
 
 function routeMatches(route: RouteConfig, input: PricingLookupInput): boolean {
-  if (input.resolvedProvider !== undefined && route.provider !== input.resolvedProvider) return false;
+  if (input.resolvedProvider !== undefined && route.provider !== input.resolvedProvider)
+    return false;
   if (input.resolvedModel !== undefined && route.model !== input.resolvedModel) return false;
   if (
     input.apiKeyEnvVar !== undefined &&

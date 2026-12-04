@@ -21,20 +21,14 @@ import {
 } from "../../format/response-store.ts";
 import { createLogger } from "../../observability/logger.ts";
 import { FallbackRouter } from "../../routing/fallback.ts";
-import {
-  AccessDeniedError,
-  assertCanUseLogicalModel,
-} from "../../policy/access-control.ts";
+import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
 import { isAuthConfigured, verifyApiKeyString } from "../auth.ts";
 import {
   authenticateApiKey,
   adminKeyPrincipal,
   noAuthPrincipal,
 } from "../../storage/identity-store.ts";
-import {
-  recordRequestFinish,
-  recordRequestStart,
-} from "../request-log.ts";
+import { recordRequestFinish, recordRequestStart } from "../request-log.ts";
 import {
   currentEmitter,
   emit,
@@ -83,7 +77,12 @@ function resetTimeout(ws: ServerWebSocket<WsData>): void {
   if (state.timeout !== undefined) clearTimeout(state.timeout);
   state.timeout = setTimeout(() => {
     try {
-      ws.send(JSON.stringify({ type: "error", error: { message: "Connection timeout after 60 minutes" } }));
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          error: { message: "Connection timeout after 60 minutes" },
+        }),
+      );
       ws.close(4001, "Connection timeout");
     } catch {
       // already closed
@@ -145,7 +144,10 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
 
   let msg: Record<string, unknown>;
   try {
-    msg = JSON.parse(typeof raw === "string" ? raw : Buffer.from(raw).toString("utf8")) as Record<string, unknown>;
+    msg = JSON.parse(typeof raw === "string" ? raw : Buffer.from(raw).toString("utf8")) as Record<
+      string,
+      unknown
+    >;
   } catch {
     ws.send(JSON.stringify({ type: "error", error: { message: "Invalid JSON" } }));
     return;
@@ -155,7 +157,15 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
 
   if (type === "response.create") {
     if (state.inflight) {
-      ws.send(JSON.stringify({ type: "error", error: { message: "A response is already in progress; wait for completion before sending another." } }));
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          error: {
+            message:
+              "A response is already in progress; wait for completion before sending another.",
+          },
+        }),
+      );
       return;
     }
     state.inflight = true;
@@ -222,7 +232,12 @@ async function handleWsResponseCreateNative(
   const requestId = `ws_${randomUUID()}`;
   const parsed = OpenAIResponsesRequest.safeParse(msg);
   if (!parsed.success) {
-    ws.send(JSON.stringify({ type: "error", error: { message: `Invalid request: ${parsed.error.message}` } }));
+    ws.send(
+      JSON.stringify({
+        type: "error",
+        error: { message: `Invalid request: ${parsed.error.message}` },
+      }),
+    );
     return;
   }
   if (state.principal === undefined) {
@@ -234,14 +249,18 @@ async function handleWsResponseCreateNative(
   const storeEnabled = rawRequest["store"] !== false;
   const effectiveRequest = { ...rawRequest };
   delete effectiveRequest["type"];
-  const previousId = typeof rawRequest["previous_response_id"] === "string"
-    ? rawRequest["previous_response_id"]
-    : undefined;
+  const previousId =
+    typeof rawRequest["previous_response_id"] === "string"
+      ? rawRequest["previous_response_id"]
+      : undefined;
   if (previousId !== undefined) {
     let previousMessages: Array<Record<string, unknown>> | undefined;
     if (state.previousResponseId === previousId) previousMessages = state.previousMessages;
     if (previousMessages === undefined) {
-      previousMessages = getGlobalResponseStore().get(previousId, ownerId(state.principal))?.messages;
+      previousMessages = getGlobalResponseStore().get(
+        previousId,
+        ownerId(state.principal),
+      )?.messages;
     }
     if (previousMessages === undefined) {
       ws.send(JSON.stringify({ type: "error", ...previousResponseNotFoundError(previousId) }));
@@ -249,9 +268,10 @@ async function handleWsResponseCreateNative(
     }
     const currentInput = rawRequest["input"];
     const history = previousMessages;
-    effectiveRequest["input"] = currentInput === undefined
-      ? history
-      : [...history, ...(Array.isArray(currentInput) ? currentInput : [currentInput])];
+    effectiveRequest["input"] =
+      currentInput === undefined
+        ? history
+        : [...history, ...(Array.isArray(currentInput) ? currentInput : [currentInput])];
     delete effectiveRequest["previous_response_id"];
   }
 
@@ -264,11 +284,21 @@ async function handleWsResponseCreateNative(
     assertCanUseLogicalModel(state.principal, model);
     const modelConfig = modelConfigLoader.loadConfig(model);
     if (modelConfig.fusion?.enabled === true) {
-      ws.send(JSON.stringify({ type: "error", error: { message: "Fusion is not supported over Responses WebSocket" } }));
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          error: { message: "Fusion is not supported over Responses WebSocket" },
+        }),
+      );
       return;
     }
   } catch (err) {
-    if (err instanceof AccessDeniedError || err instanceof ConfigNotFoundError || err instanceof ConfigParseError || err instanceof ConfigValidationError) {
+    if (
+      err instanceof AccessDeniedError ||
+      err instanceof ConfigNotFoundError ||
+      err instanceof ConfigParseError ||
+      err instanceof ConfigValidationError
+    ) {
       ws.send(JSON.stringify({ type: "error", error: { message: `Model '${model}' not found` } }));
       return;
     }
@@ -277,14 +307,16 @@ async function handleWsResponseCreateNative(
 
   const limitDecision = reserveRequest(state.principal, 0, requestId);
   if (!limitDecision.allowed) {
-    ws.send(JSON.stringify({
-      type: "error",
-      error: {
-        message: limitDecision.reason ?? "Rate limit exceeded",
-        type: "rate_limit_exceeded",
-        limit_type: limitDecision.limitType,
-      },
-    }));
+    ws.send(
+      JSON.stringify({
+        type: "error",
+        error: {
+          message: limitDecision.reason ?? "Rate limit exceeded",
+          type: "rate_limit_exceeded",
+          limit_type: limitDecision.limitType,
+        },
+      }),
+    );
     return;
   }
 
@@ -310,7 +342,15 @@ async function handleWsResponseCreateNative(
       principalRole: state.principal?.role,
       ownerBypass: state.principal?.ownerBypass,
     });
-    emit({ type: "request.started", at: nowIso(), protocol: "responses", endpoint: "/v1/responses", model, stream: true, enforceEnabled: false });
+    emit({
+      type: "request.started",
+      at: nowIso(),
+      protocol: "responses",
+      endpoint: "/v1/responses",
+      model,
+      stream: true,
+      enforceEnabled: false,
+    });
 
     let completed: Record<string, unknown> | undefined;
     let responseStatus = 200;
@@ -385,14 +425,18 @@ async function handleWsResponseCreateNative(
       }
       if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
         const chatRequest = responsesRequestToChat(effectiveRequest);
-        const messages = (chatRequest["messages"] as Array<Record<string, unknown>> | undefined) ?? [];
+        const messages =
+          (chatRequest["messages"] as Array<Record<string, unknown>> | undefined) ?? [];
         const text = extractResponsesOutputText(completed);
         const storedMessages = [...messages, { role: "assistant", content: text || null }];
         getGlobalResponseStore().set({
           id: completed["id"] as string,
           ownerId: ownerId(state.principal),
           model,
-          createdAt: typeof completed["created_at"] === "number" ? completed["created_at"] : Math.floor(Date.now() / 1000),
+          createdAt:
+            typeof completed["created_at"] === "number"
+              ? completed["created_at"]
+              : Math.floor(Date.now() / 1000),
           status: typeof completed["status"] === "string" ? completed["status"] : "completed",
           messages: storedMessages,
           inputItems: responsesInputItemsForStorage(requestDict, completed),

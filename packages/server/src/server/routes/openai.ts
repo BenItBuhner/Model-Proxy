@@ -32,18 +32,11 @@ import {
   previousResponseNotFoundError,
 } from "../../format/response-store.ts";
 import { createLogger } from "../../observability/logger.ts";
-import {
-  emit,
-  nowIso,
-  runWithRequestContext,
-} from "../../observability/request-context.ts";
+import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
 import { StreamUsageTracker } from "../../observability/stream-usage.ts";
 import { reserveRequest } from "../../storage/limit-store.ts";
 import { RouteExecutionError } from "../../providers/errors.ts";
-import {
-  EnforceRouter,
-  EnforceValidationError,
-} from "../../routing/enforce/index.ts";
+import { EnforceRouter, EnforceValidationError } from "../../routing/enforce/index.ts";
 import {
   buildLogicalModelListEntry,
   buildOpenAIModelListEntry,
@@ -105,7 +98,9 @@ export async function respondNonStreamWithKeepalive(
   const pending = work();
   if (!enabled) return pending;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const early = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), intervalMs); });
+  const early = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), intervalMs);
+  });
   const first = await Promise.race([pending, early]);
   clearTimeout(timer);
   if (first) return first;
@@ -117,10 +112,18 @@ export async function respondNonStreamWithKeepalive(
     start(ctrl) {
       const put = (chunk: string): boolean => {
         if (closed) return false;
-        try { ctrl.enqueue(enc.encode(chunk)); return true; } catch { closed = true; return false; }
+        try {
+          ctrl.enqueue(enc.encode(chunk));
+          return true;
+        } catch {
+          closed = true;
+          return false;
+        }
       };
       put(" ");
-      drip = setInterval(() => { if (!put(" ")) clearInterval(drip); }, intervalMs);
+      drip = setInterval(() => {
+        if (!put(" ")) clearInterval(drip);
+      }, intervalMs);
       pending
         .then(async (res) => {
           const text = await res.text();
@@ -129,26 +132,55 @@ export async function respondNonStreamWithKeepalive(
               try {
                 const body = JSON.parse(text) as Record<string, unknown>;
                 const e = body["error"];
-                if (e && typeof e === "object" && !("status" in e)) (e as Record<string, unknown>)["status"] = res.status;
+                if (e && typeof e === "object" && !("status" in e))
+                  (e as Record<string, unknown>)["status"] = res.status;
                 put(JSON.stringify(body));
                 return;
-              } catch { /* fall through */ }
+              } catch {
+                /* fall through */
+              }
             }
             put(text);
           } else {
-            put(JSON.stringify(formatOpenAIError(res.status || 502, text.slice(0, 500) || "upstream error", "api_error")));
+            put(
+              JSON.stringify(
+                formatOpenAIError(
+                  res.status || 502,
+                  text.slice(0, 500) || "upstream error",
+                  "api_error",
+                ),
+              ),
+            );
           }
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
-          put(JSON.stringify(formatOpenAIError(500, `Error processing request: ${message}`, "internal_server_error")));
+          put(
+            JSON.stringify(
+              formatOpenAIError(
+                500,
+                `Error processing request: ${message}`,
+                "internal_server_error",
+              ),
+            ),
+          );
         })
         .finally(() => {
           clearInterval(drip);
-          if (!closed) { closed = true; try { ctrl.close(); } catch { /* client gone */ } }
+          if (!closed) {
+            closed = true;
+            try {
+              ctrl.close();
+            } catch {
+              /* client gone */
+            }
+          }
         });
     },
-    cancel() { closed = true; clearInterval(drip); },
+    cancel() {
+      closed = true;
+      clearInterval(drip);
+    },
   });
   return new Response(stream, {
     status: 200,
@@ -185,10 +217,17 @@ function routingErrorStatus(err: RoutingError): {
 function resolveRoutingErrorResponse(
   err: RoutingError,
   model: string,
-): { status: ContentfulStatusCode; type: string; message: string; code: string | undefined; retryAfterSeconds?: number } {
+): {
+  status: ContentfulStatusCode;
+  type: string;
+  message: string;
+  code: string | undefined;
+  retryAfterSeconds?: number;
+} {
   const dominant = err.dominantError();
   if (dominant !== undefined) {
-    const retryAfterSeconds = dominant.status === 429 ? (dominant.retryAfterSeconds ?? 30) : undefined;
+    const retryAfterSeconds =
+      dominant.status === 429 ? (dominant.retryAfterSeconds ?? 30) : undefined;
     return {
       status: dominant.status as ContentfulStatusCode,
       type: STATUS_TYPE_MAP[dominant.status] ?? "api_error",
@@ -294,7 +333,6 @@ const STATUS_TYPE_MAP: Record<number, string> = {
   504: "gateway_timeout",
 };
 
-
 /**
  * Build the full chat-message array that should be stored for a response:
  * the chat body messages plus the assistant response message(s).
@@ -364,20 +402,32 @@ function responsesResponseToChatResponse(
   return {
     id: typeof normalized["id"] === "string" ? normalized["id"] : `chatcmpl_${crypto.randomUUID()}`,
     object: "chat.completion",
-    created: typeof normalized["created_at"] === "number" ? normalized["created_at"] : Math.floor(Date.now() / 1000),
+    created:
+      typeof normalized["created_at"] === "number"
+        ? normalized["created_at"]
+        : Math.floor(Date.now() / 1000),
     model: normalized["model"],
-    choices: [{
-      index: 0,
-      message,
-      finish_reason: normalized["status"] === "incomplete" ? "length" : toolCalls.length > 0 ? "tool_calls" : "stop",
-    }],
-    ...(typeof usage === "object" && usage !== null ? {
-      usage: {
-        prompt_tokens: (usage as Record<string, unknown>)["input_tokens"] ?? 0,
-        completion_tokens: (usage as Record<string, unknown>)["output_tokens"] ?? 0,
-        total_tokens: (usage as Record<string, unknown>)["total_tokens"] ?? 0,
+    choices: [
+      {
+        index: 0,
+        message,
+        finish_reason:
+          normalized["status"] === "incomplete"
+            ? "length"
+            : toolCalls.length > 0
+              ? "tool_calls"
+              : "stop",
       },
-    } : {}),
+    ],
+    ...(typeof usage === "object" && usage !== null
+      ? {
+          usage: {
+            prompt_tokens: (usage as Record<string, unknown>)["input_tokens"] ?? 0,
+            completion_tokens: (usage as Record<string, unknown>)["output_tokens"] ?? 0,
+            total_tokens: (usage as Record<string, unknown>)["total_tokens"] ?? 0,
+          },
+        }
+      : {}),
   };
 }
 
@@ -459,20 +509,14 @@ export function createOpenAIRoutes(): Hono {
             name,
             err: String(err),
           });
-          return buildOpenAIModelListEntry(
-            name,
-            SYSTEM_DEFAULT_CONTEXT_WINDOW,
-            "unknown",
-          );
+          return buildOpenAIModelListEntry(name, SYSTEM_DEFAULT_CONTEXT_WINDOW, "unknown");
         }
       }),
     );
     return c.json({ object: "list", data });
   });
 
-  app.post("/v1/chat/completions", async (c) =>
-    handleChatCompletions(c, "/v1/chat/completions"),
-  );
+  app.post("/v1/chat/completions", async (c) => handleChatCompletions(c, "/v1/chat/completions"));
 
   app.post("/v1/chat/completions/stream", async (c) =>
     handleChatCompletions(c, "/v1/chat/completions/stream", { forceStream: true }),
@@ -516,15 +560,19 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
   }
   const parsed = OpenAIResponsesRequest.safeParse(body);
   if (!parsed.success) {
-    return c.json(formatOpenAIError(400, `Invalid request: ${parsed.error.message}`, "invalid_request_error"), 400);
+    return c.json(
+      formatOpenAIError(400, `Invalid request: ${parsed.error.message}`, "invalid_request_error"),
+      400,
+    );
   }
 
   const inputRequest = parsed.data as Record<string, unknown>;
   const storeEnabled = inputRequest["store"] !== false;
   const effectiveRequest = { ...inputRequest };
-  const previousId = typeof inputRequest["previous_response_id"] === "string"
-    ? inputRequest["previous_response_id"]
-    : undefined;
+  const previousId =
+    typeof inputRequest["previous_response_id"] === "string"
+      ? inputRequest["previous_response_id"]
+      : undefined;
   if (previousId !== undefined) {
     const previous = getGlobalResponseStore().get(previousId, responseOwnerId(p));
     if (previous === undefined) {
@@ -536,7 +584,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     const currentInput = inputRequest["input"];
     if (currentInput !== undefined) {
       const history = Array.isArray(effectiveRequest["input"])
-        ? [...effectiveRequest["input"] as unknown[]]
+        ? [...(effectiveRequest["input"] as unknown[])]
         : [effectiveRequest["input"]];
       const additions = Array.isArray(currentInput) ? currentInput : [currentInput];
       effectiveRequest["input"] = [...history, ...additions];
@@ -554,7 +602,10 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     assertCanUseLogicalModel(p, model);
   } catch (err) {
     if (err instanceof AccessDeniedError) {
-      return c.json(formatOpenAIError(404, `Model '${model}' not found`, "invalid_request_error"), 404);
+      return c.json(
+        formatOpenAIError(404, `Model '${model}' not found`, "invalid_request_error"),
+        404,
+      );
     }
     throw err;
   }
@@ -562,8 +613,19 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
   try {
     modelConfig = modelConfigLoader.loadConfig(model);
   } catch (err) {
-    if (err instanceof ConfigNotFoundError || err instanceof ConfigParseError || err instanceof ConfigValidationError) {
-      return c.json(formatOpenAIError(400, `Model '${model}' not found in routing configuration`, "invalid_request_error"), 400);
+    if (
+      err instanceof ConfigNotFoundError ||
+      err instanceof ConfigParseError ||
+      err instanceof ConfigValidationError
+    ) {
+      return c.json(
+        formatOpenAIError(
+          400,
+          `Model '${model}' not found in routing configuration`,
+          "invalid_request_error",
+        ),
+        400,
+      );
     }
     throw err;
   }
@@ -579,20 +641,31 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
   });
   if (requestDict["background"] === true && !hasNativeResponsesRoute) {
     return c.json(
-      formatOpenAIError(400, "background Responses are only supported by native Responses routes", "invalid_request_error"),
+      formatOpenAIError(
+        400,
+        "background Responses are only supported by native Responses routes",
+        "invalid_request_error",
+      ),
       400,
     );
   }
   if (requestDict["conversation"] !== undefined && !hasNativeResponsesRoute) {
     return c.json(
-      formatOpenAIError(400, "conversation state is only supported by native Responses routes", "invalid_request_error"),
+      formatOpenAIError(
+        400,
+        "conversation state is only supported by native Responses routes",
+        "invalid_request_error",
+      ),
       400,
     );
   }
 
   const limitDecision = reserveRequest(p, 0, requestId);
   if (!limitDecision.allowed) {
-    return c.json(formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
+    return c.json(
+      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
   }
 
   if (modelConfig.fusion?.enabled === true) {
@@ -659,7 +732,11 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
           for await (const chunk of generator) {
             foldResponsesSseChunk(aggregate, chunk);
             if (!safeEnqueue(chunk)) break;
-            recordRequestProgress({ requestId, streamBytes: Buffer.byteLength(chunk, "utf8"), streamChunkCount: 1 });
+            recordRequestProgress({
+              requestId,
+              streamBytes: Buffer.byteLength(chunk, "utf8"),
+              streamChunkCount: 1,
+            });
           }
           if (aggregate.terminal !== undefined) {
             completed = finalizeAggregatedResponses(aggregate);
@@ -671,9 +748,15 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
               id: completed["id"] as string,
               ownerId: responseOwnerId(p),
               model,
-              createdAt: typeof completed["created_at"] === "number" ? completed["created_at"] : Math.floor(Date.now() / 1000),
+              createdAt:
+                typeof completed["created_at"] === "number"
+                  ? completed["created_at"]
+                  : Math.floor(Date.now() / 1000),
               status: typeof completed["status"] === "string" ? completed["status"] : "completed",
-              messages: buildStoredMessages((chatRequest["messages"] as Array<Record<string, unknown>>) ?? [], chatResponse),
+              messages: buildStoredMessages(
+                (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+                chatResponse,
+              ),
               inputItems: responsesInputItemsForStorage(requestDict, completed),
               response: completed,
               store: true,
@@ -700,8 +783,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
           const status =
             resolved?.status ??
             (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
-          const message =
-            resolved?.message ?? (err instanceof Error ? err.message : String(err));
+          const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
           safeEnqueue(
             `event: error\ndata: ${JSON.stringify({ type: "error", error: { message, ...(resolved?.type !== undefined ? { type: resolved.type } : {}), ...(resolved?.code !== undefined ? { code: resolved.code } : {}) } })}\n\n`,
           );
@@ -711,8 +793,21 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
             // stream already errored/cancelled
           }
           const totalMs = Math.round(performance.now() - started);
-          recordRequestFinish({ requestId, responseStatus: status, responseTimeMs: totalMs, errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
-          emit({ type: "request.finished", at: nowIso(), status, totalMs, errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
+          recordRequestFinish({
+            requestId,
+            responseStatus: status,
+            responseTimeMs: totalMs,
+            errorMessage: message,
+            errorType: err instanceof Error ? err.name : "Unknown",
+          });
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status,
+            totalMs,
+            errorMessage: message,
+            errorType: err instanceof Error ? err.name : "Unknown",
+          });
         }
       },
     });
@@ -743,40 +838,73 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
         id: response["id"] as string,
         ownerId: responseOwnerId(p),
         model,
-        createdAt: typeof response["created_at"] === "number" ? response["created_at"] : Math.floor(Date.now() / 1000),
+        createdAt:
+          typeof response["created_at"] === "number"
+            ? response["created_at"]
+            : Math.floor(Date.now() / 1000),
         status: typeof response["status"] === "string" ? response["status"] : "completed",
-        messages: buildStoredMessages((chatRequest["messages"] as Array<Record<string, unknown>>) ?? [], chatResponse),
+        messages: buildStoredMessages(
+          (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+          chatResponse,
+        ),
         inputItems: responsesInputItemsForStorage(requestDict, response),
         response,
         store: true,
       });
     }
-    const usage = typeof response["usage"] === "object" && response["usage"] !== null ? response["usage"] as Record<string, unknown> : {};
+    const usage =
+      typeof response["usage"] === "object" && response["usage"] !== null
+        ? (response["usage"] as Record<string, unknown>)
+        : {};
     recordRequestFinish({
       requestId,
       responseStatus: 200,
       responseTimeMs: Math.round(performance.now() - started),
       responseBody: response,
       promptTokens: typeof usage["input_tokens"] === "number" ? usage["input_tokens"] : undefined,
-      completionTokens: typeof usage["output_tokens"] === "number" ? usage["output_tokens"] : undefined,
+      completionTokens:
+        typeof usage["output_tokens"] === "number" ? usage["output_tokens"] : undefined,
       totalTokens: typeof usage["total_tokens"] === "number" ? usage["total_tokens"] : undefined,
     });
     const normalized = normalizeResponsesResponse(response);
-    emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: Math.round(performance.now() - started) });
+    emit({
+      type: "request.finished",
+      at: nowIso(),
+      status: 200,
+      totalMs: Math.round(performance.now() - started),
+    });
     return c.json(normalized);
   } catch (err) {
     const resolved =
       err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
     const status =
-      resolved?.status ??
-      (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
+      resolved?.status ?? (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
     const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
     const type = resolved?.type ?? (status >= 500 ? "api_error" : "invalid_request_error");
     const raHeaders: Record<string, string> =
-      resolved?.retryAfterSeconds !== undefined ? { "Retry-After": String(resolved.retryAfterSeconds) } : {};
-    recordRequestFinish({ requestId, responseStatus: status, responseTimeMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
-    emit({ type: "request.finished", at: nowIso(), status, totalMs: Math.round(performance.now() - started), errorMessage: message, errorType: err instanceof Error ? err.name : "Unknown" });
-    return c.json(formatOpenAIError(status, message, type, resolved?.code), status as ContentfulStatusCode, raHeaders);
+      resolved?.retryAfterSeconds !== undefined
+        ? { "Retry-After": String(resolved.retryAfterSeconds) }
+        : {};
+    recordRequestFinish({
+      requestId,
+      responseStatus: status,
+      responseTimeMs: Math.round(performance.now() - started),
+      errorMessage: message,
+      errorType: err instanceof Error ? err.name : "Unknown",
+    });
+    emit({
+      type: "request.finished",
+      at: nowIso(),
+      status,
+      totalMs: Math.round(performance.now() - started),
+      errorMessage: message,
+      errorType: err instanceof Error ? err.name : "Unknown",
+    });
+    return c.json(
+      formatOpenAIError(status, message, type, resolved?.code),
+      status as ContentfulStatusCode,
+      raHeaders,
+    );
   }
 }
 
@@ -801,16 +929,19 @@ async function handleResponsesFusion(
   );
   if (!isStream || fusionResponse.body === null) {
     if (isStream) return fusionResponse;
-    const body = await fusionResponse.json() as Record<string, unknown>;
-    if (!Array.isArray(body["choices"])) return c.json(body, fusionResponse.status as ContentfulStatusCode);
+    const body = (await fusionResponse.json()) as Record<string, unknown>;
+    if (!Array.isArray(body["choices"]))
+      return c.json(body, fusionResponse.status as ContentfulStatusCode);
     const response = chatResponseToResponses(body, {
       model,
-      metadata: typeof requestData["metadata"] === "object" && requestData["metadata"] !== null
-        ? requestData["metadata"] as Record<string, unknown>
-        : undefined,
-      parallelToolCalls: typeof requestData["parallel_tool_calls"] === "boolean"
-        ? requestData["parallel_tool_calls"]
-        : undefined,
+      metadata:
+        typeof requestData["metadata"] === "object" && requestData["metadata"] !== null
+          ? (requestData["metadata"] as Record<string, unknown>)
+          : undefined,
+      parallelToolCalls:
+        typeof requestData["parallel_tool_calls"] === "boolean"
+          ? requestData["parallel_tool_calls"]
+          : undefined,
       requestTools: Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
     });
     if (requestData["store"] !== false && typeof response["id"] === "string") {
@@ -818,9 +949,15 @@ async function handleResponsesFusion(
         id: response["id"] as string,
         ownerId: responseOwnerId(principal(c)),
         model,
-        createdAt: typeof response["created_at"] === "number" ? response["created_at"] : Math.floor(Date.now() / 1000),
+        createdAt:
+          typeof response["created_at"] === "number"
+            ? response["created_at"]
+            : Math.floor(Date.now() / 1000),
         status: typeof response["status"] === "string" ? response["status"] : "completed",
-        messages: buildStoredMessages((chatRequest["messages"] as Array<Record<string, unknown>>) ?? [], body),
+        messages: buildStoredMessages(
+          (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+          body,
+        ),
         inputItems: responsesInputItemsForStorage(requestData, response),
         response,
         store: true,
@@ -884,9 +1021,15 @@ async function handleResponsesFusion(
             id: response["id"] as string,
             ownerId: responseOwnerId(principal(c)),
             model,
-            createdAt: typeof response["created_at"] === "number" ? response["created_at"] : Math.floor(Date.now() / 1000),
+            createdAt:
+              typeof response["created_at"] === "number"
+                ? response["created_at"]
+                : Math.floor(Date.now() / 1000),
             status: typeof response["status"] === "string" ? response["status"] : "completed",
-            messages: buildStoredMessages((chatRequest["messages"] as Array<Record<string, unknown>>) ?? [], responsesStreamStateToChatResponse(state)),
+            messages: buildStoredMessages(
+              (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+              responsesStreamStateToChatResponse(state),
+            ),
             inputItems: responsesInputItemsForStorage(requestData, response),
             response,
             store: true,
@@ -899,7 +1042,9 @@ async function handleResponsesFusion(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        safeEnqueue(`event: error\ndata: ${JSON.stringify({ type: "error", error: { message } })}\n\n`);
+        safeEnqueue(
+          `event: error\ndata: ${JSON.stringify({ type: "error", error: { message } })}\n\n`,
+        );
         try {
           controller.close();
         } catch {
@@ -928,7 +1073,6 @@ async function handleResponsesFusion(
     },
   });
 }
-
 
 /** Normalize inbound chat tools[] so validation and upstream calls see function tools. */
 function normalizeChatToolsForParse(tools: unknown[]): unknown[] {
@@ -979,10 +1123,7 @@ async function handleChatCompletions(
   try {
     body = await c.req.json();
   } catch {
-    return c.json(
-      formatOpenAIError(400, "Invalid JSON body", "invalid_request_error"),
-      400,
-    );
+    return c.json(formatOpenAIError(400, "Invalid JSON body", "invalid_request_error"), 400);
   }
 
   // Normalize tools[] before Zod: OpenCode may send Responses `custom` tools
@@ -999,11 +1140,7 @@ async function handleChatCompletions(
   const parsed = OpenAIChatCompletionRequest.safeParse(body);
   if (!parsed.success) {
     return c.json(
-      formatOpenAIError(
-        400,
-        `Invalid request: ${parsed.error.message}`,
-        "invalid_request_error",
-      ),
+      formatOpenAIError(400, `Invalid request: ${parsed.error.message}`, "invalid_request_error"),
       400,
     );
   }
@@ -1029,7 +1166,11 @@ async function handleChatCompletions(
   try {
     modelConfig = modelConfigLoader.loadConfig(request.model);
   } catch (err) {
-    if (err instanceof ConfigNotFoundError || err instanceof ConfigParseError || err instanceof ConfigValidationError) {
+    if (
+      err instanceof ConfigNotFoundError ||
+      err instanceof ConfigParseError ||
+      err instanceof ConfigValidationError
+    ) {
       const available = modelConfigLoader.getAvailableModels().join(", ") || "(none)";
       return c.json(
         formatOpenAIError(
@@ -1053,7 +1194,9 @@ async function handleChatCompletions(
 
   // ── Fusion dispatch ───────────────────────────────────────────────
   if (modelConfig.fusion?.enabled === true) {
-    return runWithRequestContext(requestId, () => handleFusionRequest(c, requestDict, request.model, modelConfig, isStream, endpointPath));
+    return runWithRequestContext(requestId, () =>
+      handleFusionRequest(c, requestDict, request.model, modelConfig, isStream, endpointPath),
+    );
   }
 
   const fallback = new FallbackRouter({ principal: p });
@@ -1216,7 +1359,9 @@ async function handleChatCompletions(
               });
             } catch (err) {
               const resolved =
-                err instanceof RoutingError ? resolveRoutingErrorResponse(err, request.model) : undefined;
+                err instanceof RoutingError
+                  ? resolveRoutingErrorResponse(err, request.model)
+                  : undefined;
               const status = resolved?.status ?? 500;
               const type = resolved?.type ?? "internal_server_error";
               const message =
@@ -1285,155 +1430,165 @@ async function handleChatCompletions(
     });
   }
 
-  const nonStreamWork = (): Promise<Response> => runWithRequestContext(requestId, async (): Promise<Response> => {
-    emit({
-      type: "request.started",
-      at: nowIso(),
-      protocol: "openai",
-      endpoint: endpointPath,
-      model: request.model,
-      stream: false,
-      enforceEnabled: enforceConfig.enabled,
-    });
-    try {
-      const response = enforceConfig.enabled
-        ? await enforce.call({
-            logicalModel: request.model,
-            requestData: requestDict,
-            targetProtocol: "openai",
-            overrides,
-            extraHeaders,
-            onRouteSelected,
-            ...(p !== undefined ? { principal: p } : {}),
-            ...(signal !== undefined ? { signal } : {}),
-          })
-        : await fallback.callWithFallback({
-            logicalModel: request.model,
-            requestData: requestDict,
-            targetProtocol: "openai",
-            extraHeaders,
-            onRouteSelected,
-            ...(p !== undefined ? { principal: p } : {}),
-            ...(signal !== undefined ? { signal } : {}),
+  const nonStreamWork = (): Promise<Response> =>
+    runWithRequestContext(requestId, async (): Promise<Response> => {
+      emit({
+        type: "request.started",
+        at: nowIso(),
+        protocol: "openai",
+        endpoint: endpointPath,
+        model: request.model,
+        stream: false,
+        enforceEnabled: enforceConfig.enabled,
+      });
+      try {
+        const response = enforceConfig.enabled
+          ? await enforce.call({
+              logicalModel: request.model,
+              requestData: requestDict,
+              targetProtocol: "openai",
+              overrides,
+              extraHeaders,
+              onRouteSelected,
+              ...(p !== undefined ? { principal: p } : {}),
+              ...(signal !== undefined ? { signal } : {}),
+            })
+          : await fallback.callWithFallback({
+              logicalModel: request.model,
+              requestData: requestDict,
+              targetProtocol: "openai",
+              extraHeaders,
+              onRouteSelected,
+              ...(p !== undefined ? { principal: p } : {}),
+              ...(signal !== undefined ? { signal } : {}),
+            });
+        for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
+        // Preserve the client-visible model name.
+        const responseObj: Record<string, unknown> = { ...response, model: request.model };
+
+        const usage = responseObj["usage"];
+        const usageObj =
+          typeof usage === "object" && usage !== null ? (usage as Record<string, unknown>) : {};
+        const totalMs = Math.round(performance.now() - startedAt);
+        const finish: Parameters<typeof recordRequestFinish>[0] = {
+          requestId,
+          responseStatus: 200,
+          responseTimeMs: totalMs,
+          responseBody: responseObj,
+        };
+        const prompt = usageObj["prompt_tokens"];
+        const completion = usageObj["completion_tokens"];
+        const total = usageObj["total_tokens"];
+        if (typeof prompt === "number") finish.promptTokens = prompt;
+        if (typeof completion === "number") finish.completionTokens = completion;
+        if (typeof total === "number") finish.totalTokens = total;
+        recordRequestFinish(finish);
+        emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
+
+        return c.json(responseObj);
+      } catch (err) {
+        const totalMs = Math.round(performance.now() - startedAt);
+        if (err instanceof RoutingError) {
+          const { status, type, message, code, retryAfterSeconds } = resolveRoutingErrorResponse(
+            err,
+            request.model,
+          );
+          recordRequestFinish({
+            requestId,
+            responseStatus: status,
+            responseTimeMs: totalMs,
+            errorMessage: message,
+            errorType: err.name,
+            responseBody: formatOpenAIError(status, message, type, code),
           });
-      for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
-      // Preserve the client-visible model name.
-      const responseObj: Record<string, unknown> = { ...response, model: request.model };
-
-      const usage = responseObj["usage"];
-      const usageObj =
-        typeof usage === "object" && usage !== null
-          ? (usage as Record<string, unknown>)
-          : {};
-      const totalMs = Math.round(performance.now() - startedAt);
-      const finish: Parameters<typeof recordRequestFinish>[0] = {
-        requestId,
-        responseStatus: 200,
-        responseTimeMs: totalMs,
-        responseBody: responseObj,
-      };
-      const prompt = usageObj["prompt_tokens"];
-      const completion = usageObj["completion_tokens"];
-      const total = usageObj["total_tokens"];
-      if (typeof prompt === "number") finish.promptTokens = prompt;
-      if (typeof completion === "number") finish.completionTokens = completion;
-      if (typeof total === "number") finish.totalTokens = total;
-      recordRequestFinish(finish);
-      emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
-
-      return c.json(responseObj);
-    } catch (err) {
-      const totalMs = Math.round(performance.now() - startedAt);
-      if (err instanceof RoutingError) {
-        const { status, type, message, code, retryAfterSeconds } = resolveRoutingErrorResponse(err, request.model);
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status,
+            totalMs,
+            errorType: err.name,
+            errorMessage: message,
+          });
+          return c.json(
+            formatOpenAIError(status, message, type, code),
+            status,
+            retryAfterSeconds !== undefined ? { "Retry-After": String(retryAfterSeconds) } : {},
+          );
+        }
+        if (err instanceof RouteExecutionError) {
+          const status = (err.statusCode ?? 502) as ContentfulStatusCode;
+          recordRequestFinish({
+            requestId,
+            responseStatus: status,
+            responseTimeMs: totalMs,
+            errorMessage: err.message,
+            errorType: err.name,
+            responseBody: formatOpenAIError(status, err.message),
+          });
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status,
+            totalMs,
+            errorType: err.name,
+            errorMessage: err.message,
+          });
+          return c.json(formatOpenAIError(status, err.message), status);
+        }
+        if (err instanceof EnforceValidationError) {
+          const message = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
+          recordRequestFinish({
+            requestId,
+            responseStatus: 502,
+            responseTimeMs: totalMs,
+            errorMessage: message,
+            errorType: err.name,
+            responseBody: formatOpenAIError(502, message, "api_error"),
+          });
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status: 502,
+            totalMs,
+            errorType: err.name,
+            errorMessage: message,
+          });
+          return c.json(formatOpenAIError(502, message, "api_error"), 502);
+        }
+        log.error("unexpected error in chat_completions", { err });
+        const message = err instanceof Error ? err.message : String(err);
+        const errType = err instanceof Error ? err.name : "Unknown";
         recordRequestFinish({
           requestId,
-          responseStatus: status,
+          responseStatus: 500,
           responseTimeMs: totalMs,
           errorMessage: message,
-          errorType: err.name,
-          responseBody: formatOpenAIError(status, message, type, code),
+          errorType: errType,
+          responseBody: formatOpenAIError(
+            500,
+            `Error processing request: ${message}`,
+            "internal_server_error",
+          ),
         });
         emit({
           type: "request.finished",
           at: nowIso(),
-          status,
+          status: 500,
           totalMs,
-          errorType: err.name,
+          errorType: errType,
           errorMessage: message,
         });
         return c.json(
-          formatOpenAIError(status, message, type, code),
-          status,
-          retryAfterSeconds !== undefined ? { "Retry-After": String(retryAfterSeconds) } : {},
+          formatOpenAIError(500, `Error processing request: ${message}`, "internal_server_error"),
+          500,
         );
       }
-      if (err instanceof RouteExecutionError) {
-        const status = (err.statusCode ?? 502) as ContentfulStatusCode;
-        recordRequestFinish({
-          requestId,
-          responseStatus: status,
-          responseTimeMs: totalMs,
-          errorMessage: err.message,
-          errorType: err.name,
-          responseBody: formatOpenAIError(status, err.message),
-        });
-        emit({
-          type: "request.finished",
-          at: nowIso(),
-          status,
-          totalMs,
-          errorType: err.name,
-          errorMessage: err.message,
-        });
-        return c.json(formatOpenAIError(status, err.message), status);
-      }
-      if (err instanceof EnforceValidationError) {
-        const message = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
-        recordRequestFinish({
-          requestId,
-          responseStatus: 502,
-          responseTimeMs: totalMs,
-          errorMessage: message,
-          errorType: err.name,
-          responseBody: formatOpenAIError(502, message, "api_error"),
-        });
-        emit({
-          type: "request.finished",
-          at: nowIso(),
-          status: 502,
-          totalMs,
-          errorType: err.name,
-          errorMessage: message,
-        });
-        return c.json(formatOpenAIError(502, message, "api_error"), 502);
-      }
-      log.error("unexpected error in chat_completions", { err });
-      const message = err instanceof Error ? err.message : String(err);
-      const errType = err instanceof Error ? err.name : "Unknown";
-      recordRequestFinish({
-        requestId,
-        responseStatus: 500,
-        responseTimeMs: totalMs,
-        errorMessage: message,
-        errorType: errType,
-        responseBody: formatOpenAIError(500, `Error processing request: ${message}`, "internal_server_error"),
-      });
-      emit({
-        type: "request.finished",
-        at: nowIso(),
-        status: 500,
-        totalMs,
-        errorType: errType,
-        errorMessage: message,
-      });
-      return c.json(
-        formatOpenAIError(500, `Error processing request: ${message}`, "internal_server_error"),
-        500,
-      );
-    }
-  });
-  return respondNonStreamWithKeepalive(nonStreamWork, wantsNonStreamKeepalive(modelConfig), ctxHeaders);
+    });
+  return respondNonStreamWithKeepalive(
+    nonStreamWork,
+    wantsNonStreamKeepalive(modelConfig),
+    ctxHeaders,
+  );
 }
 
 // ── Fusion dispatch handler ──────────────────────────────────────────
@@ -1492,163 +1647,167 @@ async function handleFusionRequest(
     enforceEnabled: false,
   });
 
-    // Record the fusion-specific request start without forcing payload storage.
-    recordRequestStart({
-      requestId,
-      endpoint: "/v1/chat/completions",
-      method: "POST",
-      requestedModel: logicalModel,
-      resolvedModel: logicalModel,
+  // Record the fusion-specific request start without forcing payload storage.
+  recordRequestStart({
+    requestId,
+    endpoint: "/v1/chat/completions",
+    method: "POST",
+    requestedModel: logicalModel,
+    resolvedModel: logicalModel,
+    wireProtocol: "openai",
+    isStreaming: isStream,
+    enforceMode: false,
+    requestBody: requestDict,
+    persistCompletions,
+    userId: p?.userId,
+    apiKeyId: p?.apiKeyId,
+    principalRole: p?.role,
+    ownerBypass: p?.ownerBypass,
+  });
+
+  if (isStream) {
+    return handleFusionStream(c, fusionRouter, fusionCtx, requestId);
+  }
+
+  // Non-streaming path
+  try {
+    const startedAt = c.get("startedAt") as number;
+    const result = await fusionRouter.route(fusionCtx);
+    const responseTimeMs = Math.round(performance.now() - startedAt);
+
+    // Emit route events from the fusion result — field names must match server-side RequestEvent type
+    emit({
+      type: "route.attempted",
+      at: nowIso(),
+      attempt: 1,
+      provider: "fusion",
+      model: result.fusedByModelRouting || logicalModel,
       wireProtocol: "openai",
-      isStreaming: isStream,
-      enforceMode: false,
-      requestBody: requestDict,
-      persistCompletions,
-      userId: p?.userId,
-      apiKeyId: p?.apiKeyId,
-      principalRole: p?.role,
-      ownerBypass: p?.ownerBypass,
+      isFallback: false,
+      keyHint: "fusion",
+    });
+    emit({
+      type: "route.succeeded",
+      at: nowIso(),
+      attempt: 1,
+      provider: "fusion",
+      model: result.fusedByModelRouting || logicalModel,
+      latencyMs: responseTimeMs,
     });
 
-    if (isStream) {
-      return handleFusionStream(c, fusionRouter, fusionCtx, requestId);
+    // Build an OpenAI-compatible response
+    const message: Record<string, unknown> = {
+      role: "assistant",
+    };
+
+    if (result.toolCalls && result.toolCalls.length > 0) {
+      message.content = result.content || null;
+      message.tool_calls = result.toolCalls;
+    } else {
+      message.content = result.content;
+    }
+    if (result.reasoning !== undefined) {
+      message.reasoning = result.reasoning;
+    }
+    if (result.reasoningContent !== undefined) {
+      message.reasoning_content = result.reasoningContent;
     }
 
-    // Non-streaming path
-    try {
-      const startedAt = c.get("startedAt") as number;
-      const result = await fusionRouter.route(fusionCtx);
-      const responseTimeMs = Math.round(performance.now() - startedAt);
+    const openaiResponse: Record<string, unknown> = {
+      id: `chatcmpl-${requestId}`,
+      object: "chat.completion",
+      created: Math.floor(Date.now() / 1000),
+      model: logicalModel,
+      choices: [
+        {
+          index: 0,
+          message,
+          finish_reason: result.finishReason || "stop",
+        },
+      ],
+      // Real upstream usage only; null when the pipeline reported none.
+      usage: result.usage ?? null,
+    };
 
-      // Emit route events from the fusion result — field names must match server-side RequestEvent type
-      emit({
-        type: "route.attempted",
-        at: nowIso(),
-        attempt: 1,
-        provider: "fusion",
-        model: result.fusedByModelRouting || logicalModel,
-        wireProtocol: "openai",
-        isFallback: false,
-        keyHint: "fusion",
-      });
-      emit({
-        type: "route.succeeded",
-        at: nowIso(),
-        attempt: 1,
-        provider: "fusion",
-        model: result.fusedByModelRouting || logicalModel,
-        latencyMs: responseTimeMs,
-      });
-
-      // Build an OpenAI-compatible response
-      const message: Record<string, unknown> = {
-        role: "assistant",
-      };
-
-      if (result.toolCalls && result.toolCalls.length > 0) {
-        message.content = result.content || null;
-        message.tool_calls = result.toolCalls;
-      } else {
-        message.content = result.content;
-      }
-      if (result.reasoning !== undefined) {
-        message.reasoning = result.reasoning;
-      }
-      if (result.reasoningContent !== undefined) {
-        message.reasoning_content = result.reasoningContent;
-      }
-
-      const openaiResponse: Record<string, unknown> = {
-        id: `chatcmpl-${requestId}`,
-        object: "chat.completion",
-        created: Math.floor(Date.now() / 1000),
-        model: logicalModel,
-        choices: [
-          {
-            index: 0,
-            message,
-            finish_reason: result.finishReason || "stop",
-          },
-        ],
-        // Real upstream usage only; null when the pipeline reported none.
-        usage: result.usage ?? null,
-      };
-
-      // Attach the full fusion trace for analytics/observability
-      if (result.fusionTrace) {
-        openaiResponse["fusion_trace"] = result.fusionTrace;
-      }
-
-      // Pass real usage data to recordRequestFinish for proper cost tracking
-      const usage = result.usage;
-      const responseUsage = openaiResponse["usage"] as { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
-      recordRequestFinish({
-        requestId,
-        responseStatus: 200,
-        responseTimeMs,
-        promptTokens: usage?.promptTokens ?? responseUsage?.prompt_tokens,
-        completionTokens: usage?.completionTokens ?? responseUsage?.completion_tokens,
-        totalTokens: usage?.totalTokens ?? responseUsage?.total_tokens,
-        cacheReadTokens: result.cacheHit === true ? (usage?.promptTokens ?? responseUsage?.prompt_tokens ?? 0) : undefined,
-        cachedTokens: result.cacheHit === true ? (usage?.promptTokens ?? responseUsage?.prompt_tokens ?? 0) : undefined,
-        resolvedModel: result.fusedByModelRouting || logicalModel,
-        resolvedProvider: "fusion",
-        responseBody: openaiResponse,
-      });
-
-      // Emit request.finished with fusionTrace for observability page
-      const finishEvent: Record<string, unknown> = {
-        type: "request.finished",
-        at: nowIso(),
-        status: 200,
-        totalMs: responseTimeMs,
-      };
-      if (result.fusionTrace) {
-        finishEvent["fusionTrace"] = result.fusionTrace;
-      }
-      emit(finishEvent as any);
-
-      return c.json(openaiResponse);
-    } catch (err) {
-      const startedAt = c.get("startedAt") as number;
-      const responseTimeMs = Math.round(performance.now() - startedAt);
-      const message = err instanceof Error ? err.message : String(err);
-
-      emit({
-        type: "route.failed",
-        at: nowIso(),
-        attempt: 1,
-        provider: "fusion",
-        model: logicalModel,
-        errorType: "FusionError",
-        message,
-        willFallback: false,
-      });
-
-      recordRequestFinish({
-        requestId,
-        responseStatus: 500,
-        responseTimeMs,
-        errorMessage: message,
-        resolvedModel: logicalModel,
-        resolvedProvider: "fusion",
-        responseBody: formatOpenAIError(500, `Fusion error: ${message}`, "internal_server_error"),
-      });
-
-      emit({
-        type: "request.finished",
-        at: nowIso(),
-        status: 500,
-        totalMs: responseTimeMs,
-        errorType: message,
-      });
-
-      return c.json(
-        formatOpenAIError(500, `Fusion error: ${message}`, "internal_server_error"),
-        500,
-      );
+    // Attach the full fusion trace for analytics/observability
+    if (result.fusionTrace) {
+      openaiResponse["fusion_trace"] = result.fusionTrace;
     }
+
+    // Pass real usage data to recordRequestFinish for proper cost tracking
+    const usage = result.usage;
+    const responseUsage = openaiResponse["usage"] as
+      { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+    recordRequestFinish({
+      requestId,
+      responseStatus: 200,
+      responseTimeMs,
+      promptTokens: usage?.promptTokens ?? responseUsage?.prompt_tokens,
+      completionTokens: usage?.completionTokens ?? responseUsage?.completion_tokens,
+      totalTokens: usage?.totalTokens ?? responseUsage?.total_tokens,
+      cacheReadTokens:
+        result.cacheHit === true
+          ? (usage?.promptTokens ?? responseUsage?.prompt_tokens ?? 0)
+          : undefined,
+      cachedTokens:
+        result.cacheHit === true
+          ? (usage?.promptTokens ?? responseUsage?.prompt_tokens ?? 0)
+          : undefined,
+      resolvedModel: result.fusedByModelRouting || logicalModel,
+      resolvedProvider: "fusion",
+      responseBody: openaiResponse,
+    });
+
+    // Emit request.finished with fusionTrace for observability page
+    const finishEvent: Record<string, unknown> = {
+      type: "request.finished",
+      at: nowIso(),
+      status: 200,
+      totalMs: responseTimeMs,
+    };
+    if (result.fusionTrace) {
+      finishEvent["fusionTrace"] = result.fusionTrace;
+    }
+    emit(finishEvent as any);
+
+    return c.json(openaiResponse);
+  } catch (err) {
+    const startedAt = c.get("startedAt") as number;
+    const responseTimeMs = Math.round(performance.now() - startedAt);
+    const message = err instanceof Error ? err.message : String(err);
+
+    emit({
+      type: "route.failed",
+      at: nowIso(),
+      attempt: 1,
+      provider: "fusion",
+      model: logicalModel,
+      errorType: "FusionError",
+      message,
+      willFallback: false,
+    });
+
+    recordRequestFinish({
+      requestId,
+      responseStatus: 500,
+      responseTimeMs,
+      errorMessage: message,
+      resolvedModel: logicalModel,
+      resolvedProvider: "fusion",
+      responseBody: formatOpenAIError(500, `Fusion error: ${message}`, "internal_server_error"),
+    });
+
+    emit({
+      type: "request.finished",
+      at: nowIso(),
+      status: 500,
+      totalMs: responseTimeMs,
+      errorType: message,
+    });
+
+    return c.json(formatOpenAIError(500, `Fusion error: ${message}`, "internal_server_error"), 500);
   }
+}
 
 /**
  * Handle a streaming fusion request — streams SSE events for reasoning

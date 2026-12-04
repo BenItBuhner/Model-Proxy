@@ -128,9 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
       "[tabindex]:not([tabindex='-1'])",
     ].join(",");
     const focusableElements = (): HTMLElement[] =>
-      dialog === null
-        ? []
-        : Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
+      dialog === null ? [] : Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
     const initialFocus = dialog?.querySelector<HTMLElement>("[data-mobile-nav-initial-focus]");
     (initialFocus ?? focusableElements()[0] ?? dialog)?.focus();
 
@@ -251,9 +249,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
           />
         </aside>
 
-        <main className="flex-1 min-w-0 animate-flicker-in">
-          {children}
-        </main>
+        <main className="flex-1 min-w-0 animate-flicker-in">{children}</main>
       </div>
     </div>
   );
@@ -348,9 +344,7 @@ function ThemeToggle({
 }): React.ReactElement {
   return (
     <div className="space-y-2">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-        theme
-      </div>
+      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">theme</div>
       <div
         className="grid grid-cols-3 gap-1 bg-ink-800 p-1 shadow-edge"
         role="group"
@@ -527,4 +521,3 @@ function SystemStatus({
     </div>
   );
 }
-

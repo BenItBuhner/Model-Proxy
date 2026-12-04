@@ -30,18 +30,21 @@ export function MetricCard({
             title={deltaTitle}
             className={cn(
               "font-mono text-[10px] tracking-[0.08em]",
-              delta > 0.05 ? "text-phosphor-500" : delta < -0.05 ? "text-alert-500" : "text-bone-300",
+              delta > 0.05
+                ? "text-phosphor-500"
+                : delta < -0.05
+                  ? "text-alert-500"
+                  : "text-bone-300",
             )}
           >
-            {delta > 0 ? "▲" : delta < 0 ? "▼" : "•"} {Math.abs(delta) >= 100 ? Math.round(Math.abs(delta)) : Math.abs(delta).toFixed(1)}%
+            {delta > 0 ? "▲" : delta < 0 ? "▼" : "•"}{" "}
+            {Math.abs(delta) >= 100 ? Math.round(Math.abs(delta)) : Math.abs(delta).toFixed(1)}%
           </span>
         ) : tone === "phosphor" ? (
           <StatusDot />
         ) : null}
       </div>
-      <div className="mt-3 font-mono text-[28px] text-bone-900 leading-none">
-        {value}
-      </div>
+      <div className="mt-3 font-mono text-[28px] text-bone-900 leading-none">{value}</div>
       {sublabel !== undefined ? (
         <div className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-bone-500">
           {sublabel}

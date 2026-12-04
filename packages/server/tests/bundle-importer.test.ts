@@ -5,11 +5,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import {
-  applyBundle,
-  parseBundle,
-  previewBundle,
-} from "../src/config/bundle-importer.ts";
+import { applyBundle, parseBundle, previewBundle } from "../src/config/bundle-importer.ts";
 import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
 
@@ -22,8 +18,6 @@ mkdirSync(join(tmpRoot, "providers"), { recursive: true });
 mkdirSync(join(tmpRoot, "models"), { recursive: true });
 
 setPrimaryConfigDirForTests(tmpRoot);
-
-
 
 beforeAll(() => {
   setStorageRootForTests(join(tmpRoot, ".storage"));
@@ -61,32 +55,24 @@ describe("bundle-importer (real python-era fixture)", () => {
     // (add OR overwrite OR unchanged). Some may already exist in the repo's
     // packaged config/ dir, which is expected.
     const providerTotal =
-      diff.providers.add.length +
-      diff.providers.overwrite.length +
-      diff.providers.unchanged.length;
+      diff.providers.add.length + diff.providers.overwrite.length + diff.providers.unchanged.length;
     expect(providerTotal).toBe(bundle.setup.providers.length);
     const modelTotal =
-      diff.models.add.length +
-      diff.models.overwrite.length +
-      diff.models.unchanged.length;
+      diff.models.add.length + diff.models.overwrite.length + diff.models.unchanged.length;
     expect(modelTotal).toBe(bundle.setup.models.length);
     // Environment has no existing file on first run -> everything adds.
     expect(diff.env.add.length).toBe(Object.keys(bundle.setup.environment).length);
     expect(diff.env.overwrite.length).toBe(0);
     // Sample has local-llama ignore/cooldown actions -> at least two normalizations.
     expect(diff.normalizations.length).toBeGreaterThanOrEqual(2);
-    expect(
-      diff.normalizations.some((n) => n.path === "error_handling.401.action"),
-    ).toBe(true);
+    expect(diff.normalizations.some((n) => n.path === "error_handling.401.action")).toBe(true);
   });
 
   test("applyBundle writes every new / changed provider + model + all env keys", () => {
     const bundle = parseBundle(cloneFixture());
     const preview = previewBundle(bundle);
-    const expectedProviders =
-      preview.providers.add.length + preview.providers.overwrite.length;
-    const expectedModels =
-      preview.models.add.length + preview.models.overwrite.length;
+    const expectedProviders = preview.providers.add.length + preview.providers.overwrite.length;
+    const expectedModels = preview.models.add.length + preview.models.overwrite.length;
 
     const report = applyBundle(bundle);
     expect(report.aborted).toBe(false);
@@ -136,9 +122,9 @@ describe("bundle-importer (real python-era fixture)", () => {
     expect(report.aborted).toBe(false);
     expect(report.applied.providers).toBe(0); // all existing -> skipped.
 
-    const onDisk = JSON.parse(
-      readFileSync(join(tmpRoot, "providers", "gemini.json"), "utf8"),
-    ) as { display_name: string };
+    const onDisk = JSON.parse(readFileSync(join(tmpRoot, "providers", "gemini.json"), "utf8")) as {
+      display_name: string;
+    };
     expect(onDisk.display_name).toBe("Gemini");
   });
 

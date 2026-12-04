@@ -7,7 +7,7 @@ const defaultFusionConfig: FusionConfig = {
   enabled: true,
   context_window: 10_000_000,
   complexity_scoring: {
-    effort_1_threshold: 0.20,
+    effort_1_threshold: 0.2,
     effort_2_threshold: 0.55,
   },
   task_divider: {
@@ -24,7 +24,13 @@ const defaultFusionConfig: FusionConfig = {
     },
     3: {
       subagent_count: { min: 3, max: 5 },
-      model_routings: ["glm-5.2", "kimi-k2.7-code", "minimax-m3-free", "nemotron-3-ultra", "greg-2-ultra"],
+      model_routings: [
+        "glm-5.2",
+        "kimi-k2.7-code",
+        "minimax-m3-free",
+        "nemotron-3-ultra",
+        "greg-2-ultra",
+      ],
       tools: ["context_search", "web_search", "code_execution"],
     },
   },
@@ -34,7 +40,12 @@ const defaultFusionConfig: FusionConfig = {
     wire_protocol: "openai",
   },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -52,9 +63,7 @@ describe("ComplexityScorer", () => {
   const scorer = new ComplexityScorer();
 
   it("returns effort 1 for simple queries", () => {
-    const ctx = makeCtx([
-      { role: "user", content: "What is 2+2?" },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "What is 2+2?" }]);
     const result = scorer.score(ctx);
     expect(result.effort).toBe(1);
     expect(result.score).toBeLessThanOrEqual(0.3);
@@ -87,7 +96,10 @@ describe("ComplexityScorer", () => {
         role: "system",
         content: "You are an expert software engineer. Implement, design, architect, and optimize.",
       },
-      { role: "user", content: "Build a complete application with authentication, database, API, and testing" },
+      {
+        role: "user",
+        content: "Build a complete application with authentication, database, API, and testing",
+      },
       { role: "assistant", content: "Let me design and plan this architecture carefully." },
       { role: "user", content: codeTask },
     ]);
@@ -102,7 +114,11 @@ describe("ComplexityScorer", () => {
       fusionConfig: defaultFusionConfig,
       requestData: {
         messages: [
-          { role: "user", content: "Implement a function to analyze this data using available tools and explain the algorithm" },
+          {
+            role: "user",
+            content:
+              "Implement a function to analyze this data using available tools and explain the algorithm",
+          },
         ],
         // Tools at the request level (OpenAI API format)
         tools: Array.from({ length: 5 }, (_, i) => ({
@@ -116,7 +132,11 @@ describe("ComplexityScorer", () => {
       },
       clientProtocol: "openai",
       messages: [
-        { role: "user", content: "Implement a function to analyze this data using available tools and explain the algorithm" },
+        {
+          role: "user",
+          content:
+            "Implement a function to analyze this data using available tools and explain the algorithm",
+        },
       ],
     };
     const result = scorer.score(ctx);
@@ -190,9 +210,7 @@ describe("ComplexityScorer", () => {
   });
 
   it("never returns NaN or negative scores", () => {
-    const ctx = makeCtx([
-      { role: "user", content: "Hi" },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "Hi" }]);
     const result = scorer.score(ctx);
     expect(Number.isFinite(result.score)).toBe(true);
     expect(result.score).toBeGreaterThanOrEqual(0);

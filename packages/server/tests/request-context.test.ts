@@ -44,7 +44,9 @@ describe("request identity", () => {
 
     let arrivals = 0;
     let releaseRequests: () => void = () => {};
-    const bothArrived = new Promise<void>((resolve) => { releaseRequests = resolve; });
+    const bothArrived = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
 
     app.post("/identity-test", async (c) => {
       const requestId = c.get("requestId");
@@ -81,13 +83,22 @@ describe("request identity", () => {
       });
     });
 
-    const request = (model: string) => app.request("/identity-test", {
-      method: "POST",
-      headers: { "x-request-id": "duplicate-caller-id", "x-test-model": model },
-    });
+    const request = (model: string) =>
+      app.request("/identity-test", {
+        method: "POST",
+        headers: { "x-request-id": "duplicate-caller-id", "x-test-model": model },
+      });
     const [first, second] = await Promise.all([request("model-a"), request("model-b")]);
-    const firstBody = await first.json() as { requestId: string; callerRequestId: string; model: string };
-    const secondBody = await second.json() as { requestId: string; callerRequestId: string; model: string };
+    const firstBody = (await first.json()) as {
+      requestId: string;
+      callerRequestId: string;
+      model: string;
+    };
+    const secondBody = (await second.json()) as {
+      requestId: string;
+      callerRequestId: string;
+      model: string;
+    };
 
     expect(firstBody.requestId).not.toBe("duplicate-caller-id");
     expect(secondBody.requestId).not.toBe("duplicate-caller-id");
@@ -105,10 +116,12 @@ describe("request identity", () => {
       const trace = eventSink.get(body.requestId);
       expect(trace?.requestId).toBe(body.requestId);
       expect(trace?.finished).toBe(true);
-      expect(trace?.events).toContainEqual(expect.objectContaining({
-        type: "request.started",
-        model: body.model,
-      }));
+      expect(trace?.events).toContainEqual(
+        expect.objectContaining({
+          type: "request.started",
+          model: body.model,
+        }),
+      );
     }
     expect(eventSink.get("duplicate-caller-id")).toBeUndefined();
   });

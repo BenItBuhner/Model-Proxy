@@ -24,13 +24,7 @@ export function Panel({
   toolbar?: React.ReactNode;
 }): React.ReactElement {
   return (
-    <section
-      className={cn(
-        "relative bg-ink-800 shadow-edge",
-        accent && "corners",
-        className,
-      )}
-    >
+    <section className={cn("relative bg-ink-800 shadow-edge", accent && "corners", className)}>
       {(title !== undefined || toolbar !== undefined) && (
         <header className="flex items-center justify-between gap-4 border-b border-ink-500 px-5 py-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -41,14 +35,10 @@ export function Panel({
             ) : null}
             {badge !== undefined ? <span>{badge}</span> : null}
             {subtitle !== undefined ? (
-              <span className="truncate font-mono text-[11px] text-bone-300">
-                {subtitle}
-              </span>
+              <span className="truncate font-mono text-[11px] text-bone-300">{subtitle}</span>
             ) : null}
           </div>
-          {toolbar !== undefined ? (
-            <div className="flex items-center gap-2">{toolbar}</div>
-          ) : null}
+          {toolbar !== undefined ? <div className="flex items-center gap-2">{toolbar}</div> : null}
         </header>
       )}
       <div className={bodyClassName}>{children}</div>

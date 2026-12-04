@@ -34,11 +34,7 @@ import {
  * an "Import from file" flow that shows a dry-run diff before the operator
  * commits. Designed to drop into `/config` on the page.
  */
-export function BundlePanel({
-  onApplied,
-}: {
-  onApplied?: () => void;
-}): React.ReactElement {
+export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.ReactElement {
   const [status, setStatus] = useState<string>("idle");
   const [downloading, setDownloading] = useState(false);
   const [reading, setReading] = useState(false);
@@ -268,9 +264,8 @@ export function BundlePanel({
                 Import from file
               </div>
               <p className="max-w-[52ch] font-mono text-[11px] leading-relaxed text-bone-500">
-                Pick a bundle; a dry-run diff appears before anything is written.
-                Legacy values (auth types, compat formats, error actions)
-                are normalized automatically.
+                Pick a bundle; a dry-run diff appears before anything is written. Legacy values
+                (auth types, compat formats, error actions) are normalized automatically.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -314,9 +309,7 @@ export function BundlePanel({
                       key={policy}
                       type="button"
                       aria-pressed={active}
-                      onClick={() =>
-                        changeOptions(withConflictPolicy(optionsRef.current, policy))
-                      }
+                      onClick={() => changeOptions(withConflictPolicy(optionsRef.current, policy))}
                       className={
                         active
                           ? "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
@@ -369,7 +362,9 @@ export function BundlePanel({
               <button
                 type="button"
                 aria-pressed={options.strict}
-                onClick={() => changeOptions(withStrict(optionsRef.current, !optionsRef.current.strict))}
+                onClick={() =>
+                  changeOptions(withStrict(optionsRef.current, !optionsRef.current.strict))
+                }
                 className={
                   options.strict
                     ? "h-8 w-full font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
@@ -399,9 +394,7 @@ export function BundlePanel({
                   <Badge tone="muted">v{displayedDiff.bundle_version}</Badge>
                   {hasErrors ? <Badge tone="danger">errors</Badge> : null}
                   {displayedDiff.normalizations.length > 0 ? (
-                    <Badge tone="warning">
-                      {displayedDiff.normalizations.length} normalized
-                    </Badge>
+                    <Badge tone="warning">{displayedDiff.normalizations.length} normalized</Badge>
                   ) : null}
                 </div>
               </div>
@@ -505,9 +498,7 @@ export function BundlePanel({
               <div className="font-mono text-[10px] text-bone-500">
                 models → {report.paths.models_dir}
               </div>
-              <div className="font-mono text-[10px] text-bone-500">
-                env → {report.paths.env}
-              </div>
+              <div className="font-mono text-[10px] text-bone-500">env → {report.paths.env}</div>
             </div>
           ) : null}
         </div>
@@ -538,9 +529,7 @@ function SectionSummary({
         <Counter label="add" value={totals.add} tone="phosphor" />
         <Counter label="overwrite" value={totals.overwrite} tone="warning" />
         <Counter label="unchanged" value={totals.unchanged} tone="muted" />
-        {totals.errors > 0 ? (
-          <Counter label="errors" value={totals.errors} tone="danger" />
-        ) : null}
+        {totals.errors > 0 ? <Counter label="errors" value={totals.errors} tone="danger" /> : null}
       </div>
       {totals.errors > 0 ? (
         <ul className="space-y-0.5 bg-[rgba(255,59,48,0.06)] px-3 py-2 font-mono text-[10px] text-alert-500">
@@ -550,9 +539,7 @@ function SectionSummary({
             </li>
           ))}
           {section.errors.length > 6 ? (
-            <li className="text-bone-300">
-              …and {section.errors.length - 6} more
-            </li>
+            <li className="text-bone-300">…and {section.errors.length - 6} more</li>
           ) : null}
         </ul>
       ) : null}
@@ -560,17 +547,11 @@ function SectionSummary({
   );
 }
 
-function EnvSummary({
-  diff,
-}: {
-  diff: BundleDiff["env"];
-}): React.ReactElement {
+function EnvSummary({ diff }: { diff: BundleDiff["env"] }): React.ReactElement {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-700">
-          env
-        </span>
+        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-700">env</span>
         <Counter label="add" value={diff.add.length} tone="phosphor" />
         <Counter label="overwrite" value={diff.overwrite.length} tone="warning" />
         <Counter label="unchanged" value={diff.unchanged.length} tone="muted" />

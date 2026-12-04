@@ -44,7 +44,11 @@ export function UsageTrendChart({
   if (loading || error !== undefined || data.length === 0) {
     return (
       <div className="flex h-[280px] items-center justify-center font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
-        {loading ? "loading usage trend…" : error !== undefined ? "usage trend unavailable" : "no usage in this window"}
+        {loading
+          ? "loading usage trend…"
+          : error !== undefined
+            ? "usage trend unavailable"
+            : "no usage in this window"}
       </div>
     );
   }
@@ -62,10 +66,18 @@ export function UsageTrendChart({
               <stop offset="100%" stopColor="rgb(var(--color-phosphor-500))" stopOpacity={0.02} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke="rgb(var(--color-ink-400))" strokeDasharray="3 6" vertical={false} />
+          <CartesianGrid
+            stroke="rgb(var(--color-ink-400))"
+            strokeDasharray="3 6"
+            vertical={false}
+          />
           <XAxis
             dataKey="label"
-            tick={{ fill: "rgb(var(--color-bone-300))", fontSize: 10, fontFamily: "JetBrains Mono, monospace" }}
+            tick={{
+              fill: "rgb(var(--color-bone-300))",
+              fontSize: 10,
+              fontFamily: "JetBrains Mono, monospace",
+            }}
             tickLine={false}
             axisLine={{ stroke: "rgb(var(--color-ink-400))" }}
             minTickGap={28}
@@ -73,7 +85,11 @@ export function UsageTrendChart({
           {showTokens ? (
             <YAxis
               yAxisId="tokens"
-              tick={{ fill: "rgb(var(--color-bone-300))", fontSize: 10, fontFamily: "JetBrains Mono, monospace" }}
+              tick={{
+                fill: "rgb(var(--color-bone-300))",
+                fontSize: 10,
+                fontFamily: "JetBrains Mono, monospace",
+              }}
               tickLine={false}
               axisLine={false}
               width={52}
@@ -84,7 +100,11 @@ export function UsageTrendChart({
             <YAxis
               yAxisId="cost"
               orientation={showTokens ? "right" : "left"}
-              tick={{ fill: "rgb(var(--color-bone-300))", fontSize: 10, fontFamily: "JetBrains Mono, monospace" }}
+              tick={{
+                fill: "rgb(var(--color-bone-300))",
+                fontSize: 10,
+                fontFamily: "JetBrains Mono, monospace",
+              }}
               tickLine={false}
               axisLine={false}
               width={56}

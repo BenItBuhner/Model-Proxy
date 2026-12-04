@@ -56,7 +56,11 @@ export function presetSince(preset: UsagePreset, now = new Date()): string | und
   }
 }
 
-export function suggestedBucket(since: string | undefined, until: string | undefined, now = new Date()): UsageBucket {
+export function suggestedBucket(
+  since: string | undefined,
+  until: string | undefined,
+  now = new Date(),
+): UsageBucket {
   if (since === undefined) return "day";
   const start = new Date(since).getTime();
   const end = until !== undefined ? new Date(until).getTime() : now.getTime();
@@ -134,9 +138,14 @@ export function fillTimeseriesGaps<T extends { bucket: string }>(
   if (points.length === 0 && since === undefined) return points;
 
   const byKey = new Map(points.map((point) => [point.bucket, point]));
-  const start = since !== undefined ? new Date(since) : points.length > 0 ? new Date(points[0]!.bucket) : now;
+  const start =
+    since !== undefined ? new Date(since) : points.length > 0 ? new Date(points[0]!.bucket) : now;
   const end = until !== undefined ? new Date(until) : now;
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start.getTime() > end.getTime()) {
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    start.getTime() > end.getTime()
+  ) {
     return points;
   }
 

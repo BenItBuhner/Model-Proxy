@@ -79,7 +79,8 @@ export function reserveRequest(
   estimatedTokens = 0,
   requestId?: string,
 ): LimitDecision {
-  if (p === undefined || p.ownerBypass || p.isOwner || p.userId === undefined) return { allowed: true };
+  if (p === undefined || p.ownerBypass || p.isOwner || p.userId === undefined)
+    return { allowed: true };
   const userId = p.userId;
   const reservationId = requestId ?? randomUUID();
   const key = reservationKey(userId, reservationId);
@@ -98,26 +99,46 @@ export function reserveRequest(
       limits.concurrentRequests !== undefined &&
       activeRequestCountForUser(userId) >= limits.concurrentRequests
     ) {
-      return { allowed: false, reason: "Concurrent-request limit exceeded.", limitType: "concurrent_requests" };
+      return {
+        allowed: false,
+        reason: "Concurrent-request limit exceeded.",
+        limitType: "concurrent_requests",
+      };
     }
     const minuteCount = getBucketCount(userId, "minute", minute, "request_count");
     if (limits.requestsPerMinute !== undefined && minuteCount >= limits.requestsPerMinute) {
-      return { allowed: false, reason: "Request-per-minute limit exceeded.", limitType: "requests_per_minute" };
+      return {
+        allowed: false,
+        reason: "Request-per-minute limit exceeded.",
+        limitType: "requests_per_minute",
+      };
     }
     const dayCount = getBucketCount(userId, "day", day, "request_count");
     if (limits.requestsPerDay !== undefined && dayCount >= limits.requestsPerDay) {
-      return { allowed: false, reason: "Request-per-day limit exceeded.", limitType: "requests_per_day" };
+      return {
+        allowed: false,
+        reason: "Request-per-day limit exceeded.",
+        limitType: "requests_per_day",
+      };
     }
     const dayTokens = getBucketCount(userId, "day", day, "token_count");
     if (
       limits.tokensPerDay !== undefined &&
       (dayTokens >= limits.tokensPerDay || dayTokens + estimated > limits.tokensPerDay)
     ) {
-      return { allowed: false, reason: "Token-per-day limit exceeded.", limitType: "tokens_per_day" };
+      return {
+        allowed: false,
+        reason: "Token-per-day limit exceeded.",
+        limitType: "tokens_per_day",
+      };
     }
     const dayCost = getBucketCount(userId, "day", day, "cost_usd");
     if (limits.costUsdPerDay !== undefined && dayCost >= limits.costUsdPerDay) {
-      return { allowed: false, reason: "Cost-per-day limit exceeded.", limitType: "cost_usd_per_day" };
+      return {
+        allowed: false,
+        reason: "Cost-per-day limit exceeded.",
+        limitType: "cost_usd_per_day",
+      };
     }
     incrementBucket(userId, "minute", minute, { requests: 1 });
     incrementBucket(userId, "day", day, { requests: 1 });
@@ -169,10 +190,15 @@ export function commitRequestUsage(record: RequestLogRecord): void {
   const totalTokens = record.totalTokens ?? 0;
   const userCostUsd = record.userCostUsd ?? 0;
   if (totalTokens <= 0 && userCostUsd <= 0) return;
-  incrementBucket(userId, "day", bucketStart(new Date(record.completedAt ?? record.timestamp), "day"), {
-    tokens: totalTokens,
-    costUsd: userCostUsd,
-  });
+  incrementBucket(
+    userId,
+    "day",
+    bucketStart(new Date(record.completedAt ?? record.timestamp), "day"),
+    {
+      tokens: totalTokens,
+      costUsd: userCostUsd,
+    },
+  );
 }
 
 /** Clear process-local reservation/finalization state between isolated tests. */
@@ -232,8 +258,12 @@ function getBucketCount(
   column: "request_count" | "token_count" | "cost_usd",
 ): number {
   const row = getOperationalDb()
-    .query(`SELECT ${column} AS value FROM usage_buckets WHERE user_id = $user_id AND bucket_type = $bucket_type AND bucket_start = $bucket_start`)
-    .get({ $user_id: userId, $bucket_type: bucketType, $bucket_start: bucket }) as { value: number } | null;
+    .query(
+      `SELECT ${column} AS value FROM usage_buckets WHERE user_id = $user_id AND bucket_type = $bucket_type AND bucket_start = $bucket_start`,
+    )
+    .get({ $user_id: userId, $bucket_type: bucketType, $bucket_start: bucket }) as {
+    value: number;
+  } | null;
   return row?.value ?? 0;
 }
 

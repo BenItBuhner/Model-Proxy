@@ -89,13 +89,13 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ label: "test key" }),
     });
     expect(keyRes.status).toBe(201);
-    const keyBody = await keyRes.json() as { api_key: { key: string } };
+    const keyBody = (await keyRes.json()) as { api_key: { key: string } };
 
     const me = await app.request("/v1/auth/me", {
       headers: { authorization: `Bearer ${keyBody.api_key.key}` },
     });
     expect(me.status).toBe(200);
-    const meBody = await me.json() as { principal: { email: string; role: string } };
+    const meBody = (await me.json()) as { principal: { email: string; role: string } };
     expect(meBody.principal.email).toBe("owner@example.com");
     expect(meBody.principal.role).toBe("owner");
   });
@@ -119,11 +119,11 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ label: "ephemeral" }),
     });
     expect(keyRes.status).toBe(201);
-    const keyBody = await keyRes.json() as { api_key: { id: string; key: string } };
+    const keyBody = (await keyRes.json()) as { api_key: { id: string; key: string } };
 
     const list = await app.request("/v1/user/api-keys", { headers: { cookie } });
     expect(list.status).toBe(200);
-    const listBody = await list.json() as { keys: Array<{ id: string; status: string }> };
+    const listBody = (await list.json()) as { keys: Array<{ id: string; status: string }> };
     expect(listBody.keys).toHaveLength(1);
     expect(listBody.keys[0]!.status).toBe("active");
 
@@ -139,7 +139,7 @@ describe("multi-user auth", () => {
     expect(me.status).toBe(401);
 
     const after = await app.request("/v1/user/api-keys", { headers: { cookie } });
-    const afterBody = await after.json() as { keys: Array<{ status: string }> };
+    const afterBody = (await after.json()) as { keys: Array<{ status: string }> };
     expect(afterBody.keys).toHaveLength(0);
 
     const again = await app.request(`/v1/user/api-keys/${keyBody.api_key.id}`, {
@@ -178,7 +178,7 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ email: "user@example.com" }),
     });
     expect(invite.status).toBe(201);
-    const inviteBody = await invite.json() as { token: string };
+    const inviteBody = (await invite.json()) as { token: string };
 
     const userSignup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -228,7 +228,7 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ email: "user-from-invite@example.com" }),
     });
     expect(invite.status).toBe(201);
-    const inviteBody = await invite.json() as { token: string };
+    const inviteBody = (await invite.json()) as { token: string };
 
     const signup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -240,7 +240,7 @@ describe("multi-user auth", () => {
       }),
     });
     expect(signup.status).toBe(201);
-    const signupBody = await signup.json() as {
+    const signupBody = (await signup.json()) as {
       user: { role: string };
       bootstrap_owner: boolean;
     };
@@ -278,7 +278,7 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ email: "client@example.com" }),
     });
     expect(invite.status).toBe(201);
-    const inviteBody = await invite.json() as { token: string };
+    const inviteBody = (await invite.json()) as { token: string };
 
     const userSignup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -294,19 +294,19 @@ describe("multi-user auth", () => {
 
     const limits = await app.request("/v1/user/limits", { headers: { cookie: userCookie } });
     expect(limits.status).toBe(200);
-    const limitsBody = await limits.json() as { limits: { requestsPerDay?: number } };
+    const limitsBody = (await limits.json()) as { limits: { requestsPerDay?: number } };
     expect(limitsBody.limits.requestsPerDay).toBe(25);
 
     const analytics = await app.request("/v1/user/analytics", { headers: { cookie: userCookie } });
     expect(analytics.status).toBe(200);
-    const analyticsBody = await analytics.json() as { summary: { totalRequests: number } };
+    const analyticsBody = (await analytics.json()) as { summary: { totalRequests: number } };
     expect(analyticsBody.summary.totalRequests).toBe(0);
 
     const timeseries = await app.request("/v1/user/analytics/timeseries?bucket=day", {
       headers: { cookie: userCookie },
     });
     expect(timeseries.status).toBe(200);
-    const timeseriesBody = await timeseries.json() as {
+    const timeseriesBody = (await timeseries.json()) as {
       bucket: string;
       points: Array<{ totalTokens: number }>;
     };
@@ -347,7 +347,7 @@ describe("multi-user auth", () => {
       body: JSON.stringify({ email: "client@example.com" }),
     });
     expect(invite.status).toBe(201);
-    const inviteBody = await invite.json() as { token: string };
+    const inviteBody = (await invite.json()) as { token: string };
 
     const userSignup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -362,7 +362,7 @@ describe("multi-user auth", () => {
     const userCookie = userSignup.headers.get("set-cookie") ?? "";
 
     const me = await app.request("/v1/auth/me", { headers: { cookie: userCookie } });
-    const meBody = await me.json() as { principal: { userId?: string } };
+    const meBody = (await me.json()) as { principal: { userId?: string } };
     const userId = meBody.principal.userId;
     expect(userId).toBeDefined();
 
@@ -380,7 +380,11 @@ describe("multi-user auth", () => {
         isStreaming: false,
         enforceMode: false,
       });
-      recordRequestFinish({ requestId: `user-log-${i}`, responseStatus: 200, responseTimeMs: 10 + i });
+      recordRequestFinish({
+        requestId: `user-log-${i}`,
+        responseStatus: 200,
+        responseTimeMs: 10 + i,
+      });
     }
     recordRequestStart({
       requestId: "user-log-running",
@@ -410,7 +414,7 @@ describe("multi-user auth", () => {
 
     const logs = await app.request("/v1/user/logs?limit=1000", { headers: { cookie: userCookie } });
     expect(logs.status).toBe(200);
-    const logsBody = await logs.json() as {
+    const logsBody = (await logs.json()) as {
       total: number;
       total_completed: number;
       active_count: number;
@@ -460,7 +464,7 @@ describe("multi-user auth", () => {
       headers: { "content-type": "application/json", cookie: ownerCookie },
       body: JSON.stringify({ email: "unrestricted@example.com" }),
     });
-    const inviteBody = await invite.json() as { token: string };
+    const inviteBody = (await invite.json()) as { token: string };
 
     const userSignup = await app.request("/v1/auth/signup", {
       method: "POST",
@@ -472,7 +476,7 @@ describe("multi-user auth", () => {
       }),
     });
     expect(userSignup.status).toBe(201);
-    const userBody = await userSignup.json() as { user: { id: string } };
+    const userBody = (await userSignup.json()) as { user: { id: string } };
     const userCookie = userSignup.headers.get("set-cookie") ?? "";
 
     await app.request(`/v1/admin/users/${userBody.user.id}/entitlements`, {
@@ -483,7 +487,7 @@ describe("multi-user auth", () => {
 
     const models = await app.request("/v1/models", { headers: { cookie: userCookie } });
     expect(models.status).toBe(200);
-    const modelsBody = await models.json() as { data: Array<{ id: string }> };
+    const modelsBody = (await models.json()) as { data: Array<{ id: string }> };
     expect(modelsBody.data.map((model) => model.id)).toEqual(["fixture-model"]);
   });
 });

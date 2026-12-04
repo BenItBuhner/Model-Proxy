@@ -48,10 +48,7 @@ export function removeEnvRow(current: EnvDraftState, index: number): EnvDraftSta
 /** Poll and reveal responses pass through this guard at application time, not
  * merely before fetch. An edit made while the request was in flight therefore
  * cannot be overwritten by that response. */
-export function applyEnvSnapshot(
-  current: EnvDraftState,
-  entries: EnvEntry[],
-): EnvDraftState {
+export function applyEnvSnapshot(current: EnvDraftState, entries: EnvEntry[]): EnvDraftState {
   return current.dirty ? current : envDraftFromEntries(entries);
 }
 

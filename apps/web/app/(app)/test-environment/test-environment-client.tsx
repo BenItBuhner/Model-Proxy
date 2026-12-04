@@ -33,58 +33,58 @@ export function TestEnvironmentClient(): React.ReactElement {
 
   return (
     <>
-        <PageHeader
-          eyebrow="lab"
-          title="Test environment"
-          description="Edit runtime .env values and exercise the request workbench against your routed models - secrets apply live, and the workbench streams per-request proxy events."
-        />
+      <PageHeader
+        eyebrow="lab"
+        title="Test environment"
+        description="Edit runtime .env values and exercise the request workbench against your routed models - secrets apply live, and the workbench streams per-request proxy events."
+      />
 
-        <div className="mb-8 flex flex-wrap gap-2 border-b border-ink-500 pb-6">
-          <button
-            type="button"
-            onClick={() => setTab("env")}
-            className={cn(
-              "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
-              tab === "env"
-                ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
-                : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
-            )}
-          >
-            Environment
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("test")}
-            className={cn(
-              "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
-              tab === "test"
-                ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
-                : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
-            )}
-          >
-            Test
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("audio")}
-            className={cn(
-              "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
-              tab === "audio"
-                ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
-                : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
-            )}
-          >
-            Audio
-          </button>
-        </div>
+      <div className="mb-8 flex flex-wrap gap-2 border-b border-ink-500 pb-6">
+        <button
+          type="button"
+          onClick={() => setTab("env")}
+          className={cn(
+            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            tab === "env"
+              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
+          )}
+        >
+          Environment
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("test")}
+          className={cn(
+            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            tab === "test"
+              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
+          )}
+        >
+          Test
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("audio")}
+          className={cn(
+            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            tab === "audio"
+              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
+          )}
+        >
+          Audio
+        </button>
+      </div>
 
-        {tab === "env" ? (
-          <EnvBody embedded />
-        ) : tab === "audio" ? (
-          <AudioBody embedded />
-        ) : (
-          <TestBody embedded />
-        )}
+      {tab === "env" ? (
+        <EnvBody embedded />
+      ) : tab === "audio" ? (
+        <AudioBody embedded />
+      ) : (
+        <TestBody embedded />
+      )}
     </>
   );
 }

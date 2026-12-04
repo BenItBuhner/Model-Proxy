@@ -1,4 +1,8 @@
-import type { AudioProviderAdapter, AudioProviderCallContext, AudioProviderResponse } from "./base.ts";
+import type {
+  AudioProviderAdapter,
+  AudioProviderCallContext,
+  AudioProviderResponse,
+} from "./base.ts";
 import type { AudioProviderFormat } from "@model-proxy/contracts/schemas/audio-routing.ts";
 import { GeminiTranscribeAudioProvider } from "./gemini-transcribe-audio-provider.ts";
 import { NvidiaNimHttpAudioProvider } from "./nvidia-nim-http-audio-provider.ts";
@@ -14,9 +18,7 @@ const lazyRivaAdapter: AudioProviderAdapter = {
   format: "nvidia_riva_grpc",
   async transcribe(ctx: AudioProviderCallContext): Promise<AudioProviderResponse> {
     if (rivaInstance === undefined) {
-      const { NvidiaRivaGrpcAudioProvider } = await import(
-        "./nvidia-riva-grpc-audio-provider.ts"
-      );
+      const { NvidiaRivaGrpcAudioProvider } = await import("./nvidia-riva-grpc-audio-provider.ts");
       rivaInstance = new NvidiaRivaGrpcAudioProvider();
     }
     return rivaInstance.transcribe(ctx);
@@ -30,9 +32,7 @@ const adapters = new Map<AudioProviderFormat, AudioProviderAdapter>([
   ["nvidia_riva_grpc", lazyRivaAdapter],
 ]);
 
-export function getAudioProviderAdapter(
-  format: AudioProviderFormat,
-): AudioProviderAdapter {
+export function getAudioProviderAdapter(format: AudioProviderFormat): AudioProviderAdapter {
   const adapter = adapters.get(format);
   if (adapter === undefined) {
     throw new Error(`Unsupported audio provider format: ${format}`);

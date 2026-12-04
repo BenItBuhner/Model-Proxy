@@ -36,7 +36,11 @@ async function main(): Promise<void> {
     max_tokens: 20,
     temperature: 0,
   });
-  check("chat JSON", (chat.choices[0]?.message.content ?? "").length > 0, chat.choices[0]?.message.content ?? "empty");
+  check(
+    "chat JSON",
+    (chat.choices[0]?.message.content ?? "").length > 0,
+    chat.choices[0]?.message.content ?? "empty",
+  );
 
   let chatStreamText = "";
   const chatStream = await client.chat.completions.create({
@@ -56,8 +60,16 @@ async function main(): Promise<void> {
     temperature: 0,
     metadata: { harness: "official-openai-sdk" },
   });
-  check("responses JSON", response.status === "completed" && response.output_text.length > 0, response.output_text);
-  check("responses metadata", response.metadata?.harness === "official-openai-sdk", JSON.stringify(response.metadata));
+  check(
+    "responses JSON",
+    response.status === "completed" && response.output_text.length > 0,
+    response.output_text,
+  );
+  check(
+    "responses metadata",
+    response.metadata?.harness === "official-openai-sdk",
+    JSON.stringify(response.metadata),
+  );
 
   const continued = await client.responses.create({
     model,
@@ -66,7 +78,11 @@ async function main(): Promise<void> {
     max_output_tokens: 20,
     temperature: 0,
   });
-  check("previous_response_id", continued.status === "completed" && continued.output_text.length > 0, continued.output_text);
+  check(
+    "previous_response_id",
+    continued.status === "completed" && continued.output_text.length > 0,
+    continued.output_text,
+  );
 
   const toolResponse = await client.responses.create({
     model,
@@ -74,18 +90,20 @@ async function main(): Promise<void> {
     max_output_tokens: 100,
     temperature: 0,
     tool_choice: "required",
-    tools: [{
-      type: "function",
-      name: "lookup",
-      description: "Look up a location",
-      parameters: {
-        type: "object",
-        properties: { location: { type: "string" } },
-        required: ["location"],
-        additionalProperties: false,
+    tools: [
+      {
+        type: "function",
+        name: "lookup",
+        description: "Look up a location",
+        parameters: {
+          type: "object",
+          properties: { location: { type: "string" } },
+          required: ["location"],
+          additionalProperties: false,
+        },
+        strict: true,
       },
-      strict: true,
-    }],
+    ],
   });
   const functionCall = toolResponse.output.find((item) => item.type === "function_call");
   check("function call", functionCall?.type === "function_call", JSON.stringify(functionCall));
@@ -93,11 +111,13 @@ async function main(): Promise<void> {
     const loop = await client.responses.create({
       model,
       previous_response_id: toolResponse.id,
-      input: [{
-        type: "function_call_output",
-        call_id: functionCall.call_id,
-        output: JSON.stringify({ result: "Tokyo lookup complete" }),
-      }],
+      input: [
+        {
+          type: "function_call_output",
+          call_id: functionCall.call_id,
+          output: JSON.stringify({ result: "Tokyo lookup complete" }),
+        },
+      ],
       max_output_tokens: 50,
       temperature: 0,
     });
@@ -120,9 +140,17 @@ async function main(): Promise<void> {
   check("responses streaming", sawCompleted && responseStreamText.length > 0, responseStreamText);
 
   const retrieved = await client.responses.retrieve(response.id);
-  check("responses retrieve", retrieved.id === response.id && retrieved.object === "response", retrieved.id);
+  check(
+    "responses retrieve",
+    retrieved.id === response.id && retrieved.object === "response",
+    retrieved.id,
+  );
   const deleted = await client.responses.delete(response.id);
-  check("responses delete", deleted.id === response.id && deleted.deleted === true, JSON.stringify(deleted));
+  check(
+    "responses delete",
+    deleted.id === response.id && deleted.deleted === true,
+    JSON.stringify(deleted),
+  );
 
   console.log(`Results: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;

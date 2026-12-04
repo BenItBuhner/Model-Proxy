@@ -15,9 +15,7 @@ import {
 } from "@/lib/endpoints";
 
 export default function UsersPage(): React.ReactElement {
-  return (
-        <UsersBody />
-  );
+  return <UsersBody />;
 }
 
 const LIMIT_FIELDS = [
@@ -151,7 +149,10 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
       {open ? (
         <div className="mt-5 grid gap-5 border-t border-ink-500 pt-5 lg:grid-cols-2">
           <div>
-            <Label htmlFor={`models-${user.id}`} hint="one logical model per line · fusion access included">
+            <Label
+              htmlFor={`models-${user.id}`}
+              hint="one logical model per line · fusion access included"
+            >
               Allowed models
             </Label>
             <Textarea
@@ -171,14 +172,14 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
                   monospace
                   placeholder="unlimited"
                   value={limits[field.key] ?? ""}
-                  onChange={(event) =>
-                    setLimits({ ...limits, [field.key]: event.target.value })
-                  }
+                  onChange={(event) => setLimits({ ...limits, [field.key]: event.target.value })}
                 />
               </div>
             ))}
             <div className="flex items-center gap-3 pt-1">
-              <Button size="sm" onClick={save}>save access + limits</Button>
+              <Button size="sm" onClick={save}>
+                save access + limits
+              </Button>
               {status !== undefined ? (
                 <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
                   {status}

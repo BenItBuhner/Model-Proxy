@@ -99,7 +99,10 @@ export function CostSettingsPanel(): React.ReactElement {
           <Button type="button" disabled={!editable} onClick={() => void save()}>
             {state.saving ? "saving…" : "save pricing"}
           </Button>
-          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500" role="status">
+          <span
+            className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500"
+            role="status"
+          >
             {state.status === "loading"
               ? "loading current pricing…"
               : state.status === "error"

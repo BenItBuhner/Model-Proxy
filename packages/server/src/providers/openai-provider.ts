@@ -62,13 +62,14 @@ function isStreamOptionsRejection(err: unknown): boolean {
 const DROPPABLE_OPTIONAL_PARAMS = ["reasoning", "thinking_budget"] as const;
 
 /** Names of droppable optional params a 400 says the upstream does not accept. */
-export function rejectedOptionalParams(
-  err: unknown,
-  payload: Record<string, unknown>,
-): string[] {
+export function rejectedOptionalParams(err: unknown, payload: Record<string, unknown>): string[] {
   if (!(err instanceof ProviderAPIError) || err.status !== 400) return [];
   const text = `${err.message} ${err.body ?? ""}`;
-  if (!/unsupported|unrecognized|unknown|not supported|not permitted|not allowed|extra (?:inputs|fields)/i.test(text)) {
+  if (
+    !/unsupported|unrecognized|unknown|not supported|not permitted|not allowed|extra (?:inputs|fields)/i.test(
+      text,
+    )
+  ) {
     return [];
   }
   return DROPPABLE_OPTIONAL_PARAMS.filter(
@@ -102,10 +103,7 @@ export class OpenAIProvider extends AbstractProvider {
     };
   }
 
-  protected openAIRequestHeaders(
-    ctx: ProviderCallContext,
-    accept: string,
-  ): Record<string, string> {
+  protected openAIRequestHeaders(ctx: ProviderCallContext, accept: string): Record<string, string> {
     return {
       ...this.authHeaders(ctx),
       ...(ctx.extraHeaders ?? {}),
@@ -157,11 +155,7 @@ export class OpenAIProvider extends AbstractProvider {
           });
           result = await send(omitKeys(payload, dropped));
         }
-        if (
-          retryUnusable &&
-          attempt + 1 < maxAttempts &&
-          isUnusableNonStreamResponse(result)
-        ) {
+        if (retryUnusable && attempt + 1 < maxAttempts && isUnusableNonStreamResponse(result)) {
           log.warn("upstream non-stream response had no actionable output; retrying", {
             provider: this.providerName,
             model: args.model,
@@ -255,7 +249,11 @@ export class OpenAIProvider extends AbstractProvider {
         );
       }
       let eventLines: string[] = [];
-      for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs), timeoutMs)) {
+      for await (const line of readSSELines(
+        response.body,
+        Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+        timeoutMs,
+      )) {
         if (line.length === 0) {
           if (eventLines.length > 0) {
             yield `${eventLines.join("\n")}\n\n`;
@@ -303,7 +301,12 @@ export class OpenAIProvider extends AbstractProvider {
     try {
       let yieldedAny = false;
       try {
-        for await (const chunk of this.streamOpenAIInner(args, ctx, { payload, url, timeoutMs, signal: connController.signal })) {
+        for await (const chunk of this.streamOpenAIInner(args, ctx, {
+          payload,
+          url,
+          timeoutMs,
+          signal: connController.signal,
+        })) {
           yieldedAny = true;
           yield chunk;
         }
@@ -489,8 +492,7 @@ export class OpenAIProvider extends AbstractProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
         },
       );
     }
@@ -515,11 +517,9 @@ export class OpenAIProvider extends AbstractProvider {
     }
 
     if (response.body === null) {
-      throw new ProviderAPIError(
-        `${this.providerName} streaming response body was empty`,
-        502,
-        { provider: this.providerName },
-      );
+      throw new ProviderAPIError(`${this.providerName} streaming response body was empty`, 502, {
+        provider: this.providerName,
+      });
     }
 
     const streamId = `chatcmpl-${Date.now()}`;
@@ -539,7 +539,11 @@ export class OpenAIProvider extends AbstractProvider {
         yield `data: ${JSON.stringify(withDeltaContent(lastContentChunk, rest))}\n\n`;
       }
     };
-    for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs), timeoutMs)) {
+    for await (const line of readSSELines(
+      response.body,
+      Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+      timeoutMs,
+    )) {
       const trimmed = line.trim();
       if (trimmed === "" || trimmed === "data:") continue;
       if (trimmed === "data: [DONE]") {
@@ -569,16 +573,10 @@ export class OpenAIProvider extends AbstractProvider {
       }
       try {
         const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          "error" in parsed
-        ) {
+        if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
           const errInfo = (parsed["error"] ?? {}) as Record<string, unknown>;
           const message =
-            typeof errInfo["message"] === "string"
-              ? errInfo["message"]
-              : JSON.stringify(parsed);
+            typeof errInfo["message"] === "string" ? errInfo["message"] : JSON.stringify(parsed);
           throw new ProviderAPIError(
             `Stream error from ${this.providerName}: ${message}`,
             streamErrorStatus(parsed, 500),
@@ -674,11 +672,7 @@ export class OpenAIProvider extends AbstractProvider {
     } else if (args.max_completion_tokens !== undefined && !isGemini) {
       payload["max_completion_tokens"] = args.max_completion_tokens;
     }
-    if (
-      args.presence_penalty !== undefined &&
-      !isGemini &&
-      !isCerebras
-    ) {
+    if (args.presence_penalty !== undefined && !isGemini && !isCerebras) {
       payload["presence_penalty"] = args.presence_penalty;
     }
     if (args.frequency_penalty !== undefined && !isGemini && !isCerebras) {
@@ -714,10 +708,7 @@ export class OpenAIProvider extends AbstractProvider {
     if (args["thinking_budget"] !== undefined && !isGemini) {
       payload["thinking_budget"] = args["thinking_budget"];
     }
-    if (
-      args.chat_template_kwargs !== undefined &&
-      !isChatTemplateKwargsPassthroughDisabled()
-    ) {
+    if (args.chat_template_kwargs !== undefined && !isChatTemplateKwargsPassthroughDisabled()) {
       payload["chat_template_kwargs"] = args.chat_template_kwargs;
     }
     if (args.stream === true && !isGemini) {
@@ -839,12 +830,7 @@ async function* readSSELines(
             // Reject BEFORE cancelling: cancel() resolves the pending read()
             // as { done: true }, which would win the race and make the stall
             // look like a clean end-of-stream.
-            reject(
-              new ProviderTimeoutError(
-                stallMessage,
-                waitMs,
-              ),
-            );
+            reject(new ProviderTimeoutError(stallMessage, waitMs));
             void reader.cancel().catch(() => {});
           }, waitMs);
         }),
@@ -975,7 +961,11 @@ function uniquifyPositionalToolCallIds(data: Record<string, unknown>): Record<st
       if (typeof tc !== "object" || tc === null || Array.isArray(tc)) return tc;
       const tcObj = tc as Record<string, unknown>;
       const rawId = tcObj["id"];
-      if (typeof rawId !== "string" || rawId.length === 0 || POSITIONAL_TOOL_CALL_ID_RE.test(rawId)) {
+      if (
+        typeof rawId !== "string" ||
+        rawId.length === 0 ||
+        POSITIONAL_TOOL_CALL_ID_RE.test(rawId)
+      ) {
         tcChanged = true;
         return { ...tcObj, id: mintUniqueToolCallId(uid, cIdx, tIdx) };
       }
@@ -1104,16 +1094,15 @@ function normalizeStreamToolCalls(
   state: StreamNormalizeState = createStreamNormalizeState(),
 ): Array<Record<string, unknown>> {
   return toolCalls
-    .filter((toolCall): toolCall is Record<string, unknown> =>
-      typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
+    .filter(
+      (toolCall): toolCall is Record<string, unknown> =>
+        typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
     )
     .map((toolCall, fallbackIndex) => {
       const normalized: Record<string, unknown> = { ...toolCall };
       const indexValue = normalized["index"];
       const providerIndex =
-        typeof indexValue === "number" && Number.isFinite(indexValue)
-          ? indexValue
-          : fallbackIndex;
+        typeof indexValue === "number" && Number.isFinite(indexValue) ? indexValue : fallbackIndex;
 
       const incomingId =
         typeof normalized["id"] === "string" && normalized["id"].length > 0
@@ -1156,7 +1145,11 @@ function normalizeStreamToolCalls(
         const stableId = needsUniqueId
           ? mintUniqueToolCallId(state.streamUid, choiceIndex, outIndex)
           : incomingId;
-        slot = { outIndex, id: stableId, ...(incomingId !== undefined ? { rawId: incomingId } : {}) };
+        slot = {
+          outIndex,
+          id: stableId,
+          ...(incomingId !== undefined ? { rawId: incomingId } : {}),
+        };
         state.slots.set(slotKey, slot);
         state.nextOutIndex.set(choiceIndex, outIndex + 1);
       } else {
@@ -1264,12 +1257,7 @@ function applyPrefixCacheBust(payload: Record<string, unknown>, nonce: string): 
 
 function isRetryableUnusableError(err: unknown): boolean {
   if (err instanceof ProviderAPIError) {
-    return (
-      err.status === 500 ||
-      err.status === 502 ||
-      err.status === 503 ||
-      err.status === 504
-    );
+    return err.status === 500 || err.status === 502 || err.status === 503 || err.status === 504;
   }
   return false;
 }

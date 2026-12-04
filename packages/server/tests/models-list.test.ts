@@ -19,7 +19,10 @@ import { createOpenAIRoutes } from "../src/server/routes/openai.ts";
 const tmpRoot = join(tmpdir(), `mp-v2-models-list-${process.pid}-${Date.now()}`);
 
 const originalFetch = globalThis.fetch;
-type MockFetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => Promise<Response>;
+type MockFetch = (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+) => Promise<Response>;
 let fetchImpl: MockFetch = (input, init) => originalFetch(input, init);
 
 beforeAll(() => {
@@ -84,10 +87,7 @@ afterAll(() => {
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });
 
-function writeModel(
-  name: string,
-  body: Record<string, unknown>,
-): void {
+function writeModel(name: string, body: Record<string, unknown>): void {
   writeFileSync(
     join(tmpRoot, "models", `${name}.json`),
     JSON.stringify({ logical_name: name, ...body }),

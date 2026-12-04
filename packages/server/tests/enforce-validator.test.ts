@@ -177,10 +177,7 @@ describe("validateAnthropicResponse", () => {
   });
 
   test("termination flag in text block → termination", () => {
-    const result = validateAnthropicResponse(
-      { content: [{ type: "text", text: FLAG }] },
-      FLAG,
-    );
+    const result = validateAnthropicResponse({ content: [{ type: "text", text: FLAG }] }, FLAG);
     expect(result.valid).toBe(true);
     expect(result.responseType).toBe("termination");
   });
@@ -196,40 +193,28 @@ describe("validateAnthropicResponse", () => {
   });
 
   test("whitespace-only text block → invalid", () => {
-    const result = validateAnthropicResponse(
-      { content: [{ type: "text", text: "   " }] },
-      FLAG,
-    );
+    const result = validateAnthropicResponse({ content: [{ type: "text", text: "   " }] }, FLAG);
     expect(result.valid).toBe(false);
   });
 });
 
 describe("isEmptyContentResponse", () => {
   test("OpenAI: null content + no tool_calls → empty", () => {
-    expect(
-      isEmptyContentResponse(
-        { choices: [{ message: { content: null } }] },
-        "openai",
-      ),
-    ).toBe(true);
+    expect(isEmptyContentResponse({ choices: [{ message: { content: null } }] }, "openai")).toBe(
+      true,
+    );
   });
 
   test("OpenAI: whitespace content + no tool_calls → empty", () => {
-    expect(
-      isEmptyContentResponse(
-        { choices: [{ message: { content: "   " } }] },
-        "openai",
-      ),
-    ).toBe(true);
+    expect(isEmptyContentResponse({ choices: [{ message: { content: "   " } }] }, "openai")).toBe(
+      true,
+    );
   });
 
   test("OpenAI: content + no tool_calls → not empty", () => {
-    expect(
-      isEmptyContentResponse(
-        { choices: [{ message: { content: "hi" } }] },
-        "openai",
-      ),
-    ).toBe(false);
+    expect(isEmptyContentResponse({ choices: [{ message: { content: "hi" } }] }, "openai")).toBe(
+      false,
+    );
   });
 
   test("OpenAI: tool_calls present → not empty", () => {
@@ -240,9 +225,7 @@ describe("isEmptyContentResponse", () => {
             {
               message: {
                 content: "",
-                tool_calls: [
-                  { id: "t1", type: "function", function: { name: "x" } },
-                ],
+                tool_calls: [{ id: "t1", type: "function", function: { name: "x" } }],
               },
             },
           ],
@@ -253,12 +236,9 @@ describe("isEmptyContentResponse", () => {
   });
 
   test("Anthropic: only whitespace text → empty", () => {
-    expect(
-      isEmptyContentResponse(
-        { content: [{ type: "text", text: "  " }] },
-        "anthropic",
-      ),
-    ).toBe(true);
+    expect(isEmptyContentResponse({ content: [{ type: "text", text: "  " }] }, "anthropic")).toBe(
+      true,
+    );
   });
 
   test("Anthropic: tool_use present → not empty", () => {

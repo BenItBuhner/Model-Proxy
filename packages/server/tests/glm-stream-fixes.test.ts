@@ -45,7 +45,10 @@ class ScriptedProvider implements BaseProvider {
 
   constructor(readonly providerName: string) {}
 
-  async callOpenAI(args: OpenAICallArgs, _ctx: ProviderCallContext): Promise<Record<string, unknown>> {
+  async callOpenAI(
+    args: OpenAICallArgs,
+    _ctx: ProviderCallContext,
+  ): Promise<Record<string, unknown>> {
     ScriptedProvider.calls.push({ provider: this.providerName, args });
     return {
       id: "x",
@@ -54,7 +57,10 @@ class ScriptedProvider implements BaseProvider {
     };
   }
 
-  async *streamOpenAI(args: OpenAICallArgs, _ctx: ProviderCallContext): AsyncGenerator<string, void, unknown> {
+  async *streamOpenAI(
+    args: OpenAICallArgs,
+    _ctx: ProviderCallContext,
+  ): AsyncGenerator<string, void, unknown> {
     ScriptedProvider.calls.push({ provider: this.providerName, args });
     const queue = ScriptedProvider.scripts[this.providerName] ?? [];
     const next = queue.shift();
@@ -63,7 +69,10 @@ class ScriptedProvider implements BaseProvider {
     for (const chunk of next) yield chunk;
   }
 
-  async callAnthropic(_a: AnthropicCallArgs, _c: ProviderCallContext): Promise<Record<string, unknown>> {
+  async callAnthropic(
+    _a: AnthropicCallArgs,
+    _c: ProviderCallContext,
+  ): Promise<Record<string, unknown>> {
     throw new Error("not implemented");
   }
 }
@@ -76,8 +85,16 @@ function writeProvider(name: string): void {
       display_name: name,
       enabled: true,
       api_keys: { env_var_patterns: ["GLMFIX_API_KEY"] },
-      endpoints: { base_url: "https://glmfix.local/v1", completions: "/chat/completions", compatible_format: "openai" },
-      authentication: { type: "bearer", header_name: "Authorization", header_format: "Bearer {api_key}" },
+      endpoints: {
+        base_url: "https://glmfix.local/v1",
+        completions: "/chat/completions",
+        compatible_format: "openai",
+      },
+      authentication: {
+        type: "bearer",
+        header_name: "Authorization",
+        header_format: "Bearer {api_key}",
+      },
     }),
   );
 }
@@ -85,13 +102,19 @@ function writeProvider(name: string): void {
 function writeModel(name: string, routes: Array<Record<string, unknown>>): void {
   writeFileSync(
     join(tmpRoot, "models", `${name}.json`),
-    JSON.stringify({ logical_name: name, timeout_seconds: 5, default_cooldown_seconds: 0, model_routings: routes }),
+    JSON.stringify({
+      logical_name: name,
+      timeout_seconds: 5,
+      default_cooldown_seconds: 0,
+      model_routings: routes,
+    }),
   );
 }
 
 const content = (text: string, id = "c1") =>
   `data: ${JSON.stringify({ id, object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: text } }] })}\n\n`;
-const role = 'data: {"id":"r","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n';
+const role =
+  'data: {"id":"r","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n';
 const DONE = "data: [DONE]\n\n";
 
 function router(): FallbackRouter {
@@ -131,7 +154,12 @@ beforeAll(() => {
       provider: "glmfix-primary",
       model: "primary-backend",
       wire_protocol: "openai",
-      rate_limit_retry: { max_retries: 2, base_delay_seconds: 0.01, max_delay_seconds: 0.02, max_total_seconds: 5 },
+      rate_limit_retry: {
+        max_retries: 2,
+        base_delay_seconds: 0.01,
+        max_delay_seconds: 0.02,
+        max_total_seconds: 5,
+      },
     },
   ]);
   process.env.GLMFIX_API_KEY = "test-key-glmfix";
@@ -193,20 +221,46 @@ describe("(a) top-level thinking_budget is forwarded", () => {
 // ---------------------------------------------------------------- (c)
 describe("(c) error payload inside an HTTP 200 stream", () => {
   test("streamErrorFromChunk classifies 429 / 503 / event:error frames", () => {
-    expect(streamErrorFromChunk('data: {"error":{"code":429,"message":"Too Many Requests"}}\n\n', "p")?.status).toBe(429);
-    expect(streamErrorFromChunk('data: {"error":{"code":"rate_limit_exceeded","message":"slow down"}}\n\n', "p")?.status).toBe(429);
-    expect(streamErrorFromChunk('data: {"error":{"message":"Service Unavailable","type":"overloaded_error"}}\n\n', "p")?.status).toBe(503);
-    expect(streamErrorFromChunk('data: {"status":503,"error":"upstream down"}\n\n', "p")?.status).toBe(503);
-    expect(streamErrorFromChunk('event: error\ndata: {"message":"boom"}\n\n', "p")?.status).toBe(502);
-    expect(streamErrorFromChunk('event: error\ndata: rate limited\n\n', "p")?.status).toBe(429);
-    expect(streamErrorFromChunk('data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n', "p")?.status).toBe(503);
+    expect(
+      streamErrorFromChunk('data: {"error":{"code":429,"message":"Too Many Requests"}}\n\n', "p")
+        ?.status,
+    ).toBe(429);
+    expect(
+      streamErrorFromChunk(
+        'data: {"error":{"code":"rate_limit_exceeded","message":"slow down"}}\n\n',
+        "p",
+      )?.status,
+    ).toBe(429);
+    expect(
+      streamErrorFromChunk(
+        'data: {"error":{"message":"Service Unavailable","type":"overloaded_error"}}\n\n',
+        "p",
+      )?.status,
+    ).toBe(503);
+    expect(
+      streamErrorFromChunk('data: {"status":503,"error":"upstream down"}\n\n', "p")?.status,
+    ).toBe(503);
+    expect(streamErrorFromChunk('event: error\ndata: {"message":"boom"}\n\n', "p")?.status).toBe(
+      502,
+    );
+    expect(streamErrorFromChunk("event: error\ndata: rate limited\n\n", "p")?.status).toBe(429);
+    expect(
+      streamErrorFromChunk(
+        'data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+        "p",
+      )?.status,
+    ).toBe(503);
   });
 
   test("streamErrorFromChunk ignores normal content and nested null errors", () => {
     expect(streamErrorFromChunk(content("hello"), "p")).toBeUndefined();
     expect(streamErrorFromChunk(DONE, "p")).toBeUndefined();
-    expect(streamErrorFromChunk('data: {"type":"response.created","response":{"error":null}}\n\n', "p")).toBeUndefined();
-    expect(streamErrorFromChunk('data: {"id":"x","error":null,"choices":[]}\n\n', "p")).toBeUndefined();
+    expect(
+      streamErrorFromChunk('data: {"type":"response.created","response":{"error":null}}\n\n', "p"),
+    ).toBeUndefined();
+    expect(
+      streamErrorFromChunk('data: {"id":"x","error":null,"choices":[]}\n\n', "p"),
+    ).toBeUndefined();
     expect(streamErrorFromChunk(": keep-alive 1\n\n", "p")).toBeUndefined();
   });
 
@@ -223,7 +277,10 @@ describe("(c) error payload inside an HTTP 200 stream", () => {
     const out = await collectStream("glmfix-chain");
     expect(out).toContain("from-backup");
     expect(out).not.toContain("Too Many Requests");
-    expect(ScriptedProvider.calls.map((c) => c.provider)).toEqual(["glmfix-primary", "glmfix-backup"]);
+    expect(ScriptedProvider.calls.map((c) => c.provider)).toEqual([
+      "glmfix-primary",
+      "glmfix-backup",
+    ]);
   });
 
   test("pre-content SSE `event: error` (503) falls back to the next route", async () => {
@@ -272,17 +329,29 @@ describe("optional reasoning params rejected by upstream (NVIDIA glm-5.3 style 4
         bodies.push(body);
         if (body["reasoning"] !== undefined || body["thinking_budget"] !== undefined) {
           return new Response(
-            JSON.stringify({ message: "Validation: Unsupported parameter(s): `reasoning`, `thinking_budget`", type: "Bad Request", code: 400 }),
+            JSON.stringify({
+              message: "Validation: Unsupported parameter(s): `reasoning`, `thinking_budget`",
+              type: "Bad Request",
+              code: 400,
+            }),
             { status: 400, headers: { "content-type": "application/json" } },
           );
         }
         if (body["stream"] === true) {
-          return new Response(`${content("streamed-ok")}${DONE}`, { headers: { "content-type": "text/event-stream" } });
+          return new Response(`${content("streamed-ok")}${DONE}`, {
+            headers: { "content-type": "text/event-stream" },
+          });
         }
         return Response.json({
           id: "x",
           object: "chat.completion",
-          choices: [{ index: 0, message: { role: "assistant", content: "plain-ok" }, finish_reason: "stop" }],
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "plain-ok" },
+              finish_reason: "stop",
+            },
+          ],
         });
       },
     });
@@ -297,15 +366,28 @@ describe("optional reasoning params rejected by upstream (NVIDIA glm-5.3 style 4
         display_name: "glmfix-nim",
         enabled: true,
         api_keys: { env_var_patterns: ["GLMFIX_API_KEY"] },
-        endpoints: { base_url: `${origin}/v1`, completions: "/chat/completions", compatible_format: "openai" },
-        authentication: { type: "bearer", header_name: "Authorization", header_format: "Bearer {api_key}" },
+        endpoints: {
+          base_url: `${origin}/v1`,
+          completions: "/chat/completions",
+          compatible_format: "openai",
+        },
+        authentication: {
+          type: "bearer",
+          header_name: "Authorization",
+          header_format: "Bearer {api_key}",
+        },
       }),
     );
     providerConfigLoader.clearCache();
     return new OpenAIProvider("glmfix-nim");
   }
 
-  const ctx = (): ProviderCallContext => ({ apiKey: "k", baseUrlOverride: undefined, timeoutSeconds: 10, signal: undefined });
+  const ctx = (): ProviderCallContext => ({
+    apiKey: "k",
+    baseUrlOverride: undefined,
+    timeoutSeconds: 10,
+    signal: undefined,
+  });
   const offArgs = (): OpenAICallArgs => ({
     model: "z-ai/glm-5.3",
     messages: [{ role: "user", content: "hi" }],
@@ -316,13 +398,19 @@ describe("optional reasoning params rejected by upstream (NVIDIA glm-5.3 style 4
 
   test("rejectedOptionalParams only matches droppable params named in a 400", () => {
     const payload = { reasoning: { max_tokens: 1 }, reasoning_effort: "low" };
-    const nim = new ProviderAPIError("nvidia API error 400", 400, { body: "Validation: Unsupported parameter(s): `reasoning`" });
+    const nim = new ProviderAPIError("nvidia API error 400", 400, {
+      body: "Validation: Unsupported parameter(s): `reasoning`",
+    });
     expect(rejectedOptionalParams(nim, payload)).toEqual(["reasoning"]);
-    const effortOnly = new ProviderAPIError("x", 400, { body: "Unknown parameter: reasoning_effort" });
+    const effortOnly = new ProviderAPIError("x", 400, {
+      body: "Unknown parameter: reasoning_effort",
+    });
     expect(rejectedOptionalParams(effortOnly, payload)).toEqual([]);
     const other400 = new ProviderAPIError("x", 400, { body: "messages: field required" });
     expect(rejectedOptionalParams(other400, payload)).toEqual([]);
-    const not400 = new ProviderAPIError("x", 429, { body: "Unsupported parameter(s): `reasoning`" });
+    const not400 = new ProviderAPIError("x", 429, {
+      body: "Unsupported parameter(s): `reasoning`",
+    });
     expect(rejectedOptionalParams(not400, payload)).toEqual([]);
   });
 
@@ -344,7 +432,8 @@ describe("optional reasoning params rejected by upstream (NVIDIA glm-5.3 style 4
     const provider = useMockProvider(startMock());
     try {
       const chunks: string[] = [];
-      for await (const c of provider.streamOpenAI({ ...offArgs(), stream: true }, ctx())) chunks.push(c);
+      for await (const c of provider.streamOpenAI({ ...offArgs(), stream: true }, ctx()))
+        chunks.push(c);
       expect(chunks.join("")).toContain("streamed-ok");
       expect(bodies).toHaveLength(2);
       expect(bodies[1]!["reasoning"]).toBeUndefined();

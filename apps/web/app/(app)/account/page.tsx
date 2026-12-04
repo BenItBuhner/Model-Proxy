@@ -2,13 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  formatCount,
-  formatLimit,
-  formatPercent,
-  formatUsd,
-  formatUsdLimit,
-} from "@/lib/format";
+import { formatCount, formatLimit, formatPercent, formatUsd, formatUsdLimit } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { KV, MetricCard } from "@/components/ui/metric-card";
 import { Badge } from "@/components/ui/badge";
@@ -72,7 +66,9 @@ function AccountBody(): React.ReactElement {
       if (analyticsResult.status === "fulfilled") setAnalytics(analyticsResult.value.summary);
       if (limitsResult.status === "fulfilled") setLimits(limitsResult.value.limits);
       if (modelsResult.status === "fulfilled") {
-        setModels(modelsResult.value.data.map((model) => model.id).sort((a, b) => a.localeCompare(b)));
+        setModels(
+          modelsResult.value.data.map((model) => model.id).sort((a, b) => a.localeCompare(b)),
+        );
       }
       if (me.status === "rejected") {
         setError((me.reason as Error).message);
@@ -99,7 +95,12 @@ function AccountBody(): React.ReactElement {
   };
 
   const removeKey = async (key: UserApiKeySummary): Promise<void> => {
-    if (!window.confirm(`Delete API key "${key.label ?? key.keyPrefix}"? It will stop working immediately.`)) return;
+    if (
+      !window.confirm(
+        `Delete API key "${key.label ?? key.keyPrefix}"? It will stop working immediately.`,
+      )
+    )
+      return;
     setError(undefined);
     setBusyKeyId(key.id);
     try {
@@ -134,22 +135,38 @@ function AccountBody(): React.ReactElement {
         <MetricCard
           label="Requests"
           value={analytics !== undefined ? formatCount(analytics.totalRequests) : "…"}
-          sublabel={analytics !== undefined ? `${analytics.activeRequests} running · ${formatCount(analytics.failedRequests)} failed` : undefined}
+          sublabel={
+            analytics !== undefined
+              ? `${analytics.activeRequests} running · ${formatCount(analytics.failedRequests)} failed`
+              : undefined
+          }
         />
         <MetricCard
           label="Tokens"
           value={analytics !== undefined ? formatCount(analytics.totalTokens) : "…"}
-          sublabel={analytics !== undefined ? `in ${formatCount(analytics.promptTokens)} · out ${formatCount(analytics.completionTokens)}` : undefined}
+          sublabel={
+            analytics !== undefined
+              ? `in ${formatCount(analytics.promptTokens)} · out ${formatCount(analytics.completionTokens)}`
+              : undefined
+          }
         />
         <MetricCard
           label="Cache hit rate"
           value={analytics !== undefined ? formatPercent(cacheRate) : "…"}
-          sublabel={analytics !== undefined ? `${formatCount(analytics.cacheHits)} hits · ${formatCount(analytics.matchedTokens)} matched` : undefined}
+          sublabel={
+            analytics !== undefined
+              ? `${formatCount(analytics.cacheHits)} hits · ${formatCount(analytics.matchedTokens)} matched`
+              : undefined
+          }
         />
         <MetricCard
           label="Saved"
           value={analytics !== undefined ? formatUsd(analytics.savedCostUsd) : "…"}
-          sublabel={analytics !== undefined ? `${formatUsd(analytics.userCostUsd)} spend · ${formatUsd(analytics.typicalCostUsd)} typical` : undefined}
+          sublabel={
+            analytics !== undefined
+              ? `${formatUsd(analytics.userCostUsd)} spend · ${formatUsd(analytics.typicalCostUsd)} typical`
+              : undefined
+          }
         />
       </div>
 
@@ -164,7 +181,11 @@ function AccountBody(): React.ReactElement {
             <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
               <div>
                 <Label htmlFor="key-label">Key label</Label>
-                <Input id="key-label" value={label} onChange={(event) => setLabel(event.target.value)} />
+                <Input
+                  id="key-label"
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                />
               </div>
               <Button onClick={() => void generate()}>generate key</Button>
             </div>
@@ -178,20 +199,30 @@ function AccountBody(): React.ReactElement {
             ) : null}
             <div className="border-t border-ink-500 pt-3">
               {keysError !== undefined ? (
-                <div className="font-mono text-[11px] text-alert-500">failed to load keys: {keysError}</div>
+                <div className="font-mono text-[11px] text-alert-500">
+                  failed to load keys: {keysError}
+                </div>
               ) : keys === undefined ? (
                 <div className="font-mono text-[11px] text-bone-300">loading keys…</div>
               ) : keys.length === 0 ? (
-                <div className="font-mono text-[11px] text-bone-300">no keys yet - generate one above</div>
+                <div className="font-mono text-[11px] text-bone-300">
+                  no keys yet - generate one above
+                </div>
               ) : (
                 <Table>
                   <Thead>
                     <Tr>
                       <Th>Label</Th>
                       <Th>Key</Th>
-                      <Th align="center" width="12ch">Status</Th>
-                      <Th align="right" width="14ch">Last used</Th>
-                      <Th align="right" width="10ch">Actions</Th>
+                      <Th align="center" width="12ch">
+                        Status
+                      </Th>
+                      <Th align="right" width="14ch">
+                        Last used
+                      </Th>
+                      <Th align="right" width="10ch">
+                        Actions
+                      </Th>
                     </Tr>
                   </Thead>
                   <tbody>
@@ -202,10 +233,14 @@ function AccountBody(): React.ReactElement {
                           {key.keyPrefix}…{key.keyLastFour}
                         </Td>
                         <Td align="center">
-                          <Badge tone={key.status === "active" ? "phosphor" : "muted"}>{key.status}</Badge>
+                          <Badge tone={key.status === "active" ? "phosphor" : "muted"}>
+                            {key.status}
+                          </Badge>
                         </Td>
                         <Td align="right" className="text-bone-300">
-                          {key.lastUsedAt !== undefined ? new Date(key.lastUsedAt).toLocaleString() : "never"}
+                          {key.lastUsedAt !== undefined
+                            ? new Date(key.lastUsedAt).toLocaleString()
+                            : "never"}
                         </Td>
                         <Td align="right">
                           <Button
@@ -230,7 +265,10 @@ function AccountBody(): React.ReactElement {
           <PanelBody className="space-y-3">
             <KV label="Email" value={principal?.email ?? "legacy owner session"} />
             <KV label="Role" value={principal?.role ?? "unknown"} />
-            <KV label="Completion logging" value={principal?.completionLoggingEnabled ? "enabled" : "disabled"} />
+            <KV
+              label="Completion logging"
+              value={principal?.completionLoggingEnabled ? "enabled" : "disabled"}
+            />
             <div className="hairline" />
             <div className="font-mono text-[10px] uppercase tracking-[0.16em]">
               <Link href="/usage" className="text-phosphor-500 hover:text-phosphor-400">
@@ -245,11 +283,16 @@ function AccountBody(): React.ReactElement {
         <Panel title="allowed models" className="xl:col-span-2">
           <PanelBody>
             {models.length === 0 ? (
-              <div className="font-mono text-xs text-bone-300">No models are currently assigned to this account.</div>
+              <div className="font-mono text-xs text-bone-300">
+                No models are currently assigned to this account.
+              </div>
             ) : (
               <div className="grid gap-2 md:grid-cols-2">
                 {models.map((model) => (
-                  <div key={model} className="border border-ink-500 bg-ink-800 px-3 py-2 font-mono text-xs text-bone-900">
+                  <div
+                    key={model}
+                    className="border border-ink-500 bg-ink-800 px-3 py-2 font-mono text-xs text-bone-900"
+                  >
                     {model}
                   </div>
                 ))}
@@ -267,7 +310,6 @@ function AccountBody(): React.ReactElement {
           </PanelBody>
         </Panel>
       </div>
-
     </div>
   );
 }

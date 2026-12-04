@@ -22,10 +22,20 @@ describe("Fusion Config Schema", () => {
           },
           3: {
             subagent_count: { min: 4, max: 8 },
-            model_routings: ["glm-5.2", "kimi-k2.7-code", "minimax-m3-free", "nemotron-3-ultra", "greg-2-ultra"],
+            model_routings: [
+              "glm-5.2",
+              "kimi-k2.7-code",
+              "minimax-m3-free",
+              "nemotron-3-ultra",
+              "greg-2-ultra",
+            ],
           },
         },
-        fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
+        fusion: {
+          model_routing: "glm-5.2",
+          strategy: "sequential_append",
+          wire_protocol: "openai",
+        },
         cache: { enabled: true, scope: "permanent" },
       },
     };
@@ -36,8 +46,18 @@ describe("Fusion Config Schema", () => {
     expect(parsed.fusion?.context_window).toBe(10_000_000);
     expect(parsed.fusion?.task_divider.model_routing).toBe("glm-5.2");
     expect(parsed.fusion?.effort_levels[1].model_routing).toBe("glm-5.2");
-    expect(parsed.fusion?.effort_levels[2]?.model_routings).toEqual(["glm-5.2", "kimi-k2.7-code", "minimax-m3-free"]);
-    expect(parsed.fusion?.effort_levels[3]?.model_routings).toEqual(["glm-5.2", "kimi-k2.7-code", "minimax-m3-free", "nemotron-3-ultra", "greg-2-ultra"]);
+    expect(parsed.fusion?.effort_levels[2]?.model_routings).toEqual([
+      "glm-5.2",
+      "kimi-k2.7-code",
+      "minimax-m3-free",
+    ]);
+    expect(parsed.fusion?.effort_levels[3]?.model_routings).toEqual([
+      "glm-5.2",
+      "kimi-k2.7-code",
+      "minimax-m3-free",
+      "nemotron-3-ultra",
+      "greg-2-ultra",
+    ]);
     expect(parsed.fusion?.effort_levels[2]?.tools).toEqual([]);
     expect(parsed.fusion?.effort_levels[3]?.tools).toEqual([]);
     expect(parsed.fusion?.fusion.model_routing).toBe("glm-5.2");
@@ -74,7 +94,12 @@ describe("Fusion Config Schema", () => {
         wire_protocol: "openai",
       },
       cache: { enabled: true, scope: "permanent" },
-      scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
+      scheduler: {
+        allow_nested_fusion: false,
+        max_depth: 0,
+        max_leaf_calls: 8,
+        max_wall_ms: 120_000,
+      },
     });
 
     expect(valid.complexity_scoring.effort_1_threshold).toBe(0.1);
@@ -138,7 +163,7 @@ describe("Fusion Config Schema", () => {
           1: { model_routing: "turbo" },
         },
         fusion: { model_routing: "complete" },
-      })
+      }),
     ).toThrow();
   });
 
@@ -154,7 +179,7 @@ describe("Fusion Config Schema", () => {
           },
         },
         fusion: { model_routing: "complete" },
-      })
+      }),
     ).toThrow();
   });
 });

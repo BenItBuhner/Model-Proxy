@@ -114,11 +114,16 @@ export function AnalyticsFilters({
         </Button>
       </div>
       <div className="flex items-center gap-2 md:col-span-2 xl:col-span-5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">quick views</span>
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+          quick views
+        </span>
         <PresetChip active={filters.model === undefined} onClick={() => modelPreset(undefined)}>
           all models
         </PresetChip>
-        <PresetChip active={filters.model === "fusion-beta"} onClick={() => modelPreset("fusion-beta")}>
+        <PresetChip
+          active={filters.model === "fusion-beta"}
+          onClick={() => modelPreset("fusion-beta")}
+        >
           fusion
         </PresetChip>
       </div>

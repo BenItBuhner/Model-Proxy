@@ -327,7 +327,10 @@ function buildUsageSnapshot(base: InflightRecord, entry: FinishEntry): UsageSnap
     promptTokensEstimated: false,
     completionTokens: entry.completionTokensEstimated ? undefined : entry.completionTokens,
     completionTokensEstimated: false,
-    totalTokens: entry.promptTokensEstimated || entry.completionTokensEstimated ? undefined : entry.totalTokens,
+    totalTokens:
+      entry.promptTokensEstimated || entry.completionTokensEstimated
+        ? undefined
+        : entry.totalTokens,
     cacheReadTokens: entry.cacheReadTokens,
     cacheCreationTokens: entry.cacheCreationTokens,
     cachedTokens: entry.cachedTokens,
@@ -451,7 +454,6 @@ function pruneStaleInflight(): void {
     });
   }
 }
-
 
 function completionPersistenceDefault(): boolean {
   return /^(1|true|yes|on)$/i.test(process.env.PERSIST_COMPLETIONS?.trim() ?? "");

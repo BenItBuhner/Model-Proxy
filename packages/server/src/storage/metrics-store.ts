@@ -241,24 +241,34 @@ function readCachedMetricFile(path: string): RequestMetricRow[] {
 function compareNewestFirst(a: RequestMetricRow, b: RequestMetricRow): number {
   const timestampDelta = Date.parse(b.timestamp) - Date.parse(a.timestamp);
   if (timestampDelta !== 0) return timestampDelta;
-  const completedDelta = Date.parse(b.completedAt ?? b.timestamp) - Date.parse(a.completedAt ?? a.timestamp);
+  const completedDelta =
+    Date.parse(b.completedAt ?? b.timestamp) - Date.parse(a.completedAt ?? a.timestamp);
   if (completedDelta !== 0) return completedDelta;
   return b.requestId.localeCompare(a.requestId);
 }
 
 function matchesFilters(row: RequestMetricRow, filters: RequestLogFilters): boolean {
   if (filters.provider !== undefined && row.resolvedProvider !== filters.provider) return false;
-  if (filters.model !== undefined && row.resolvedModel !== filters.model && row.requestedModel !== filters.model) return false;
+  if (
+    filters.model !== undefined &&
+    row.resolvedModel !== filters.model &&
+    row.requestedModel !== filters.model
+  )
+    return false;
   if (filters.apiKeyEnvVar !== undefined && row.apiKeyEnvVar !== filters.apiKeyEnvVar) return false;
   if (filters.userId !== undefined && row.userId !== filters.userId) return false;
   if (filters.apiKeyId !== undefined && row.apiKeyId !== filters.apiKeyId) return false;
   if (filters.state !== undefined && row.state !== filters.state) return false;
   if (filters.cacheHit !== undefined && row.isCacheHit !== filters.cacheHit) return false;
-  if (filters.status === "ok" && (row.responseStatus === undefined || row.responseStatus >= 400)) return false;
-  if (filters.status === "error" && (row.responseStatus !== undefined && row.responseStatus < 400)) return false;
+  if (filters.status === "ok" && (row.responseStatus === undefined || row.responseStatus >= 400))
+    return false;
+  if (filters.status === "error" && row.responseStatus !== undefined && row.responseStatus < 400)
+    return false;
   if (filters.status === "running" && row.state !== "running") return false;
-  if (filters.since !== undefined && Date.parse(row.timestamp) < Date.parse(filters.since)) return false;
-  if (filters.until !== undefined && Date.parse(row.timestamp) > Date.parse(filters.until)) return false;
+  if (filters.since !== undefined && Date.parse(row.timestamp) < Date.parse(filters.since))
+    return false;
+  if (filters.until !== undefined && Date.parse(row.timestamp) > Date.parse(filters.until))
+    return false;
   if (filters.search !== undefined && filters.search.trim() !== "") {
     const haystack = [
       row.requestId,
@@ -269,7 +279,9 @@ function matchesFilters(row: RequestMetricRow, filters: RequestLogFilters): bool
       row.errorType,
       row.userId,
       row.apiKeyId,
-    ].join(" ").toLowerCase();
+    ]
+      .join(" ")
+      .toLowerCase();
     if (!haystack.includes(filters.search.toLowerCase())) return false;
   }
   return true;

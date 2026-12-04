@@ -36,9 +36,7 @@ describe("fixMissingToolResponsesOpenAI", () => {
         {
           role: "assistant",
           content: null,
-          tool_calls: [
-            { id: "t1", type: "function", function: { name: "a", arguments: "{}" } },
-          ],
+          tool_calls: [{ id: "t1", type: "function", function: { name: "a", arguments: "{}" } }],
         },
         { role: "tool", tool_call_id: "t1", content: "done" },
       ],

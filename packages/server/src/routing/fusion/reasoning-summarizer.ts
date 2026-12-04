@@ -51,17 +51,23 @@ export function parseOpenAIDelta(event: string): ParsedOpenAIDelta | null {
   const choice = choices?.[0];
   const delta = (choice?.["delta"] ?? {}) as Record<string, unknown>;
   const content = typeof delta["content"] === "string" ? delta["content"] : "";
-  const reasoningContent = typeof delta["reasoning_content"] === "string" ? delta["reasoning_content"] : "";
+  const reasoningContent =
+    typeof delta["reasoning_content"] === "string" ? delta["reasoning_content"] : "";
   const reasoningField = typeof delta["reasoning"] === "string" ? delta["reasoning"] : "";
   const toolCalls = delta["tool_calls"];
-  const toolCallDeltas = Array.isArray(toolCalls) ? (toolCalls as Array<Record<string, unknown>>) : [];
+  const toolCallDeltas = Array.isArray(toolCalls)
+    ? (toolCalls as Array<Record<string, unknown>>)
+    : [];
   return {
     chunk,
     content,
     reasoning: reasoningContent || reasoningField,
     hasToolCalls: toolCallDeltas.length > 0,
     toolCallDeltas,
-    finishReason: typeof choice?.["finish_reason"] === "string" ? (choice["finish_reason"] as string) : undefined,
+    finishReason:
+      typeof choice?.["finish_reason"] === "string"
+        ? (choice["finish_reason"] as string)
+        : undefined,
   };
 }
 
@@ -114,9 +120,15 @@ export function stripToolCallArtifacts(text: string): string {
     .replace(/<\|tool[_▁]?calls?[_▁]?(?:begin|end|start)?\|>/gi, " ")
     .replace(/\[TOOL_CALLS\][\s\S]*?(?:\[\/TOOL_CALLS\]|$)/gi, " ")
     // Fenced code blocks that are clearly tool invocations
-    .replace(/```(?:json|tool_code|tool_call)?\s*\{[^`]*"(?:tool_calls|tool_call|function_call)"[\s\S]*?```/gi, " ")
+    .replace(
+      /```(?:json|tool_code|tool_call)?\s*\{[^`]*"(?:tool_calls|tool_call|function_call)"[\s\S]*?```/gi,
+      " ",
+    )
     // Bare JSON blobs shaped like tool invocations: {"name": "...", "arguments": ...}
-    .replace(/\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|parameters|input)"\s*:[\s\S]*?\}\s*\}?/g, " ")
+    .replace(
+      /\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|parameters|input)"\s*:[\s\S]*?\}\s*\}?/g,
+      " ",
+    )
     .replace(/\{\s*"(?:tool_calls|tool_call|function_call)"\s*:[\s\S]*?\}\s*\}?/g, " ");
 
   // Collapse leftover blank runs created by removals (preserve paragraphs)
@@ -129,7 +141,8 @@ const SUBAGENT_IMPOSSIBLE_ACTION_CLAIM =
 
 const SUBAGENT_ACTION_CLAIM_REPLACEMENT =
   "[subagent invalid action claim removed: subagents cannot modify files, run commands, commit, push, or deploy]";
-const SUBAGENT_ADVISORY_MARKER = /\b(?:Analysis|Finding|Findings|Recommendation|Recommendations|Risk|Risks|Next|Suggested|Suggestion|Evidence|Rationale)\s*:/i;
+const SUBAGENT_ADVISORY_MARKER =
+  /\b(?:Analysis|Finding|Findings|Recommendation|Recommendations|Risk|Risks|Next|Suggested|Suggestion|Evidence|Rationale)\s*:/i;
 
 /**
  * Remove first-person action claims from reasoning-only subagents. Subagents
@@ -137,14 +150,20 @@ const SUBAGENT_ADVISORY_MARKER = /\b(?:Analysis|Finding|Findings|Recommendation|
  * allowed to execute tools or mutate the repository.
  */
 export function stripSubagentActionClaims(text: string): string {
-  let cleaned = text.split(/(\n+)/).map((part) => {
-    if (part.startsWith("\n")) return part;
-    if (!SUBAGENT_IMPOSSIBLE_ACTION_CLAIM.test(part)) return part;
-    const marker = part.match(SUBAGENT_ADVISORY_MARKER);
-    const preserved = marker?.index !== undefined && marker.index > 0 ? part.slice(marker.index).trimStart() : "";
-    const replacement = part.match(/^\s/)?.[0] ? ` ${SUBAGENT_ACTION_CLAIM_REPLACEMENT}` : SUBAGENT_ACTION_CLAIM_REPLACEMENT;
-    return preserved.length > 0 ? `${replacement}\n${preserved}` : replacement;
-  }).join("");
+  let cleaned = text
+    .split(/(\n+)/)
+    .map((part) => {
+      if (part.startsWith("\n")) return part;
+      if (!SUBAGENT_IMPOSSIBLE_ACTION_CLAIM.test(part)) return part;
+      const marker = part.match(SUBAGENT_ADVISORY_MARKER);
+      const preserved =
+        marker?.index !== undefined && marker.index > 0 ? part.slice(marker.index).trimStart() : "";
+      const replacement = part.match(/^\s/)?.[0]
+        ? ` ${SUBAGENT_ACTION_CLAIM_REPLACEMENT}`
+        : SUBAGENT_ACTION_CLAIM_REPLACEMENT;
+      return preserved.length > 0 ? `${replacement}\n${preserved}` : replacement;
+    })
+    .join("");
 
   cleaned = cleaned
     .replace(
@@ -241,7 +260,6 @@ const SMOOTH_MAX_CHARS = 56;
 
 /** Delay between emitted pieces (ms) — makes summaries read as a natural stream. */
 const SMOOTH_DELAY_MS = 24;
-
 
 /**
  * Re-chunks text into small word-boundary pieces emitted with short delays,
@@ -415,7 +433,9 @@ export class ReasoningSummarizer {
 
     const userParts: string[] = [];
     if (previousSummary !== undefined && previousSummary.trim().length > 0) {
-      userParts.push(`Previous summary (continue from here, do not repeat): ${previousSummary.trim()}`);
+      userParts.push(
+        `Previous summary (continue from here, do not repeat): ${previousSummary.trim()}`,
+      );
     }
     userParts.push(`Raw working notes segment:\n\n${trimmed.slice(0, 24000)}`);
 
@@ -562,14 +582,20 @@ export function compactFallbackSummary(text: string): string {
     if (out.length > 0 && out.length <= MAX_CHARS) return out;
     if (out.length > 0) {
       // A single overlong sentence — cut at a word boundary and close it.
-      const cut = out.slice(0, MAX_CHARS).replace(/\s+\S*$/, "").replace(/[,;:\s]+$/, "");
+      const cut = out
+        .slice(0, MAX_CHARS)
+        .replace(/\s+\S*$/, "")
+        .replace(/[,;:\s]+$/, "");
       return cut.length > 0 ? `${cut}.` : "";
     }
   }
 
   // No sentence boundaries at all — take a word-bounded lead and close it.
   if (cleaned.length <= MAX_CHARS) return /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
-  const cut = cleaned.slice(0, MAX_CHARS).replace(/\s+\S*$/, "").replace(/[,;:\s]+$/, "");
+  const cut = cleaned
+    .slice(0, MAX_CHARS)
+    .replace(/\s+\S*$/, "")
+    .replace(/[,;:\s]+$/, "");
   return cut.length > 0 ? `${cut}.` : "";
 }
 

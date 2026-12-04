@@ -52,11 +52,13 @@ export function completionPersistenceForRequest(
   return p.completionLoggingEnabled === true;
 }
 
-export function fusionUsageFromTrace(trace: Record<string, unknown> | undefined): {
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-} | undefined {
+export function fusionUsageFromTrace(trace: Record<string, unknown> | undefined):
+  | {
+      promptTokens: number;
+      completionTokens: number;
+      totalTokens: number;
+    }
+  | undefined {
   const costs = trace?.["costs"];
   if (!Array.isArray(costs) || costs.length === 0) return undefined;
   let promptTokens = 0;

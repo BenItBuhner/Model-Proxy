@@ -23,8 +23,6 @@ mkdirSync(join(tmpRoot, "models"), { recursive: true });
 mkdirSync(join(tmpRoot, "providers"), { recursive: true });
 setPrimaryConfigDirForTests(tmpRoot);
 
-
-
 beforeAll(() => {
   process.env.CLIENT_API_KEY = "admin-test-key";
   setStorageRootForTests(join(tmpRoot, ".storage"));
@@ -160,10 +158,7 @@ describe("admin routes", () => {
     expect(body.total_completed).toBe(3);
     expect(body.active_count).toBe(0);
     expect(body.has_more).toBe(false);
-    expect(body.records.map((record) => record.requestId)).toEqual([
-      "paginated-1",
-      "paginated-0",
-    ]);
+    expect(body.records.map((record) => record.requestId)).toEqual(["paginated-1", "paginated-0"]);
     resetRequestLogForTests();
     rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
   });
@@ -207,11 +202,16 @@ describe("admin routes", () => {
     expect(analytics.summary.totalTokens).toBe(10);
 
     const logsRes = await app.request("/v1/admin/logs?provider=demo", { headers: auth() });
-    const logs = (await json(logsRes)) as { total_completed: number; records: Array<{ requestId: string }> };
+    const logs = (await json(logsRes)) as {
+      total_completed: number;
+      records: Array<{ requestId: string }>;
+    };
     expect(logs.total_completed).toBe(1);
     expect(logs.records[0]?.requestId).toBe("analytics-route-1");
 
-    const timeseriesRes = await app.request("/v1/admin/analytics/timeseries?bucket=day", { headers: auth() });
+    const timeseriesRes = await app.request("/v1/admin/analytics/timeseries?bucket=day", {
+      headers: auth(),
+    });
     expect(timeseriesRes.status).toBe(200);
     const timeseries = (await json(timeseriesRes)) as {
       bucket: string;
@@ -232,9 +232,7 @@ describe("admin routes", () => {
       logical_name: "demo-model",
       timeout_seconds: 60,
       default_cooldown_seconds: 30,
-      model_routings: [
-        { provider: "groq", model: "demo-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "groq", model: "demo-backend", wire_protocol: "openai" }],
     };
 
     const createRes = await app.request("/v1/admin/config/models/demo-model", {
@@ -303,10 +301,7 @@ describe("admin routes", () => {
     expect(groq?.masked).toBe(true);
     expect(groq?.value).not.toBe("sk-groq-abcd");
 
-    const revealRes = await app.request(
-      "/v1/admin/config/env?reveal=true",
-      { headers: auth() },
-    );
+    const revealRes = await app.request("/v1/admin/config/env?reveal=true", { headers: auth() });
     const revealBody = (await json(revealRes)) as {
       entries: Array<{ key: string; value: string }>;
     };
@@ -436,7 +431,7 @@ describe("admin routes", () => {
       | undefined;
     for (let i = 0; i < 20; i++) {
       const statusRes = await app.request("/v1/admin/proxies", { headers: auth() });
-      statusBody = await json(statusRes) as typeof statusBody;
+      statusBody = (await json(statusRes)) as typeof statusBody;
       if (statusBody?.discovery_job?.status === "completed") break;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -465,5 +460,4 @@ describe("admin routes", () => {
     const body = (await json(res)) as { signup: { inviteSignupEnabled: boolean } };
     expect(body.signup.inviteSignupEnabled).toBe(true);
   });
-
 });
