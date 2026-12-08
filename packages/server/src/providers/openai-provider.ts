@@ -25,6 +25,7 @@ import {
 } from "./upstream-fetch.ts";
 import { buildEndpointUrl } from "./provider-helpers.ts";
 import { ensureGeminiToolCallSignatures } from "./gemini-thought-signatures.ts";
+import { providerRejectsNulCharacters, stripNulCharacters } from "./nul-sanitizer.ts";
 
 const log = createLogger("provider.openai");
 
@@ -728,6 +729,9 @@ export class OpenAIProvider extends AbstractProvider {
       applyPrefixCacheBust(payload, randomBytes(4).toString("hex"));
     }
 
+    if (providerRejectsNulCharacters(this.providerName)) {
+      return stripNulCharacters(payload);
+    }
     return payload;
   }
 
@@ -736,7 +740,11 @@ export class OpenAIProvider extends AbstractProvider {
     // complete validated request so newer official fields (background,
     // conversation, prompt-cache options, tool-specific options, etc.) are
     // not silently discarded by the transport.
-    return { ...args, model: args.model };
+    const payload: Record<string, unknown> = { ...args, model: args.model };
+    if (providerRejectsNulCharacters(this.providerName)) {
+      return stripNulCharacters(payload);
+    }
+    return payload;
   }
 }
 
