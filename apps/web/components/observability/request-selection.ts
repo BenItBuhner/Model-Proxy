@@ -4,21 +4,29 @@ export interface RequestSelection {
   selectedId?: string;
   record?: RequestLogRecord;
   cleared: boolean;
+  /** The record is no longer in the visible page (newer requests pushed it
+   * off) and is shown from the last copy seen. */
+  outOfView?: boolean;
 }
 
-/** Reconcile a selection with the currently visible result set. A selection
- * that was filtered or paged out is cleared; it is never represented by a
- * cached record and never silently retargeted to an unrelated row. */
+/** Reconcile a selection with the currently visible result set. Explicit view
+ * changes (filters, paging) clear the selection at the call site. A selected
+ * row that merely scrolled off the live page keeps showing its last-seen copy
+ * (`retained`) so polling never closes the detail an operator is reading. A
+ * selection is never silently retargeted to an unrelated row. */
 export function reconcileRequestSelection(
   records: RequestLogRecord[],
   selectedId: string | undefined,
   autoSelectFirst = false,
+  retained?: RequestLogRecord,
 ): RequestSelection {
   if (selectedId !== undefined) {
     const record = records.find((candidate) => candidate.requestId === selectedId);
-    return record === undefined
-      ? { selectedId: undefined, record: undefined, cleared: true }
-      : { selectedId, record, cleared: false };
+    if (record !== undefined) return { selectedId, record, cleared: false };
+    if (retained?.requestId === selectedId) {
+      return { selectedId, record: retained, cleared: false, outOfView: true };
+    }
+    return { selectedId: undefined, record: undefined, cleared: true };
   }
 
   const first = autoSelectFirst ? records[0] : undefined;

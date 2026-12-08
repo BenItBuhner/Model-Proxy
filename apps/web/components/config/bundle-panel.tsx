@@ -15,6 +15,7 @@ import {
   type ImportReport,
 } from "@/lib/bundle-api";
 import {
+  bundleApplyConfirmation,
   DEFAULT_IMPORT_OPTIONS,
   beginBundlePreview,
   canApplyBundlePreview,
@@ -175,6 +176,13 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
     ) {
       return;
     }
+    const previewDiff = previewRef.current?.diff;
+    if (
+      previewDiff !== undefined &&
+      !window.confirm(bundleApplyConfirmation(previewDiff, applyOptions))
+    ) {
+      return;
+    }
 
     // A second click in the same render must not issue a duplicate write.
     applyInFlightRef.current = true;
@@ -206,6 +214,13 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
             setStatus("reauth required");
           }
         }
+        // The staged file is now the live config; drop it so the panel does
+        // not invite re-previewing and re-applying it. The report stays.
+        previewSequenceRef.current += 1;
+        fileReadSequenceRef.current += 1;
+        stagedBundleRef.current = undefined;
+        setStagedBundle(undefined);
+        setStagedFilename("");
         onApplied?.();
       }
     } catch (err) {

@@ -24,7 +24,7 @@ bun run check
 
 This enforces formatting, linting, typechecking, deterministic tests, and all primary builds. Ordinary tests must not require provider credentials, a real `.env`, local model configuration, or external network access. Live provider conformance is explicitly opt-in and is never part of the standard PR gate.
 
-For the isolated browser demo, install Chromium once with `bunx playwright install chromium`, then run `bun run demo:api-first`. To use an existing system Chrome instead, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/path/to/chrome`. The Playwright harness builds the static UI, starts the real server with a scrubbed environment and temporary data/storage directories, uses a loopback-only fake upstream, and deletes its fixture configuration at the end. It never reuses a running server or the default Model Proxy data directory.
+For the isolated browser demo, install Chromium once with `bunx playwright install chromium`, then run `bun run demo:api-first`. To use an existing system Chrome instead, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/path/to/chrome`. `demo:api-first` builds the static UI first (plain `bun run test:e2e` serves whatever is already in `apps/web/out`). The Playwright harness starts the real server with a scrubbed environment and temporary data/storage directories, uses a loopback-only fake upstream, and deletes its fixture configuration at the end. It never reuses a running server or the default Model Proxy data directory.
 
 ## Refactors
 

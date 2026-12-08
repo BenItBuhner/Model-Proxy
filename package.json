@@ -24,7 +24,7 @@
     "eval:fusion-quality": "bun run --cwd packages/server eval:fusion-quality",
     "eval:fusion-scorecard": "bun run --cwd packages/server eval:fusion-scorecard",
     "typecheck": "bun run --cwd packages/contracts typecheck && bun run --cwd packages/server typecheck && bun run --cwd apps/cli typecheck && bun run --cwd apps/web typecheck && tsc --project scripts/api-first-migration/tsconfig.json && tsc --project tsconfig.e2e.json",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run build:web && bun run build:cli"

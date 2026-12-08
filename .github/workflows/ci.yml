@@ -22,6 +22,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bun run format:check
       - run: bun run lint
@@ -43,8 +48,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bun run build:web
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
       - if: failure()
@@ -61,21 +75,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --tag model-proxy-ci .
-      - id: container
-        run: |
-          container_id="$(docker run --detach --publish 127.0.0.1::9876 model-proxy-ci)"
-          echo "id=${container_id}" >> "${GITHUB_OUTPUT}"
-          echo "${container_id}" > /tmp/model-proxy-ci-container
+      - name: Start container
+        run: docker run --detach --publish 127.0.0.1::9876 model-proxy-ci > /tmp/model-proxy-ci-container
       - name: Verify health and static admin UI
         run: |
           container_id="$(cat /tmp/model-proxy-ci-container)"
           port="$(docker port "${container_id}" 9876/tcp | sed 's/.*://')"
+          healthy=false
           for attempt in $(seq 1 60); do
-            if curl --fail --silent "http://127.0.0.1:${port}/health" >/tmp/model-proxy-health.json; then
+            if curl --fail --silent "http://127.0.0.1:${port}/health" >/dev/null; then
+              healthy=true
               break
             fi
             sleep 1
           done
+          if [ "${healthy}" != true ]; then
+            docker logs "${container_id}"
+            exit 1
+          fi
           curl --fail --silent "http://127.0.0.1:${port}/health/ready"
           curl --fail --silent "http://127.0.0.1:${port}/" | grep --quiet '<html'
           status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${port}/v1/models")"

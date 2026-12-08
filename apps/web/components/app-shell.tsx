@@ -88,6 +88,8 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   const mobileDialogRef = useRef<HTMLElement>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closedByNavigationRef = useRef(false);
+  const backgroundRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,6 +112,9 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   }, []);
 
   useEffect(() => {
+    // Navigation closes the drawer; focus then belongs to the new page, not
+    // the trigger that opened the drawer.
+    closedByNavigationRef.current = true;
     setMobileNavOpen(false);
   }, [pathname]);
 
@@ -117,6 +122,10 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
     if (!mobileNavOpen) return;
 
     const previousOverflow = document.body.style.overflow;
+    closedByNavigationRef.current = false;
+    // React 18 does not forward the `inert` prop, so set the attribute directly.
+    const background = backgroundRef.current;
+    background?.setAttribute("inert", "");
     const dialog = mobileDialogRef.current;
     const trigger = mobileTriggerRef.current;
     const focusableSelector = [
@@ -164,8 +173,10 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
+      background?.removeAttribute("inert");
       const restoreTarget = restoreFocusRef.current ?? trigger;
-      if (restoreTarget?.isConnected) restoreTarget.focus();
+      restoreFocusRef.current = null;
+      if (!closedByNavigationRef.current && restoreTarget?.isConnected) restoreTarget.focus();
     };
   }, [mobileNavOpen]);
 
@@ -213,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
       />
       <div
         className="mx-auto flex min-h-screen max-w-[1400px] flex-col px-4 py-4 lg:flex-row lg:px-6 lg:py-8"
-        inert={mobileNavOpen ? true : undefined}
+        ref={backgroundRef}
       >
         <header className="sticky top-0 z-40 -mx-4 mb-5 flex items-center justify-between border-b border-ink-500 bg-ink-900/95 px-4 py-3 backdrop-blur lg:hidden">
           <BrandMark />
@@ -417,6 +428,7 @@ function SideRailContent({
               key={item.href}
               href={item.href}
               onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "group flex items-center justify-between border-l-2 border-transparent px-3 py-2 font-mono text-[11px] uppercase tracking-[0.2em] transition-colors",
                 active
@@ -426,6 +438,7 @@ function SideRailContent({
             >
               <span className="flex items-center gap-3">
                 <span
+                  aria-hidden="true"
                   className={cn(
                     "text-bone-300 group-hover:text-phosphor-500",
                     active && "text-phosphor-500",
@@ -435,7 +448,11 @@ function SideRailContent({
                 </span>
                 {item.label}
               </span>
-              {active ? <span className="text-phosphor-500">›</span> : null}
+              {active ? (
+                <span aria-hidden="true" className="text-phosphor-500">
+                  ›
+                </span>
+              ) : null}
             </Link>
           );
         })}

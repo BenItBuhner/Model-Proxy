@@ -27,7 +27,12 @@ import { StatusDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { apiFetch } from "@/lib/api";
-import { getMe, type ObservabilityFilters, type PrincipalInfo } from "@/lib/endpoints";
+import {
+  getMe,
+  type ObservabilityFilters,
+  type PrincipalInfo,
+  type RequestLogRecord,
+} from "@/lib/endpoints";
 import { openEventStream, type EventStreamHandle } from "@/lib/test-dispatch";
 import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 
@@ -114,6 +119,7 @@ function AdminUsageView({
   const [trace, setTrace] = useState<RequestTrace | undefined>(undefined);
   const [loadingTrace, setLoadingTrace] = useState(false);
   const suppressAutoSelectRef = useRef(false);
+  const retainedRecordRef = useRef<RequestLogRecord | undefined>(undefined);
 
   // One filter model: the time-range window merged with the filter bar drives
   // the summary tiles, trend chart, route breakdown, and request log alike.
@@ -129,7 +135,9 @@ function AdminUsageView({
       records,
       selectedId,
       !suppressAutoSelectRef.current,
+      retainedRecordRef.current,
     );
+    retainedRecordRef.current = selection.record;
     if (selection.cleared) {
       suppressAutoSelectRef.current = true;
       setSelectedId(undefined);
@@ -189,7 +197,7 @@ function AdminUsageView({
         if (!cancelled) setLoadingTrace(false);
       }
     }
-    loadTrace();
+    void loadTrace();
     return () => {
       cancelled = true;
       stream?.close();
@@ -197,7 +205,7 @@ function AdminUsageView({
   }, [selectedId]);
 
   const selectedRecord = useMemo(
-    () => reconcileRequestSelection(records, selectedId).record,
+    () => reconcileRequestSelection(records, selectedId, false, retainedRecordRef.current).record,
     [records, selectedId],
   );
   const selectedTrace = traceForSelectedRequest(trace, selectedId);

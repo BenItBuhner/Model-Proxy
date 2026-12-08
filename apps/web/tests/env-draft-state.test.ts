@@ -42,9 +42,17 @@ describe("environment draft dirtiness", () => {
       value: "replacement",
       masked: true,
       touched: true,
+      sourceKey: "OPENAI_API_KEY",
+      hidden: false,
     });
     expect(initial.rows[0]?.value).toBe("••••••••");
-    expect(added.rows.at(-1)).toEqual({ key: "", value: "", masked: false, touched: true });
+    expect(added.rows.at(-1)).toEqual({
+      key: "",
+      value: "",
+      masked: false,
+      touched: true,
+      hidden: false,
+    });
   });
 });
 
@@ -85,6 +93,35 @@ describe("environment polling and reveal snapshots", () => {
       value: "actual-secret",
       masked: false,
       touched: false,
+      sourceKey: "OPENAI_API_KEY",
+      hidden: false,
     });
+  });
+});
+
+describe("saving masked secrets", () => {
+  it("sends untouched hidden secrets by reference, never their masked text", () => {
+    const added = updateEnvRow(addEnvRow(initial), 2, { key: "NEW", value: "v" });
+    expect(envEntriesForSave(added)).toEqual([
+      { key: "OPENAI_API_KEY", keepFrom: "OPENAI_API_KEY" },
+      { key: "REGION", value: "us-east" },
+      { key: "NEW", value: "v" },
+    ]);
+  });
+
+  it("keeps the stored value when a hidden secret is only renamed", () => {
+    const renamed = updateEnvRow(initial, 0, { key: "OPENAI_KEY_2" });
+    expect(envEntriesForSave(renamed)[0]).toEqual({
+      key: "OPENAI_KEY_2",
+      keepFrom: "OPENAI_API_KEY",
+    });
+  });
+
+  it("sends revealed secrets by value", () => {
+    const revealed = envDraftFromEntries(
+      [{ key: "OPENAI_API_KEY", value: "real", masked: true }],
+      true,
+    );
+    expect(envEntriesForSave(revealed)).toEqual([{ key: "OPENAI_API_KEY", value: "real" }]);
   });
 });

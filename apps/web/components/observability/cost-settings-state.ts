@@ -23,7 +23,7 @@ export type CostSettingsAction =
   | { type: "loadSucceeded"; generation: number; text: string }
   | { type: "loadFailed"; generation: number; message: string }
   | { type: "edit"; text: string }
-  | { type: "saveStarted" }
+  | { type: "saveStarted"; generation: number }
   | { type: "saveSucceeded"; generation: number }
   | { type: "saveFailed"; generation: number; message: string };
 
@@ -66,7 +66,9 @@ export function costSettingsReducer(
         ? { ...state, text: action.text, message: undefined }
         : state;
     case "saveStarted":
-      return canSaveCostSettings(state) ? { ...state, saving: true, message: undefined } : state;
+      return canSaveCostSettings(state) && state.generation === action.generation
+        ? { ...state, saving: true, message: undefined }
+        : state;
     case "saveSucceeded":
       if (!isCurrentSave(state, action.generation)) return state;
       return { ...state, saving: false, message: "saved" };

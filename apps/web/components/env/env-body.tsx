@@ -43,8 +43,8 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
         if (sequence !== loadSequenceRef.current) return;
         const current = draftRef.current;
         const next = force
-          ? envDraftFromEntries(result.entries)
-          : applyEnvSnapshot(current, result.entries);
+          ? envDraftFromEntries(result.entries, reveal)
+          : applyEnvSnapshot(current, result.entries, reveal);
         if (next !== current) commitDraft(next);
         setPath(result.path);
         setError(undefined);
@@ -80,16 +80,13 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
   }
 
   function toggleRevealed(): void {
+    // Revealing needs a fresh snapshot, which would discard local edits; the
+    // button is disabled while the draft is dirty.
+    if (draftRef.current.dirty) return;
     const next = !revealedRef.current;
     revealedRef.current = next;
     setRevealed(next);
-    if (draftRef.current.dirty) {
-      // Switching the input display mode is safe; fetching a fresh snapshot is
-      // not. Keep every edited and deleted row until the operator saves.
-      setStatus("unsaved edits kept · save to refresh secret values");
-      return;
-    }
-    void load(next);
+    void load(next, true);
   }
 
   async function persist(): Promise<void> {
@@ -114,7 +111,12 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
   const rows = draft.rows;
   const actions = (
     <>
-      <Button variant="outline" onClick={toggleRevealed} disabled={saving}>
+      <Button
+        variant="outline"
+        onClick={toggleRevealed}
+        disabled={saving || draft.dirty}
+        title={draft.dirty ? "save or discard edits before revealing secrets" : undefined}
+      >
         {revealed ? "hide secrets" : "reveal secrets"}
       </Button>
       <Button variant="outline" onClick={addRow} disabled={saving}>
@@ -198,10 +200,12 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
                     </label>
                     <Input
                       id={valueId}
-                      value={row.value}
+                      // A hidden row holds the server's masked display text;
+                      // never let typing append to it.
+                      value={row.hidden ? "" : row.value}
                       disabled={saving}
                       onChange={(event) => changeRow(index, { value: event.target.value })}
-                      placeholder={row.masked ? "(value hidden)" : "value"}
+                      placeholder={row.hidden ? `${row.value} · unchanged` : "value"}
                       monospace
                       type={row.masked && !revealed ? "password" : "text"}
                     />

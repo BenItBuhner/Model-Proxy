@@ -189,6 +189,10 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     ).toBeVisible();
     const apply = page.getByRole("button", { name: "apply", exact: true });
     await expect(apply).toBeEnabled();
+    page.once("dialog", (dialog) => {
+      expect(dialog.message()).toContain("Apply this bundle");
+      void dialog.accept();
+    });
     await apply.click();
     await expect(page.getByText("last import", { exact: true })).toBeVisible();
     await expect(page.getByText("applied", { exact: true }).last()).toBeVisible();

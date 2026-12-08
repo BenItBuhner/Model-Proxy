@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_IMPORT_OPTIONS,
+  bundleApplyConfirmation,
   beginBundlePreview,
   canApplyBundlePreview,
   cloneImportOptions,
@@ -142,5 +143,28 @@ describe("bundle apply equivalence", () => {
     liveControls.sections.env = false;
     liveControls.strict = false;
     expect(optionsForBundleApply(previewed, previewOptions)).toEqual(previewOptions);
+  });
+});
+
+describe("bundle apply confirmation", () => {
+  const diff: BundleDiff = {
+    providers: { add: ["a"], overwrite: ["b", "c"], unchanged: [], errors: [] },
+    models: { add: [], overwrite: ["m"], unchanged: [], errors: [] },
+    env: { add: ["CLIENT_API_KEY"], overwrite: [], unchanged: [], skipped: [] },
+    normalizations: [],
+    bundle_version: "1",
+    dry_run: true,
+  };
+
+  it("summarises only enabled sections and calls out an admin-key change", () => {
+    const text = bundleApplyConfirmation(diff, {
+      conflict_policy: "overwrite",
+      strict: false,
+      sections: { providers: true, models: false, env: true },
+    });
+    expect(text).toContain("conflicts: overwrite");
+    expect(text).toContain("providers: 1 added, 2 overwritten");
+    expect(text).not.toContain("models:");
+    expect(text).toContain("CLIENT_API_KEY will change");
   });
 });

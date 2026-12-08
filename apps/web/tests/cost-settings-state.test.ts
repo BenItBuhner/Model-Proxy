@@ -21,7 +21,7 @@ describe("cost settings loading lifecycle", () => {
     expect(canEditCostSettings(loading)).toBe(false);
     expect(canSaveCostSettings(loading)).toBe(false);
     expect(costSettingsReducer(loading, { type: "edit", text: "stale edit" })).toBe(loading);
-    expect(costSettingsReducer(loading, { type: "saveStarted" })).toBe(loading);
+    expect(costSettingsReducer(loading, { type: "saveStarted", generation: 1 })).toBe(loading);
 
     const ready = costSettingsReducer(loading, {
       type: "loadSucceeded",
@@ -102,7 +102,7 @@ describe("cost settings save lifecycle", () => {
       INITIAL_COST_SETTINGS_STATE,
       { type: "open" },
       { type: "loadSucceeded", generation: 1, text: "{}" },
-      { type: "saveStarted" },
+      { type: "saveStarted", generation: 1 },
     );
     expect(ready.saving).toBe(true);
     expect(canSaveCostSettings(ready)).toBe(false);
@@ -119,7 +119,7 @@ describe("cost settings save lifecycle", () => {
       INITIAL_COST_SETTINGS_STATE,
       { type: "open" },
       { type: "loadSucceeded", generation: 1, text: "{}" },
-      { type: "saveStarted" },
+      { type: "saveStarted", generation: 1 },
     );
     const saved = costSettingsReducer(saving, { type: "saveSucceeded", generation: 1 });
     expect(saved.saving).toBe(false);

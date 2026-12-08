@@ -309,7 +309,9 @@ export async function getEnv(reveal = false): Promise<{ entries: EnvEntry[]; pat
   return apiFetch(`/v1/admin/config/env${reveal ? "?reveal=true" : ""}`);
 }
 
-export async function saveEnv(entries: Array<{ key: string; value: string }>): Promise<{
+export async function saveEnv(
+  entries: Array<{ key: string; value: string } | { key: string; keepFrom: string }>,
+): Promise<{
   applied: number;
   skipped: string[];
   path: string;

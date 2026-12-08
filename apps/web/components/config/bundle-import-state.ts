@@ -122,3 +122,21 @@ export function optionsForBundleApply(
   if (preview === undefined || !canApplyBundlePreview(preview, currentOptions)) return undefined;
   return cloneImportOptions(preview.options);
 }
+
+/** Confirmation text for an apply. Only sections that are enabled count, and
+ * the CLIENT_API_KEY call-out exists because applying it logs the browser out. */
+export function bundleApplyConfirmation(diff: BundleDiff, options: ExplicitImportOptions): string {
+  const lines: string[] = [];
+  const describe = (label: string, section: { add: string[]; overwrite: string[] }): void => {
+    lines.push(`${label}: ${section.add.length} added, ${section.overwrite.length} overwritten`);
+  };
+  if (options.sections.providers) describe("providers", diff.providers);
+  if (options.sections.models) describe("models", diff.models);
+  if (options.sections.env) {
+    describe("settings & secrets", diff.env);
+    if ([...diff.env.add, ...diff.env.overwrite].includes("CLIENT_API_KEY")) {
+      lines.push("CLIENT_API_KEY will change; this browser session will re-authenticate.");
+    }
+  }
+  return [`Apply this bundle (conflicts: ${options.conflict_policy})?`, "", ...lines].join("\n");
+}

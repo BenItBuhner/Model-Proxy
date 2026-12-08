@@ -67,3 +67,21 @@ describe("request trace selection", () => {
     expect(traceForSelectedRequest(newTrace, "request-b")).toBe(newTrace);
   });
 });
+
+describe("selection that scrolls off the live page", () => {
+  it("keeps showing the last-seen record instead of closing the detail", () => {
+    const selected = record("request-a");
+    const result = reconcileRequestSelection([record("request-z")], "request-a", true, selected);
+    expect(result).toEqual({
+      selectedId: "request-a",
+      record: selected,
+      cleared: false,
+      outOfView: true,
+    });
+  });
+
+  it("ignores a retained record for a different request", () => {
+    const result = reconcileRequestSelection([], "request-a", false, record("request-b"));
+    expect(result.cleared).toBe(true);
+  });
+});

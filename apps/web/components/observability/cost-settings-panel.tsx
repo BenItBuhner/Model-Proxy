@@ -53,7 +53,7 @@ export function CostSettingsPanel(): React.ReactElement {
       return;
     }
 
-    dispatch({ type: "saveStarted" });
+    dispatch({ type: "saveStarted", generation });
     try {
       await saveAnalyticsPricing(parsed);
       dispatch({ type: "saveSucceeded", generation });

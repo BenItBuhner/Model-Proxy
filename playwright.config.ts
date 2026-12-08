@@ -12,6 +12,9 @@ const root = join(tmpdir(), `model-proxy-api-first-e2e-${port}`);
 const baseURL = `http://127.0.0.1:${port}`;
 const path = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
 const bun = process.env.BUN_BIN ?? "bun";
+// PLAYWRIGHT_RECORD_VIDEO=1 records every test at a watchable pace for demos.
+const recordVideo = process.env.PLAYWRIGHT_RECORD_VIDEO === "1";
+const viewport = { width: 1440, height: 900 };
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -30,10 +33,14 @@ export default defineConfig({
     baseURL,
     browserName: "chromium",
     headless: true,
-    launchOptions:
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH !== undefined
+    viewport,
+    launchOptions: {
+      ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH !== undefined
         ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
-        : {},
+        : {}),
+      ...(recordVideo ? { slowMo: 400 } : {}),
+    },
+    video: recordVideo ? { mode: "on", size: viewport } : "off",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
