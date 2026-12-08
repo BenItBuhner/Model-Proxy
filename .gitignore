@@ -75,3 +75,4 @@ deploy/caddy/upstreams/active.caddy
 !config/providers/.gitkeep
 !config/models/.gitkeep
 backups/
+demo-output/
