@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-
+import { parsePositiveInt } from "../shared/utils.ts";
 import type { RequestLogRecord } from "../observability/ring-buffer.ts";
 import type { Principal } from "./identity-store.ts";
 import { readSignupSettings } from "./identity-store.ts";
@@ -67,24 +66,41 @@ export function setUserLimits(userId: string, limits: UserLimits): UserLimits {
 }
 
 // A reservation begins at reserveRequest and ends when request-log finalizes the
-// same request. Keyed reservations make duplicate finalization harmless. The
-// unkeyed queue preserves compatibility for callers using the original API.
-const activeReservations = new Map<string, string>();
-const unkeyedReservations = new Map<string, string[]>();
+// same request. Keyed reservations make duplicate finalization harmless.
+// Reservations older than STALE_RESERVATION_MS are pruned so a leaked slot can
+// never block a user forever; request-log uses the same threshold for inflight
+// records.
+export const STALE_RESERVATION_MS =
+  parsePositiveInt(process.env.REQUEST_LOG_STALE_RUNNING_MS) ?? 30 * 60 * 1000;
+
+interface Reservation {
+  userId: string;
+  startedAtEpochMs: number;
+}
+
+const activeReservations = new Map<string, Reservation>();
 const committedUsage = new Set<string>();
 const MAX_COMMITTED_USAGE_IDS = 10_000;
 
+/**
+ * Reserve a concurrency slot (and count the request against rate limits) for
+ * `requestId`. Owner/bypass principals are tracked for display but never
+ * limited. Callers must pair a successful reservation with releaseRequest or
+ * request-log finalization.
+ */
 export function reserveRequest(
   p: Principal | undefined,
-  estimatedTokens = 0,
-  requestId?: string,
+  estimatedTokens: number,
+  requestId: string,
 ): LimitDecision {
-  if (p === undefined || p.ownerBypass || p.isOwner || p.userId === undefined)
-    return { allowed: true };
+  if (p === undefined || p.userId === undefined) return { allowed: true };
   const userId = p.userId;
-  const reservationId = requestId ?? randomUUID();
-  const key = reservationKey(userId, reservationId);
-  if (requestId !== undefined && activeReservations.has(key)) return { allowed: true };
+  const key = reservationKey(userId, requestId);
+  if (activeReservations.has(key)) return { allowed: true };
+  if (p.ownerBypass || p.isOwner) {
+    activeReservations.set(key, { userId, startedAtEpochMs: Date.now() });
+    return { allowed: true };
+  }
 
   const limits = getUserLimits(userId);
   const now = new Date();
@@ -145,39 +161,20 @@ export function reserveRequest(
     return { allowed: true };
   });
   const result = decision();
-  if (result.allowed) {
-    activeReservations.set(key, userId);
-    if (requestId === undefined) {
-      const queue = unkeyedReservations.get(userId) ?? [];
-      queue.push(key);
-      unkeyedReservations.set(userId, queue);
-    }
-  }
+  if (result.allowed) activeReservations.set(key, { userId, startedAtEpochMs: Date.now() });
   return result;
 }
 
 /** Release a concurrency reservation. Finalization is idempotent per request. */
-export function releaseRequest(userId: string, requestId?: string): boolean {
-  if (requestId !== undefined && activeReservations.delete(reservationKey(userId, requestId))) {
-    return true;
-  }
-  const queue = unkeyedReservations.get(userId);
-  if (queue === undefined) return false;
-  while (queue.length > 0) {
-    const key = queue.shift()!;
-    if (activeReservations.delete(key)) {
-      if (queue.length === 0) unkeyedReservations.delete(userId);
-      return true;
-    }
-  }
-  unkeyedReservations.delete(userId);
-  return false;
+export function releaseRequest(userId: string, requestId: string): boolean {
+  return activeReservations.delete(reservationKey(userId, requestId));
 }
 
 export function commitRequestUsage(record: RequestLogRecord): void {
-  if (record.userId === undefined || record.ownerBypass === true) return;
+  if (record.userId === undefined) return;
   const userId = record.userId;
   releaseRequest(userId, record.requestId);
+  if (record.ownerBypass === true) return;
 
   const usageKey = reservationKey(userId, record.requestId);
   if (committedUsage.has(usageKey)) return;
@@ -204,16 +201,28 @@ export function commitRequestUsage(record: RequestLogRecord): void {
 /** Clear process-local reservation/finalization state between isolated tests. */
 export function resetLimitStoreForTests(): void {
   activeReservations.clear();
-  unkeyedReservations.clear();
   committedUsage.clear();
 }
 
-function activeRequestCountForUser(userId: string): number {
+/**
+ * Number of in-flight requests holding a slot for `userId`. Single source of
+ * truth for both concurrency enforcement and the admin display; stale
+ * reservations are pruned first.
+ */
+export function activeRequestCountForUser(userId: string): number {
+  pruneStaleReservations();
   let count = 0;
-  for (const reservedUserId of activeReservations.values()) {
-    if (reservedUserId === userId) count += 1;
+  for (const reservation of activeReservations.values()) {
+    if (reservation.userId === userId) count += 1;
   }
   return count;
+}
+
+function pruneStaleReservations(): void {
+  const cutoff = Date.now() - STALE_RESERVATION_MS;
+  for (const [key, reservation] of activeReservations) {
+    if (reservation.startedAtEpochMs <= cutoff) activeReservations.delete(key);
+  }
 }
 
 function reservationKey(userId: string, requestId: string): string {

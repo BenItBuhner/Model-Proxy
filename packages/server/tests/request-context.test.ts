@@ -17,17 +17,20 @@ import {
 import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
 import { rmWithRetry } from "./support.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const root = mkdtempSync(join(tmpdir(), "mp-request-context-"));
 
 beforeEach(() => {
   setStorageRootForTests(root);
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   eventSink._resetForTests();
 });
 
 afterEach(() => {
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   eventSink._resetForTests();
   closeOperationalDbForTests();
   setStorageRootForTests(undefined);

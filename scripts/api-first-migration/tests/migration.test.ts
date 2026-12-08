@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCli } from "../cli.ts";
-import { unlinkRegularFile, writeJsonAtomic } from "../fs-utils.ts";
+import { atomicWriteFile, unlinkRegularFile, writeJsonAtomic } from "../fs-utils.ts";
 import {
   applyMigrationPlanAtomically,
   finalizeMigration,
@@ -98,13 +98,13 @@ describe("plan and decisions", () => {
     expect(rendered).toContain("Models with zero surviving primary routes: 1");
     for (const canary of allCanaryValues()) expect(rendered).not.toContain(canary);
     const template = readJson(output);
-    expect(template.decisions.map((decision: any) => decision.logical_name).sort()).toEqual([
+    expect(template.decisions.map((decision) => decision.logical_name).sort()).toEqual([
       "alias",
       "doomed",
       "mixed",
     ]);
-    expect(template.decisions.every((decision: any) => decision.action === null)).toBe(true);
-    expect(template.decisions.some((decision: any) => decision.model_routings !== undefined)).toBe(
+    expect(template.decisions.every((decision) => decision.action === null)).toBe(true);
+    expect(template.decisions.some((decision) => decision.model_routings !== undefined)).toBe(
       false,
     );
     expect(statSync(output).mode & 0o777).toBe(0o600);
@@ -132,7 +132,7 @@ describe("plan and decisions", () => {
   test("decision validation fails closed on missing, unknown, retired, malformed, and invalid keep choices", () => {
     const f = fixture();
     const base = validDecisions();
-    const attempt = (decisions: any) => {
+    const attempt = (decisions: unknown) => {
       writeJson(f.decisions, decisions);
       return () => prepareMigration(prepareOptions(f));
     };
@@ -214,9 +214,7 @@ describe("prepare", () => {
       expect(existsSync(join(root, "models", "doomed.json"))).toBe(false);
       const mixed = readJson(join(root, "models", "mixed.json"));
       expect(
-        mixed.model_routings.every(
-          (route: any) => !["codex", "supergrok"].includes(route.provider),
-        ),
+        mixed.model_routings.every((route) => !["codex", "supergrok"].includes(route.provider)),
       ).toBe(true);
       expect(mixed.fallback_model_routings).not.toContain("doomed");
       const alias = readJson(join(root, "models", "alias.json"));
@@ -387,6 +385,42 @@ describe("prepare", () => {
 
     for (const [path, original] of originals) {
       expect(readFileSync(path)).toEqual(original);
+    }
+  });
+});
+
+describe("file permission preservation", () => {
+  test("rewritten configs and .env keep their original mode, including on rollback", () => {
+    for (const fail of [false, true]) {
+      const f = fixture();
+      const snapshot = scanSources({
+        dataDir: f.dataDir,
+        storageDir: f.storageDir,
+        legacyConfig: f.legacyConfig,
+        legacyEnv: f.legacyEnv,
+      });
+      const plan = buildMigrationPlan(snapshot, loadDecisions(f.decisions, snapshot));
+      const rewritten = plan.writes.find((write) => existsSync(write.path))!.path;
+      chmodSync(rewritten, 0o644);
+      chmodSync(f.legacyEnv, 0o640);
+      const apply = () =>
+        applyMigrationPlanAtomically(
+          plan,
+          fail
+            ? {
+                writeJson: writeJsonAtomic,
+                deleteFile: unlinkRegularFile,
+                writeText(path, text, mode) {
+                  atomicWriteFile(path, text, mode);
+                  throw new Error("injected failure after .env write");
+                },
+              }
+            : undefined,
+        );
+      if (fail) expect(apply).toThrow("rollback completed");
+      else apply();
+      expect(statSync(rewritten).mode & 0o777).toBe(0o644);
+      expect(statSync(f.legacyEnv).mode & 0o777).toBe(0o640);
     }
   });
 });

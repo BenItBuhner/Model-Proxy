@@ -30,6 +30,7 @@ import {
 } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
 import type { Principal } from "../src/storage/identity-store.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-no-estimate-${process.pid}-${Date.now()}`);
 const PROVIDERS = ["noest-a", "noest-b", "noest-paid", "noest-vision"];
@@ -345,6 +346,7 @@ describe("(e) only upstream usage is recorded", () => {
 
   test("request log: no usage -> null tokens and zero cost; real usage is kept", () => {
     resetRequestLogForTests();
+    resetLimitStoreForTests();
     recordRequestStart({
       requestId: "noest-1",
       endpoint: "/v1/chat/completions",
@@ -383,6 +385,7 @@ describe("(e) only upstream usage is recorded", () => {
     expect(real.completionTokens).toBe(12);
     expect(real.totalTokens).toBe(142589);
     resetRequestLogForTests();
+    resetLimitStoreForTests();
   });
 
   test("no proxy-side estimator module remains", () => {

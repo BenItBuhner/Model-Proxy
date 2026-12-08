@@ -20,6 +20,7 @@ import { providerRegistry } from "../src/providers/registry.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-events-${process.pid}-${Date.now()}`);
 
@@ -278,6 +279,7 @@ afterEach(() => {
   FakeProvider.streamCalls = [];
   eventSink._resetForTests();
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 

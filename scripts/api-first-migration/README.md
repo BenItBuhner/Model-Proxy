@@ -115,7 +115,9 @@ Fixtures use temporary directories only, including storage outside the data dire
 
 - Only direct `config/providers/*.json` and `config/models/*.json` chat-model files are migrated. Audio-model configs and arbitrary application-specific files are backed up but not rewritten.
 - The whole-tree backup is not a global point-in-time filesystem transaction. Each SQLite snapshot is internally consistent; stopping the service is required for cross-file consistency and to prevent concurrent config changes.
-- Multi-file config rollback is best effort, not a filesystem-wide transaction. Finalize is atomic per SQLite database, not across multiple independent database files.
+- Multi-file config rollback is best effort, not a filesystem-wide transaction. Finalize commits per SQLite database, not as one transaction across independent database files. To narrow that gap it first rehearses the drop and all preservation/integrity checks inside a rolled-back transaction on every database, and only then commits each one; if a commit still fails, the error names the databases already finalized and points to the fresh finalize backup.
+- The legacy `.env` parser handles single-line `KEY=value` assignments, comments, and blank lines only. Multi-line quoted values are not supported and are rejected; collapse them to one line first.
+- Rewritten config files and `.env` keep their original permission bits (as does rollback); only newly created files are written 0600.
 - Existing config schemas are checked for the fields needed by the migration; this utility does not replace the application's full runtime schema validation.
 - A failed backup may leave an incomplete private directory without `manifest.json`. Do not reuse it; investigate and handle it under operator policy. The utility never recursively deletes it.
 - Backups are not encrypted. Protect and dispose of them according to local secret-handling policy.

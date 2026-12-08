@@ -1,6 +1,7 @@
 import { readJsonObject } from "../read-json-object.ts";
 import { isSameOriginMutation } from "../same-origin.ts";
 import { matchesLogFilters } from "../../shared/log-filters.ts";
+import { envFlag } from "../../shared/utils.ts";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
@@ -18,7 +19,11 @@ import {
   patchProviderConfig,
   writeProviderConfig,
 } from "../../config/provider-writer.ts";
-import { listConfigEntries, replaceConfigValues } from "../../config/config-store.ts";
+import {
+  type ConfigEntryInput,
+  listConfigEntries,
+  replaceConfigValues,
+} from "../../config/config-store.ts";
 import { getWritableConfigDir } from "../../config/paths.ts";
 import {
   currentProxyStatus,
@@ -946,13 +951,18 @@ export function createAdminRoutes(): Hono {
   });
 
   protectedApp.put("/v1/admin/config/env", async (c) => {
-    const body = (await c.req.json()) as {
-      entries?: Array<{ key: string; value: string }>;
-    };
-    if (!Array.isArray(body.entries)) {
-      return c.json({ error: "Request body must contain an 'entries' array" }, 400);
+    const body = (await c.req.json()) as { entries?: unknown };
+    const entries = parseConfigEntries(body.entries);
+    if (entries === undefined) {
+      return c.json(
+        {
+          error:
+            "Request body must contain an 'entries' array of {key, value} or {key, keepFrom} objects",
+        },
+        400,
+      );
     }
-    const result = replaceConfigValues(body.entries);
+    const result = replaceConfigValues(entries);
     return c.json({
       path: getWritableConfigDir(),
       applied: result.applied,
@@ -1036,10 +1046,7 @@ function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string): vo
  * local HTTP deployments keep working without insecure-cookie warnings.
  */
 export function shouldUseSecureSessionCookie(request: Request): boolean {
-  const configured = process.env.MODEL_PROXY_SECURE_COOKIES?.trim().toLowerCase();
-  if (configured !== undefined && ["1", "true", "yes", "on"].includes(configured)) return true;
-  if (configured !== undefined && ["0", "false", "no", "off"].includes(configured)) return false;
-  return new URL(request.url).protocol === "https:";
+  return envFlag("MODEL_PROXY_SECURE_COOKIES") ?? new URL(request.url).protocol === "https:";
 }
 
 function isValidSignupInput(email: string, password: string): boolean {
@@ -1074,4 +1081,18 @@ function limitsFromBody(body: Record<string, unknown>): UserLimits {
 
 function numberField(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function parseConfigEntries(raw: unknown): ConfigEntryInput[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const entries: ConfigEntryInput[] = [];
+  for (const item of raw as unknown[]) {
+    if (typeof item !== "object" || item === null) return undefined;
+    const { key, value, keepFrom } = item as Record<string, unknown>;
+    if (typeof key !== "string") return undefined;
+    if (typeof keepFrom === "string") entries.push({ key, keepFrom });
+    else if (typeof value === "string") entries.push({ key, value });
+    else return undefined;
+  }
+  return entries;
 }

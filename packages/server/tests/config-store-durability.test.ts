@@ -77,6 +77,25 @@ describe("config store durability", () => {
     expect(readConfigValues()[key]).toBeUndefined();
   });
 
+  test("keepFrom carries a stored secret over without the client ever seeing it", () => {
+    const key = "MP_KEEPFROM_API_KEY";
+    const renamed = "MP_KEEPFROM_RENAMED_API_KEY";
+    rememberEnv(key);
+    rememberEnv(renamed);
+    replaceConfigValues([{ key, value: "real-secret-value" }]);
+
+    const result = replaceConfigValues([
+      { key, keepFrom: key },
+      { key: renamed, keepFrom: key },
+      { key: "MP_KEEPFROM_MISSING", keepFrom: "MP_NOT_STORED" },
+    ]);
+    expect(result.skipped).toEqual(["MP_KEEPFROM_MISSING"]);
+    expect(readConfigValues()[key]).toBe("real-secret-value");
+    expect(readConfigValues()[renamed]).toBe("real-secret-value");
+
+    replaceConfigValues([]);
+  });
+
   test("an external override of a previously managed value becomes authoritative", () => {
     const key = "MP_CONFIG_EXTERNAL_OVERRIDE";
     rememberEnv(key);

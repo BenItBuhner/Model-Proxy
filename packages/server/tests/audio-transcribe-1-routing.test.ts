@@ -12,6 +12,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 /**
  * End-to-end routing check for the shipped `transcribe-1` configuration. The
@@ -77,6 +78,7 @@ afterEach(() => {
   resetKeyState("gemini");
   resetKeyState("groq");
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 

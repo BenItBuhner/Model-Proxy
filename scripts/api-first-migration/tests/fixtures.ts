@@ -32,7 +32,19 @@ export function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
-export function readJson(path: string): any {
+/** Loose view over the JSON documents the tests read back (decisions, models, config stores). */
+export interface TestJsonDocument {
+  decisions: Array<{ logical_name: string; action: unknown; model_routings?: unknown }>;
+  logical_name?: string;
+  model_routings: Array<{ provider: string; model: string; timeout_seconds?: number }>;
+  fallback_model_routings?: string[];
+  timeout_seconds?: number;
+  context_window?: number;
+  settings: Record<string, string>;
+  secrets: Record<string, string>;
+}
+
+export function readJson(path: string): TestJsonDocument {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 

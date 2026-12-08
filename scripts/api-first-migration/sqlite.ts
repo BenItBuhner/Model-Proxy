@@ -197,8 +197,11 @@ function sameTableState(a: TableState[], b: TableState[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Drop exactly provider_accounts, with pre-commit preservation checks. */
-export function finalizeSqlite(path: string): FinalizeResult {
+/**
+ * Drop exactly provider_accounts, with pre-commit preservation checks. With
+ * `dryRun`, every check runs inside the transaction and it is then rolled back.
+ */
+export function finalizeSqlite(path: string, options: { dryRun?: boolean } = {}): FinalizeResult {
   requireRegularFile(path, "SQLite database");
   let database: Database;
   try {
@@ -228,7 +231,7 @@ export function finalizeSqlite(path: string): FinalizeResult {
       fail(`Refusing finalize because unrelated table state changed: ${path}`);
     }
     assertIntegrity(database, path);
-    database.exec("COMMIT");
+    database.exec(options.dryRun === true ? "ROLLBACK" : "COMMIT");
     inTransaction = false;
     return { path, dropped: true, unrelatedTables: expected.length };
   } catch (error) {

@@ -10,6 +10,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-v2-audio-${process.pid}-${Date.now()}`);
 const originalFetch = globalThis.fetch;
@@ -72,6 +73,7 @@ afterEach(() => {
   resetKeyState("fake-audio");
   resetKeyState("fake-nim");
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 

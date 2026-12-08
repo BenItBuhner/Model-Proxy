@@ -1,4 +1,4 @@
-import { parsePositiveInt as parseOptionalPositiveInt } from "../shared/utils.ts";
+import { envFlag } from "../shared/utils.ts";
 import { requestLogRingBuffer, type RequestLogRecord } from "../observability/ring-buffer.ts";
 import { recordCacheMatch, type CacheMatchResult } from "../observability/cache-matcher.ts";
 import { createLogger } from "../observability/logger.ts";
@@ -8,7 +8,15 @@ import {
   normalizeUsageFromResponse,
   type UsageSnapshot,
 } from "../observability/usage.ts";
-import { commitRequestUsage, resetLimitStoreForTests } from "../storage/limit-store.ts";
+import {
+  activeRequestCountForUser as activeReservationCountForUser,
+  commitRequestUsage,
+  releaseRequest,
+  reserveRequest,
+  STALE_RESERVATION_MS,
+  type LimitDecision,
+} from "../storage/limit-store.ts";
+import type { Principal } from "../storage/identity-store.ts";
 import { writeCompletionEnvelope } from "../storage/completion-store.ts";
 import { writeRequestMetric } from "../storage/metrics-store.ts";
 import type { CompletionEnvelope } from "../storage/types.ts";
@@ -81,8 +89,28 @@ type InflightRecord = RequestLogRecord & {
 const inflight = new Map<string, InflightRecord>();
 const log = createLogger("request-log");
 const CLIENT_CLOSED_STATUS = 499;
-const STALE_INFLIGHT_MS =
-  parseOptionalPositiveInt(process.env.REQUEST_LOG_STALE_RUNNING_MS) ?? 30 * 60 * 1000;
+const STALE_INFLIGHT_MS = STALE_RESERVATION_MS;
+
+/**
+ * Reserve the caller's concurrency/rate-limit slot and record the request
+ * start as one step, so no code path can hold a reservation without an
+ * inflight record that will release it on finish. Returns the limit decision;
+ * nothing is recorded when the request is not allowed.
+ */
+export function reserveAndRecordRequestStart(
+  p: Principal | undefined,
+  entry: StartEntry,
+): LimitDecision {
+  const decision = reserveRequest(p, 0, entry.requestId);
+  if (!decision.allowed) return decision;
+  try {
+    recordRequestStart(entry);
+  } catch (err) {
+    if (p?.userId !== undefined) releaseRequest(p.userId, entry.requestId);
+    throw err;
+  }
+  return decision;
+}
 
 export function recordRequestStart(entry: StartEntry): void {
   inflight.set(entry.requestId, {
@@ -299,11 +327,7 @@ export function activeRequestCount(): number {
 
 export function activeRequestCountForUser(userId: string): number {
   pruneStaleInflight();
-  let count = 0;
-  for (const record of inflight.values()) {
-    if (record.userId === userId) count += 1;
-  }
-  return count;
+  return activeReservationCountForUser(userId);
 }
 
 export function requestLogCount(): number {
@@ -314,7 +338,6 @@ export function requestLogCount(): number {
 export function resetRequestLogForTests(): void {
   inflight.clear();
   requestLogRingBuffer.clear();
-  resetLimitStoreForTests();
 }
 
 function buildUsageSnapshot(base: InflightRecord, entry: FinishEntry): UsageSnapshot {
@@ -456,5 +479,5 @@ function pruneStaleInflight(): void {
 }
 
 function completionPersistenceDefault(): boolean {
-  return /^(1|true|yes|on)$/i.test(process.env.PERSIST_COMPLETIONS?.trim() ?? "");
+  return envFlag("PERSIST_COMPLETIONS") === true;
 }

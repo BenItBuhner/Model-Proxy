@@ -14,6 +14,10 @@ const tc = (id: string, sig?: string) => ({
   ...(sig ? { extra_content: { google: { thought_signature: sig } } } : {}),
 });
 
+interface SignedMessage {
+  tool_calls: Array<{ extra_content: { google: { thought_signature: string } } }>;
+}
+
 describe("gemini thought signatures", () => {
   beforeEach(() => clearGeminiSignatureCache());
 
@@ -24,7 +28,7 @@ describe("gemini thought signatures", () => {
     const out = ensureGeminiToolCallSignatures([
       { role: "user", content: "hi" },
       { role: "assistant", content: null, tool_calls: [tc("a")] },
-    ]) as Array<Record<string, any>>;
+    ]) as SignedMessage[];
     expect(out[1].tool_calls[0].extra_content.google.thought_signature).toBe("SIG_A");
   });
 
@@ -38,14 +42,14 @@ describe("gemini thought signatures", () => {
     );
     const out = ensureGeminiToolCallSignatures([
       { role: "assistant", tool_calls: [tc("s1")] },
-    ]) as Array<Record<string, any>>;
+    ]) as SignedMessage[];
     expect(out[0].tool_calls[0].extra_content.google.thought_signature).toBe("SIG_S");
   });
 
   test("falls back to the skip sentinel and keeps existing signatures", () => {
     const out = ensureGeminiToolCallSignatures([
       { role: "assistant", tool_calls: [tc("x", "KEEP"), tc("unknown")] },
-    ]) as Array<Record<string, any>>;
+    ]) as SignedMessage[];
     expect(out[0].tool_calls[0].extra_content.google.thought_signature).toBe("KEEP");
     expect(out[0].tool_calls[1].extra_content.google.thought_signature).toBe(
       GEMINI_SIGNATURE_SKIP_SENTINEL,

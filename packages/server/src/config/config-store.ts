@@ -1,9 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 import { openCredential, sealCredential } from "../accounts/secret-box.ts";
 import { createLogger } from "../observability/logger.ts";
+import { isObject } from "../shared/utils.ts";
 import { getWritableConfigDir } from "./paths.ts";
 
 const log = createLogger("config.store");
@@ -47,12 +58,8 @@ interface SecretsFileShape {
   secrets: Record<string, string>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+  return isObject(value) && Object.values(value).every((entry) => typeof entry === "string");
 }
 
 function settingsPath(): string {
@@ -87,6 +94,12 @@ function writeJson(path: string, value: unknown, mode = 0o600): void {
       mode,
       flag: "wx",
     });
+    const fd = openSync(tempPath, "r+");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tempPath, path);
   } catch (err) {
     rmSync(tempPath, { force: true });
@@ -96,7 +109,7 @@ function writeJson(path: string, value: unknown, mode = 0o600): void {
 
 function readSettingsFile(): Record<string, string> {
   const file = readJson(settingsPath(), { version: 1, settings: {} });
-  if (!isRecord(file) || file["version"] !== 1 || !isStringRecord(file["settings"])) {
+  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["settings"])) {
     throw new Error(`Invalid settings config store shape in ${settingsPath()}`);
   }
   return { ...file["settings"] };
@@ -104,7 +117,7 @@ function readSettingsFile(): Record<string, string> {
 
 function readSecretsFile(): Record<string, string> {
   const file = readJson(secretsPath(), { version: 1, secrets: {} });
-  if (!isRecord(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
+  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
     throw new Error(`Invalid secrets config store shape in ${secretsPath()}`);
   }
   const sealed = file["secrets"];
@@ -220,15 +233,26 @@ function deleteManagedEnv(key: string): void {
  * Replace the full stored config with `entries` (the admin editor semantics —
  * same as the old whole-file `.env` write). Empty values delete the key.
  */
-export function replaceConfigValues(entries: Array<{ key: string; value: string }>): {
+/**
+ * One entry of a full replacement. `keepFrom` names a currently stored key
+ * whose value is carried over unchanged: the admin UI only ever sees masked
+ * secret values, so untouched secrets are sent by reference rather than by
+ * their (masked) display text.
+ */
+export type ConfigEntryInput = { key: string; value: string } | { key: string; keepFrom: string };
+
+export function replaceConfigValues(entries: ConfigEntryInput[]): {
   applied: number;
   skipped: string[];
 } {
   const skipped: string[] = [];
   const settings: Record<string, string> = {};
   const secrets: Record<string, string> = {};
-  for (const { key, value } of entries) {
-    if (!VALID_KEY.test(key)) {
+  const before = readConfigValues();
+  for (const entry of entries) {
+    const { key } = entry;
+    const value = "keepFrom" in entry ? before[entry.keepFrom] : entry.value;
+    if (!VALID_KEY.test(key) || value === undefined) {
       skipped.push(key);
       continue;
     }
@@ -237,7 +261,6 @@ export function replaceConfigValues(entries: Array<{ key: string; value: string 
     else settings[key] = value;
   }
 
-  const before = readConfigValues();
   persistSettings(settings);
   persistSecrets(secrets);
 

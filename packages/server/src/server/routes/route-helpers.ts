@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 
 import type { Principal } from "../../storage/identity-store.ts";
+import { envFlag } from "../../shared/utils.ts";
 
 /**
  * Helpers shared by the OpenAI and Anthropic route pipelines (request
@@ -37,7 +38,7 @@ export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
 
 export function shouldPersistCompletion(modelOverride: boolean | undefined): boolean {
   if (modelOverride !== undefined) return modelOverride;
-  return /^(1|true|yes|on)$/i.test(process.env.PERSIST_COMPLETIONS?.trim() ?? "");
+  return envFlag("PERSIST_COMPLETIONS") === true;
 }
 
 /**

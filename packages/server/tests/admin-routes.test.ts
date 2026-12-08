@@ -14,6 +14,7 @@ import {
   resetRequestLogForTests,
 } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-v2-admin-${process.pid}-${Date.now()}`);
 
@@ -118,6 +119,7 @@ describe("admin routes", () => {
 
   test("admin logs paginate runtime request history with totals", async () => {
     resetRequestLogForTests();
+    resetLimitStoreForTests();
     rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
     for (let i = 0; i < 3; i++) {
       const requestId = `paginated-${i}`;
@@ -160,11 +162,13 @@ describe("admin routes", () => {
     expect(body.has_more).toBe(false);
     expect(body.records.map((record) => record.requestId)).toEqual(["paginated-1", "paginated-0"]);
     resetRequestLogForTests();
+    resetLimitStoreForTests();
     rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
   });
 
   test("admin analytics summarizes persisted requests and log filters", async () => {
     resetRequestLogForTests();
+    resetLimitStoreForTests();
     rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
     recordRequestStart({
       requestId: "analytics-route-1",
@@ -224,6 +228,8 @@ describe("admin routes", () => {
     expect(timeseries.points[0]?.promptTokens).toBe(7);
 
     resetRequestLogForTests();
+
+    resetLimitStoreForTests();
     rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
   });
 

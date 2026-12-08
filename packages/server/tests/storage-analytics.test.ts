@@ -16,6 +16,7 @@ import {
   recordRequestStart,
   resetRequestLogForTests,
 } from "../src/server/request-log.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-storage-${process.pid}-${Date.now()}`);
 
@@ -23,11 +24,13 @@ beforeEach(() => {
   delete process.env.PERSIST_COMPLETIONS;
   setStorageRootForTests(tmpRoot);
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });
 
 afterEach(() => {
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   setStorageRootForTests(undefined);
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });

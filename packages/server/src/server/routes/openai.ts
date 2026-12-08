@@ -34,7 +34,6 @@ import {
 import { createLogger } from "../../observability/logger.ts";
 import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
 import { StreamUsageTracker } from "../../observability/stream-usage.ts";
-import { reserveRequest } from "../../storage/limit-store.ts";
 import { RouteExecutionError } from "../../providers/errors.ts";
 import { EnforceRouter, EnforceValidationError } from "../../routing/enforce/index.ts";
 import {
@@ -65,7 +64,7 @@ import {
   recordRequestAbort,
   recordRequestFinish,
   recordRequestProgress,
-  recordRequestStart,
+  reserveAndRecordRequestStart,
 } from "../request-log.ts";
 
 const log = createLogger("routes.openai");
@@ -660,19 +659,11 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     );
   }
 
-  const limitDecision = reserveRequest(p, 0, requestId);
-  if (!limitDecision.allowed) {
-    return c.json(
-      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
-      429,
-    );
-  }
-
   if (modelConfig.fusion?.enabled === true) {
     return handleResponsesFusion(c, requestDict, model, modelConfig, isStream, endpointPath);
   }
 
-  recordRequestStart({
+  const limitDecision = reserveAndRecordRequestStart(p, {
     requestId,
     endpoint: endpointPath,
     method: "POST",
@@ -688,6 +679,12 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     principalRole: p?.role,
     ownerBypass: p?.ownerBypass,
   });
+  if (!limitDecision.allowed) {
+    return c.json(
+      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
+  }
   emit({
     type: "request.started",
     at: nowIso(),
@@ -1184,14 +1181,6 @@ async function handleChatCompletions(
     throw err;
   }
 
-  const limitDecision = reserveRequest(p, 0, requestId);
-  if (!limitDecision.allowed) {
-    return c.json(
-      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
-      429,
-    );
-  }
-
   // ── Fusion dispatch ───────────────────────────────────────────────
   if (modelConfig.fusion?.enabled === true) {
     return runWithRequestContext(requestId, () =>
@@ -1221,7 +1210,7 @@ async function handleChatCompletions(
   });
   const persistCompletions = completionPersistenceForRequest(p, modelConfig.persist_completions);
 
-  recordRequestStart({
+  const limitDecision = reserveAndRecordRequestStart(p, {
     requestId,
     endpoint: endpointPath,
     method: "POST",
@@ -1237,6 +1226,12 @@ async function handleChatCompletions(
     principalRole: p?.role,
     ownerBypass: p?.ownerBypass,
   });
+  if (!limitDecision.allowed) {
+    return c.json(
+      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
+  }
 
   const signal = c.req.raw.signal;
   const recordAbort = () => {
@@ -1647,8 +1642,9 @@ async function handleFusionRequest(
     enforceEnabled: false,
   });
 
-  // Record the fusion-specific request start without forcing payload storage.
-  recordRequestStart({
+  // Reserve the limit slot and record the fusion-specific request start (without
+  // forcing payload storage) together so the slot cannot leak.
+  const limitDecision = reserveAndRecordRequestStart(p, {
     requestId,
     endpoint: "/v1/chat/completions",
     method: "POST",
@@ -1664,6 +1660,12 @@ async function handleFusionRequest(
     principalRole: p?.role,
     ownerBypass: p?.ownerBypass,
   });
+  if (!limitDecision.allowed) {
+    return c.json(
+      formatOpenAIError(429, limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
+  }
 
   if (isStream) {
     return handleFusionStream(c, fusionRouter, fusionCtx, requestId);
@@ -1759,16 +1761,13 @@ async function handleFusionRequest(
     });
 
     // Emit request.finished with fusionTrace for observability page
-    const finishEvent: Record<string, unknown> = {
+    emit({
       type: "request.finished",
       at: nowIso(),
       status: 200,
       totalMs: responseTimeMs,
-    };
-    if (result.fusionTrace) {
-      finishEvent["fusionTrace"] = result.fusionTrace;
-    }
-    emit(finishEvent as any);
+      fusionTrace: result.fusionTrace as Record<string, unknown> | undefined,
+    });
 
     return c.json(openaiResponse);
   } catch (err) {

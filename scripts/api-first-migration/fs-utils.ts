@@ -127,23 +127,35 @@ function fsyncDirectory(path: string): void {
   }
 }
 
-/** Atomic same-filesystem write with fsync and restrictive permissions. */
+/** Permission bits of an existing regular file, or undefined when absent. */
+export function fileMode(path: string): number | undefined {
+  if (!existsSync(path)) return undefined;
+  return lstatSync(path).mode & 0o777;
+}
+
+/**
+ * Atomic same-filesystem write with fsync. When `mode` is omitted, an existing
+ * file keeps its permission bits and a new file is created 0600.
+ */
 export function atomicWriteFile(
   path: string,
   data: string | Uint8Array,
-  mode = 0o600,
+  requestedMode?: number,
   options: { overwrite?: boolean } = {},
 ): void {
   const overwrite = options.overwrite ?? true;
   const parent = dirname(path);
   requireDirectory(parent, "Write parent");
+  let existingMode: number | undefined;
   if (existsSync(path)) {
     if (!overwrite) fail(`Refusing to overwrite existing file: ${path}`);
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink()) {
       fail(`Refusing to replace non-regular file: ${path}`);
     }
+    existingMode = stat.mode & 0o777;
   }
+  const mode = requestedMode ?? existingMode ?? 0o600;
   const temporary = join(parent, `.${basename(path)}.api-first-${process.pid}-${randomUUID()}.tmp`);
   let fd: number | undefined;
   let linked = false;
@@ -182,7 +194,7 @@ export function atomicWriteFile(
 }
 
 export function writeJsonAtomic(path: string, value: unknown, overwrite = true): void {
-  atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`, 0o600, { overwrite });
+  atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`, undefined, { overwrite });
 }
 
 export function unlinkRegularFile(path: string): void {
@@ -231,7 +243,8 @@ export function copyRegularFileExclusive(source: string, destination: string): n
     } finally {
       closeSync(fd);
     }
-    return stat.size;
+    // Report what actually landed on disk, not the pre-copy source size.
+    return statSync(destination).size;
   } catch {
     fail(`Backup copy failed: ${source} -> ${destination}`);
   }

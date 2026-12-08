@@ -185,7 +185,7 @@ export class ImagePreprocessor {
   }
 
   /**
-   * Call the vision-capable model (kimi-k2.7-code) to describe images.
+   * Call the vision-capable model (IMAGE_DESCRIPTION_MODEL) to describe images.
    */
   private async callVisionModel(
     ctx: FusionRequestContext,

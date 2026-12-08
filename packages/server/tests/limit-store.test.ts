@@ -2,13 +2,22 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 
 import type { RequestLogRecord } from "../src/observability/ring-buffer.ts";
 import { createUser, type Principal, type StoredUser } from "../src/storage/identity-store.ts";
 import {
+  activeRequestCountForUser as adminActiveRequestCountForUser,
+  recordRequestFinish,
+  reserveAndRecordRequestStart,
+  resetRequestLogForTests,
+} from "../src/server/request-log.ts";
+import {
+  activeRequestCountForUser,
   commitRequestUsage,
+  releaseRequest,
   reserveRequest,
+  STALE_RESERVATION_MS,
   resetLimitStoreForTests,
   setUserLimits,
   type UserLimits,
@@ -50,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetRequestLogForTests();
   resetLimitStoreForTests();
   closeOperationalDbForTests();
   setStorageRootForTests(undefined);
@@ -76,13 +86,73 @@ describe("usage limits", () => {
     expect(reserveRequest(principal, 0, "concurrent-3").allowed).toBe(true);
   });
 
-  test("legacy unkeyed reservations are released by finalization", () => {
+  test("stale reservations are pruned so a leaked slot cannot block forever", () => {
     setUserLimits(user.id, { ...unlimited, concurrentRequests: 1 });
-    expect(reserveRequest(principal).allowed).toBe(true);
-    expect(reserveRequest(principal).allowed).toBe(false);
+    const start = Date.now();
+    try {
+      setSystemTime(new Date(start));
+      expect(reserveRequest(principal, 0, "leaked")).toMatchObject({ allowed: true });
+      expect(activeRequestCountForUser(user.id)).toBe(1);
+      expect(reserveRequest(principal, 0, "blocked").allowed).toBe(false);
 
-    commitRequestUsage(usageRecord("legacy-finalization", user.id));
-    expect(reserveRequest(principal).allowed).toBe(true);
+      setSystemTime(new Date(start + STALE_RESERVATION_MS + 1));
+      expect(activeRequestCountForUser(user.id)).toBe(0);
+      expect(reserveRequest(principal, 0, "after-prune").allowed).toBe(true);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("releaseRequest only frees the named reservation", () => {
+    setUserLimits(user.id, { ...unlimited, concurrentRequests: 2 });
+    expect(reserveRequest(principal, 0, "a").allowed).toBe(true);
+    expect(reserveRequest(principal, 0, "b").allowed).toBe(true);
+    expect(releaseRequest(user.id, "missing")).toBe(false);
+    expect(releaseRequest(user.id, "a")).toBe(true);
+    expect(releaseRequest(user.id, "a")).toBe(false);
+    expect(activeRequestCountForUser(user.id)).toBe(1);
+  });
+
+  test("a failed request-start releases its reservation (no slot leak)", () => {
+    setUserLimits(user.id, { ...unlimited, concurrentRequests: 1 });
+    const throwingEntry = {
+      requestId: "start-throws",
+      method: "POST",
+      requestedModel: "m",
+      isStreaming: false,
+      enforceMode: false,
+      userId: user.id,
+      get endpoint(): string {
+        throw new Error("boom");
+      },
+    };
+    expect(() => reserveAndRecordRequestStart(principal, throwingEntry)).toThrow("boom");
+    expect(activeRequestCountForUser(user.id)).toBe(0);
+
+    const decision = reserveAndRecordRequestStart(principal, {
+      requestId: "start-ok",
+      endpoint: "/v1/chat/completions",
+      method: "POST",
+      requestedModel: "m",
+      isStreaming: false,
+      enforceMode: false,
+      userId: user.id,
+    });
+    expect(decision.allowed).toBe(true);
+    expect(adminActiveRequestCountForUser(user.id)).toBe(1);
+    expect(
+      reserveAndRecordRequestStart(principal, {
+        requestId: "start-blocked",
+        endpoint: "/v1/chat/completions",
+        method: "POST",
+        requestedModel: "m",
+        isStreaming: false,
+        enforceMode: false,
+        userId: user.id,
+      }),
+    ).toMatchObject({ allowed: false, limitType: "concurrent_requests" });
+    recordRequestFinish({ requestId: "start-ok", responseStatus: 200, responseTimeMs: 1 });
+    expect(adminActiveRequestCountForUser(user.id)).toBe(0);
   });
 
   test("an estimate exactly at the token limit is allowed, but no request is allowed at a used-up limit", () => {

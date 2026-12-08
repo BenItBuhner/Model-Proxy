@@ -21,6 +21,7 @@ import {
   stripToolCallArtifacts,
 } from "./reasoning-summarizer.ts";
 import { emitFusion, nowIso } from "./fusion-events.ts";
+import { ImagePreprocessor } from "./image-preprocessor.ts";
 
 const log = createLogger("routing.fusion.fuser");
 
@@ -763,7 +764,7 @@ Your job:
           : "(images were present and described by the vision subagent; descriptions have been merged into the conversation)";
       imageContext.push({
         role: "user",
-        content: `The user provided image(s) in the original request. The images were described by a dedicated vision subagent (kimi-k2.7-code). Use the descriptions below when synthesizing the answer:\n\n${descText}`,
+        content: `The user provided image(s) in the original request. The images were described by a dedicated vision subagent (${ImagePreprocessor.IMAGE_DESCRIPTION_MODEL}). Use the descriptions below when synthesizing the answer:\n\n${descText}`,
       });
     }
 

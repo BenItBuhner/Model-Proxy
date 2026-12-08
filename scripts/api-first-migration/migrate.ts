@@ -4,6 +4,7 @@ import { createConsistentBackup, type BackupResult } from "./backup.ts";
 import { MigrationError, fail } from "./errors.ts";
 import {
   atomicWriteFile,
+  fileMode,
   readRegularFile,
   requireRegularFile,
   unlinkRegularFile,
@@ -41,13 +42,15 @@ export interface PrepareResult {
 
 interface OriginalFile {
   data: Buffer | undefined;
+  /** Permission bits before migration; restored on rollback and kept on rewrite. */
+  mode: number | undefined;
 }
 
 /** Injectable filesystem boundary keeps partial-apply rollback deterministically testable. */
 export interface ApplyOperations {
   writeJson(path: string, value: JsonObject): void;
   deleteFile(path: string): void;
-  writeText(path: string, text: string, mode: number): void;
+  writeText(path: string, text: string, mode: number | undefined): void;
 }
 
 const defaultApplyOperations: ApplyOperations = {
@@ -65,7 +68,11 @@ export function applyMigrationPlanAtomically(
   if (envChanged) paths.add(plan.snapshot.env!.path);
   const originals = new Map<string, OriginalFile>();
   for (const path of paths) {
-    originals.set(path, { data: existsSync(path) ? readRegularFile(path) : undefined });
+    const exists = existsSync(path);
+    originals.set(path, {
+      data: exists ? readRegularFile(path) : undefined,
+      mode: exists ? fileMode(path) : undefined,
+    });
   }
   const applied: string[] = [];
   let changed = 0;
@@ -86,16 +93,17 @@ export function applyMigrationPlanAtomically(
     }
     if (envChanged) {
       applied.push(plan.snapshot.env!.path);
-      operations.writeText(plan.snapshot.env!.path, plan.envText!, 0o600);
+      const envPath = plan.snapshot.env!.path;
+      operations.writeText(envPath, plan.envText!, originals.get(envPath)?.mode);
       changed += 1;
     }
   } catch (error) {
     const rollbackFailures: string[] = [];
     for (const path of [...applied].reverse()) {
-      const original = originals.get(path)?.data;
+      const original = originals.get(path);
       try {
-        if (original === undefined) unlinkRegularFile(path);
-        else atomicWriteFile(path, original, 0o600);
+        if (original?.data === undefined) unlinkRegularFile(path);
+        else atomicWriteFile(path, original.data, original.mode);
       } catch {
         rollbackFailures.push(path);
       }
@@ -173,14 +181,31 @@ export function finalizeMigration(options: FinalizeOptions): FinalizeMigrationRe
     );
   }
   // Read-only inspection of every target fails closed before the fresh backup/drop phase.
-  for (const path of discoverSqliteFiles(snapshot.storageDir!)) inspectSqlite(path);
+  const paths = discoverSqliteFiles(snapshot.storageDir!);
+  for (const path of paths) inspectSqlite(path);
+  // Rehearse the full in-transaction drop + preservation checks on every
+  // database (rolled back) before committing any, so a check failure in one
+  // database cannot leave the others half-finalized.
+  for (const path of paths) finalizeSqlite(path, { dryRun: true });
   const backup = createConsistentBackup({
     backupDir: options.backupDir,
     dataDir: snapshot.dataDir,
     storageDir: snapshot.storageDir!,
     phase: "finalize",
   });
-  const databases = discoverSqliteFiles(snapshot.storageDir!).map((path) => finalizeSqlite(path));
+  const databases: FinalizeResult[] = [];
+  for (const path of paths) {
+    try {
+      databases.push(finalizeSqlite(path));
+    } catch (error) {
+      const done = databases.filter((db) => db.dropped).map((db) => db.path);
+      const cause =
+        error instanceof MigrationError ? error.message : "unknown error (details suppressed)";
+      fail(
+        `Finalize failed on ${path} (rolled back). Already finalized: ${done.length === 0 ? "none" : done.join(", ")}. Restore from the finalize backup at ${backup.path} if needed. Cause: ${cause}`,
+      );
+    }
+  }
   return { backup, databases };
 }
 

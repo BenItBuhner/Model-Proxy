@@ -73,7 +73,7 @@ describe("non-stream keepalive", () => {
     const base = {
       logical_name: "m",
       model_routings: [{ provider: "fake-openai", model: "k" }],
-    } as any;
+    } as unknown as Parameters<typeof wantsNonStreamKeepalive>[0];
     expect(wantsNonStreamKeepalive(base)).toBe(false);
     expect(wantsNonStreamKeepalive({ ...base, nonstream_keepalive: false })).toBe(false);
     expect(wantsNonStreamKeepalive({ ...base, nonstream_keepalive: true })).toBe(true);

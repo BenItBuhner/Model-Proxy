@@ -190,7 +190,6 @@ function makeFakeSummarizer(
   return {
     isEnabled: () => true,
     configFor: () => testFusionConfig.summarizer,
-    // eslint-disable-next-line @typescript-eslint/require-await
     summarize: async function* (_ctx: unknown, segment: SummarySegment) {
       yield summaryByLabel(segment);
     },

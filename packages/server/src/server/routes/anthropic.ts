@@ -14,7 +14,6 @@ import { createLogger } from "../../observability/logger.ts";
 import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
 import { StreamUsageTracker } from "../../observability/stream-usage.ts";
 import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
-import { reserveRequest } from "../../storage/limit-store.ts";
 import { RouteExecutionError } from "../../providers/errors.ts";
 import { EnforceRouter, EnforceValidationError } from "../../routing/enforce/index.ts";
 import { FallbackRouter } from "../../routing/fallback.ts";
@@ -34,7 +33,7 @@ import {
   recordRequestAbort,
   recordRequestFinish,
   recordRequestProgress,
-  recordRequestStart,
+  reserveAndRecordRequestStart,
 } from "../request-log.ts";
 
 const log = createLogger("routes.anthropic");
@@ -101,11 +100,6 @@ export function createAnthropicRoutes(): Hono {
       throw err;
     }
 
-    const limitDecision = reserveRequest(p, 0, requestId);
-    if (!limitDecision.allowed) {
-      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
-    }
-
     const fallback = new FallbackRouter({ principal: p });
     const enforce = new EnforceRouter(fallback);
     const overrides = {
@@ -118,7 +112,7 @@ export function createAnthropicRoutes(): Hono {
     });
     const persistCompletions = completionPersistenceForRequest(p, modelConfig.persist_completions);
 
-    recordRequestStart({
+    const limitDecision = reserveAndRecordRequestStart(p, {
       requestId,
       endpoint: "/v1/messages",
       method: "POST",
@@ -134,6 +128,9 @@ export function createAnthropicRoutes(): Hono {
       principalRole: p?.role,
       ownerBypass: p?.ownerBypass,
     });
+    if (!limitDecision.allowed) {
+      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
+    }
 
     const signal = c.req.raw.signal;
     const recordAbort = () => {
@@ -501,8 +498,8 @@ async function handleAnthropicFusionRequest({
         at: nowIso(),
         status: 200,
         totalMs,
-        fusionTrace: result.fusionTrace,
-      } as any);
+        fusionTrace: result.fusionTrace as Record<string, unknown> | undefined,
+      });
       return c.json(response);
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);

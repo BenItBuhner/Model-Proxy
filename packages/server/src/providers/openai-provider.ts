@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { envFlag } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
 import {
   AbstractProvider,
@@ -33,9 +34,7 @@ const log = createLogger("provider.openai");
  * out of the passthrough; default is to forward.
  */
 export function isChatTemplateKwargsPassthroughDisabled(): boolean {
-  const raw = process.env["DISABLE_CHAT_TEMPLATE_KWARGS_PASSTHROUGH"];
-  if (raw === undefined) return false;
-  return /^(1|true|yes|on)$/i.test(raw.trim());
+  return envFlag("DISABLE_CHAT_TEMPLATE_KWARGS_PASSTHROUGH") === true;
 }
 
 interface ProviderQuirks {

@@ -1,4 +1,9 @@
-export const RETIRED_PROVIDER_TYPES = new Set([
+/**
+ * Retired provider identifiers, matched against both provider `type` and
+ * provider `name`. `codex-oauth` and `deepseek-web` no longer exist in the
+ * product; they are listed only to catch legacy data written by older builds.
+ */
+export const RETIRED_PROVIDERS = new Set([
   "codex",
   "codex-oauth",
   "supergrok",
@@ -7,8 +12,6 @@ export const RETIRED_PROVIDER_TYPES = new Set([
   "deepseek-web",
   "opencode",
 ]);
-
-export const RETIRED_PROVIDER_NAMES = new Set(RETIRED_PROVIDER_TYPES);
 
 /**
  * Deliberately prefix-based only for consumer/subscription integrations.

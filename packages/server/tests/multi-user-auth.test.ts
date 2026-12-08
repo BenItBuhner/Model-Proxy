@@ -17,6 +17,8 @@ import {
   resetRequestLogForTests,
 } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { reserveRequest, resetLimitStoreForTests } from "../src/storage/limit-store.ts";
+import type { Principal } from "../src/storage/identity-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-users-${process.pid}-${Date.now()}`);
 
@@ -367,6 +369,8 @@ describe("multi-user auth", () => {
     expect(userId).toBeDefined();
 
     resetRequestLogForTests();
+
+    resetLimitStoreForTests();
     for (let i = 0; i < 2; i++) {
       recordRequestStart({
         requestId: `user-log-${i}`,
@@ -386,6 +390,8 @@ describe("multi-user auth", () => {
         responseTimeMs: 10 + i,
       });
     }
+    // The active count comes from the limit store, so hold a real reservation.
+    reserveRequest({ userId } as Principal, 0, "user-log-running");
     recordRequestStart({
       requestId: "user-log-running",
       endpoint: "/v1/chat/completions",

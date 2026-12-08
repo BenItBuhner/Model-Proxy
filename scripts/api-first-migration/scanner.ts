@@ -1,11 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import {
-  DECISIONS_VERSION,
-  RETIRED_PROVIDER_NAMES,
-  RETIRED_PROVIDER_TYPES,
-  isRetiredEnvKey,
-} from "./constants.ts";
+import { DECISIONS_VERSION, RETIRED_PROVIDERS, isRetiredEnvKey } from "./constants.ts";
 import { fail } from "./errors.ts";
 import {
   isJsonObject,
@@ -154,7 +149,7 @@ function scanProvider(path: string, root: string): ProviderDocument {
     name: raw.name,
     type,
     enabled: raw.enabled ?? true,
-    retired: RETIRED_PROVIDER_NAMES.has(raw.name) || RETIRED_PROVIDER_TYPES.has(type),
+    retired: RETIRED_PROVIDERS.has(raw.name) || RETIRED_PROVIDERS.has(type),
   };
 }
 
@@ -245,7 +240,11 @@ export function transformLegacyEnv(text: string, path: string): { text: string; 
       continue;
     }
     const match = /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/.exec(trimmed);
-    if (match === null) fail(`Malformed legacy .env assignment (contents suppressed): ${path}`);
+    if (match === null) {
+      fail(
+        `Malformed legacy .env line (contents suppressed): ${path}. Every non-comment line must be a single-line KEY=value assignment; multi-line quoted values are not supported — collapse them to one line (e.g. with \\n escapes) and retry.`,
+      );
+    }
     if (isRetiredEnvKey(match[1]!)) removed += 1;
     else kept.push(line);
   }
@@ -279,7 +278,7 @@ export function scanSources(options: SourceOptions): Snapshot {
   }
 
   const providers: ProviderDocument[] = [];
-  const retiredProviderNames = new Set(RETIRED_PROVIDER_NAMES);
+  const retiredProviderNames = new Set(RETIRED_PROVIDERS);
   const officialProviderNames = new Set<string>();
   const rootScans: Array<{
     label: "data-dir" | "legacy-config";

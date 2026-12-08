@@ -32,6 +32,7 @@ import {
   type WsData,
 } from "../src/server/routes/responses-ws.ts";
 import { rmWithRetry } from "./support.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const root = mkdtempSync(join(tmpdir(), "mp-responses-ws-limits-"));
 const sockets: Array<ServerWebSocket<WsData>> = [];
@@ -124,6 +125,7 @@ beforeEach(() => {
   setPrimaryConfigDirForTests(root);
   setStorageRootForTests(join(root, "storage"));
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   eventSink._resetForTests();
 
   const user = createUser({ email: "ws-quota@example.com", password: "correct-horse" });
@@ -153,6 +155,7 @@ afterEach(() => {
   delete process.env.WS_CLOSE_API_KEY;
   QuotaResponsesProvider.mode = "normal";
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   eventSink._resetForTests();
   closeOperationalDbForTests();
   setPrimaryConfigDirForTests(undefined);
