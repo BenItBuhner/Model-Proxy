@@ -198,7 +198,7 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     await expect(page.getByText("applied", { exact: true }).last()).toBeVisible();
   });
 
-  await test.step("removed subscription account APIs stay absent", async () => {
+  await test.step("legacy subscription account APIs are absent with MODEL_PROXY_LEGACY_PROVIDERS=off", async () => {
     for (const path of [
       "/v1/accounts",
       "/v1/accounts/codex/oauth/start",

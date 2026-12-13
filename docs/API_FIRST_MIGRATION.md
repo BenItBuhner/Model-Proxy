@@ -1,6 +1,6 @@
 # API-first provider migration
 
-This branch removes consumer subscriptions, OAuth-backed provider accounts, and browser-session transports. Providers use official APIs with operator-supplied API keys from provider configuration or environment overrides.
+This guide is for operators who want to move a deployment to official APIs only. The legacy consumer-subscription, OAuth-account and browser-session transports are still shipped and on by default (see `MODEL_PROXY_LEGACY_PROVIDERS` in [API_FIRST.md](API_FIRST.md)); nothing here is required to keep running an existing setup. After migrating, set `MODEL_PROXY_LEGACY_PROVIDERS=off`.
 
 **No migration runs at server startup.** The standalone utility is dry-run by default and never infers a live data, storage, config, `.env`, backup, or credential path. Production migration, credential deletion, and deployment require separate operator approval.
 

@@ -1,0 +1,62 @@
+{
+  "name": "prism-astra",
+  "display_name": "OpenAI Prism (GPT-6 Astra, browser session worker)",
+  "type": "prism-astra",
+  "enabled": true,
+  "api_keys": {
+    "env_var_patterns": [],
+    "default_value": "worker",
+    "description": "No API key. A signed-in prism.openai.com tab running the inject worker (GET /prism/worker/prism-inject.js) fulfils turns with its own session cookies. The literal key 'worker' only keeps the key rotator satisfied."
+  },
+  "endpoints": {
+    "base_url": "https://prism.openai.com/api/llm",
+    "completions": "/response_with_tools_start",
+    "streaming": "/response_with_tools_start",
+    "compatible_format": "openai"
+  },
+  "authentication": {
+    "type": "none"
+  },
+  "model_discovery": false,
+  "request_config": {
+    "timeout_seconds": 900,
+    "max_retries": 0,
+    "retry_on_status": [],
+    "default_parameters": {
+      "reasoning_effort": "medium"
+    },
+    "required_parameters": []
+  },
+  "rate_limiting": {
+    "enabled": false,
+    "cooldown_seconds": 5
+  },
+  "models": {
+    "gpt-6-luna": {
+      "context_length": 400000,
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "note": "Prism page allowlist low|medium|high|xhigh; max is accepted from clients but clamped to xhigh on the wire."
+    }
+  },
+  "error_handling": {
+    "401": {
+      "action": "fallback_no_cooldown"
+    },
+    "502": {
+      "action": "fallback_no_cooldown"
+    },
+    "503": {
+      "action": "fallback_no_cooldown"
+    },
+    "504": {
+      "action": "fallback_no_cooldown"
+    }
+  },
+  "model_mapping": {}
+}

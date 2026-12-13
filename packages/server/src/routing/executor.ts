@@ -17,6 +17,11 @@ import {
   normalizeResponsesResponse,
   responsesRequestToChat,
 } from "../format/responses.ts";
+import {
+  forceRefreshAccountContext,
+  isAccountCredential,
+  resolveAccountContext,
+} from "../accounts/account-auth.ts";
 import { createLogger } from "../observability/logger.ts";
 import type {
   AnthropicCallArgs,
@@ -92,6 +97,20 @@ function openaiArgsFromRequest(request: Record<string, unknown>, model: string):
       ? { thinking_budget: request["thinking_budget"] }
       : {}),
     chat_template_kwargs: request["chat_template_kwargs"] as Record<string, unknown> | undefined,
+    // Prism (OpenAI Prism / Codex) conversation continuity. Clients that
+    // round-trip the `prism` block (or the flat ids) from a previous
+    // completion resume the SAME upstream conversation instead of replaying
+    // the whole transcript into a fresh one. Ignored by every other provider.
+    ...(request["prism"] !== undefined ? { prism: request["prism"] } : {}),
+    ...(request["conversation_id"] !== undefined
+      ? { conversation_id: request["conversation_id"] }
+      : {}),
+    ...(request["previous_response_id"] !== undefined
+      ? { previous_response_id: request["previous_response_id"] }
+      : {}),
+    ...(request["codex_listen_snapshot"] !== undefined
+      ? { codex_listen_snapshot: request["codex_listen_snapshot"] }
+      : {}),
   };
 }
 
@@ -166,8 +185,9 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
         });
       }
     } else {
-      // Normalize string content to Responses input/output text parts for
-      // upstreams that do not accept plain strings on message items.
+      // OpenCode Zen Responses (and some other Responses backends) reject
+      // plain string message content and hang the stream; wrap strings as
+      // input_text / output_text parts the way the official client does.
       const raw = m["content"];
       let content: unknown = raw;
       if (typeof raw === "string") {
@@ -632,7 +652,22 @@ async function callProvider(
   if (route.nonstreamTimeoutSeconds !== undefined) {
     baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
   }
-  return await callProviderWithContext(provider, protocol, request, route, baseContext);
+  const ctx = await resolveAccountContext(baseContext);
+  try {
+    return await callProviderWithContext(provider, protocol, request, route, ctx);
+  } catch (error) {
+    if (
+      error instanceof ProviderAPIError &&
+      error.status === 401 &&
+      isAccountCredential(ctx.accountRef ?? "")
+    ) {
+      const refreshed = await forceRefreshAccountContext(ctx);
+      if (refreshed !== undefined) {
+        return callProviderWithContext(provider, protocol, request, route, refreshed);
+      }
+    }
+    throw error;
+  }
 }
 
 async function callProviderWithContext(
@@ -670,8 +705,29 @@ async function* streamProvider(
   route: ResolvedRoute,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void, unknown> {
-  const ctx = buildContext(route, signal);
-  yield* streamProviderWithContext(provider, protocol, request, route, ctx);
+  const baseContext = buildContext(route, signal);
+  const ctx = await resolveAccountContext(baseContext);
+  let emitted = false;
+  try {
+    for await (const chunk of streamProviderWithContext(provider, protocol, request, route, ctx)) {
+      emitted = true;
+      yield chunk;
+    }
+  } catch (error) {
+    if (
+      !emitted &&
+      error instanceof ProviderAPIError &&
+      error.status === 401 &&
+      isAccountCredential(ctx.accountRef ?? "")
+    ) {
+      const refreshed = await forceRefreshAccountContext(ctx);
+      if (refreshed !== undefined) {
+        yield* streamProviderWithContext(provider, protocol, request, route, refreshed);
+        return;
+      }
+    }
+    throw error;
+  }
 }
 
 async function* streamProviderWithContext(

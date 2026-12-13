@@ -10,12 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { Table, Thead, Tr, Th, Td } from "@/components/ui/table";
+import { ProviderAccountsSection } from "@/components/account/provider-accounts";
 import {
   createUserApiKey,
   deleteUserApiKey,
   getCurrentUserAnalytics,
   getCurrentUserLimits,
   getMe,
+  legacyAccountsAvailable,
   listAvailableModels,
   listUserApiKeys,
   type AnalyticsSummary,
@@ -77,6 +79,11 @@ function AccountBody(): React.ReactElement {
     reloadKeys();
   }, [reloadKeys]);
 
+  const [legacyAccounts, setLegacyAccounts] = useState(false);
+  useEffect(() => {
+    void legacyAccountsAvailable().then(setLegacyAccounts);
+  }, []);
+
   useEffect(() => {
     load();
     const id = setInterval(load, 5000);
@@ -123,7 +130,7 @@ function AccountBody(): React.ReactElement {
       <PageHeader
         eyebrow="account"
         title="Account"
-        description="Your profile, Model Proxy client API keys, usage, allowed models, and limits."
+        description="Your usage, API keys, limits, and provider subscription accounts."
       />
       {error !== undefined ? (
         <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
@@ -310,6 +317,22 @@ function AccountBody(): React.ReactElement {
           </PanelBody>
         </Panel>
       </div>
+
+      {legacyAccounts && (
+        <div className="space-y-4 border-t border-ink-500 pt-6">
+          <div>
+            <h2 className="font-mono text-[12px] uppercase tracking-[0.2em] text-bone-900">
+              Provider accounts
+            </h2>
+            <p className="mt-1 max-w-[72ch] text-sm text-bone-500">
+              Attach personal or shared subscription accounts (ChatGPT/Codex, SuperGrok) and
+              provider tokens. Tokens refresh automatically and rotate through the normal fallback
+              router.
+            </p>
+          </div>
+          <ProviderAccountsSection />
+        </div>
+      )}
     </div>
   );
 }

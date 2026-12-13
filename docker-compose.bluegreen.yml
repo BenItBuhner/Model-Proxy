@@ -34,6 +34,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
+      - ${CODEX_OAUTH_AUTH_FILE_HOST:-/home/bennett/.codex/auth.json}:/home/bun/.codex/auth.json:ro
       - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
@@ -44,6 +45,7 @@ services:
       MODEL_PROXY_BUILD_ID: ${MODEL_PROXY_BUILD_ID:-local}
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
+      CODEX_HOME: /home/bun/.codex
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
       SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:
@@ -78,6 +80,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
+      - ${CODEX_OAUTH_AUTH_FILE_HOST:-/home/bennett/.codex/auth.json}:/home/bun/.codex/auth.json:ro
       - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
@@ -88,6 +91,7 @@ services:
       MODEL_PROXY_BUILD_ID: ${MODEL_PROXY_BUILD_ID:-local}
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
+      CODEX_HOME: /home/bun/.codex
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
       SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:

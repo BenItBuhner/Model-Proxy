@@ -17,7 +17,7 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 
 ## API-first boundary
 
-Only official provider HTTP APIs with operator-supplied credentials are supported upstream. Consumer OAuth, attached subscription accounts, captured browser sessions, Prism/Astra, Kimi Web, DeepSeek Web, and OpenCode Zen emulation are intentionally removed. Codex CLI remains supported as a **client**, not as a consumer-OAuth upstream. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
+Official provider HTTP APIs with operator-supplied credentials are the primary upstreams. The legacy consumer transports (OpenCode Zen, ChatGPT/Codex and SuperGrok OAuth accounts, Prism/Astra, Kimi Web) are kept for existing local setups and are on by default; set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server, and always for anything that serves other people. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
 
 ## Requirements
 

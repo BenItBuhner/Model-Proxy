@@ -1,0 +1,7 @@
+node_modules/
+*.log
+# Session material — never commit
+*storage-state*.json
+*storagestate*.json
+prism-profile/
+.env

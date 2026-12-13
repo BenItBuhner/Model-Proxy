@@ -20,6 +20,9 @@ const ignores = {
     "**/playwright-report/**",
     "**/*.bak*",
     "**/bun.lock",
+    // Legacy Prism browser sidecar: its own package and lockfile, much of it is
+    // page-injected script. Kept as shipped; not part of the workspace gate.
+    "prism-agent/**",
     "**/next-env.d.ts",
     "deploy/bluegreen-state.env*",
     "deploy/caddy/upstreams/active.caddy",
