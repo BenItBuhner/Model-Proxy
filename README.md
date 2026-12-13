@@ -21,7 +21,7 @@ Only official provider HTTP APIs with operator-supplied credentials are supporte
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.3.14 (pinned in `.bun-version` for runtime, CI, and tests)
+- [Bun](https://bun.sh) ≥ 1.4.4 (pinned in `.bun-version` for runtime, CI, and tests; 1.4.4 fixes CVE-2026-111497)
 - Docker optional (recommended for production)
 
 ## Quick start (Docker)

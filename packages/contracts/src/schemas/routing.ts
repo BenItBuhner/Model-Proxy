@@ -39,9 +39,9 @@ export const RouteConfigSchema = z
     /** Auth mode override (`public` uses the literal `public` credential). */
     auth_mode: z.enum(["public", "key"]).optional(),
     /** Route-level body fields used only when the request omits that OpenAI field. */
-    openai_body_defaults: z.record(z.unknown()).optional(),
+    openai_body_defaults: z.record(z.string(), z.unknown()).optional(),
     /** Route-level body fields merged into OpenAI-compatible chat requests. */
-    openai_body_extensions: z.record(z.unknown()).optional(),
+    openai_body_extensions: z.record(z.string(), z.unknown()).optional(),
     /** Optional cost assumptions for analytics. */
     pricing: PricingConfigSchema.optional(),
     /**

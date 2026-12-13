@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -24,7 +25,9 @@ const log = createLogger("config.store");
  *
  * Two JSON files under `<dataDir>/config/`:
  *   - settings.json  plain key/value settings (host, ports, tuning knobs)
- *   - secrets.json   secret values (API keys, tokens) sealed with AES-256-GCM
+ *   - secrets.json   secret values (API keys, tokens) sealed with AES-256-GCM,
+ *                    optionally SOPS (age) encrypted as a whole; see
+ *                    `docs/secrets-sops.md`.
  *
  * Values are hydrated into `process.env` at boot so every existing consumer
  * keeps working. Real environment variables set by the operator always win —
@@ -86,10 +89,15 @@ function readJson(path: string, fallback: unknown): unknown {
 }
 
 function writeJson(path: string, value: unknown, mode = 0o600): void {
+  writeFileAtomic(path, JSON.stringify(value, null, 2) + "\n", mode);
+}
+
+/** Temp file + fsync + rename, so a crash never leaves a torn config file. */
+function writeFileAtomic(path: string, text: string, mode = 0o600): void {
   mkdirSync(dirname(path), { recursive: true });
   const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tempPath, JSON.stringify(value, null, 2) + "\n", {
+    writeFileSync(tempPath, text, {
       encoding: "utf8",
       mode,
       flag: "wx",
@@ -115,12 +123,132 @@ function readSettingsFile(): Record<string, string> {
   return { ...file["settings"] };
 }
 
-function readSecretsFile(): Record<string, string> {
-  const file = readJson(secretsPath(), { version: 1, secrets: {} });
-  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
-    throw new Error(`Invalid secrets config store shape in ${secretsPath()}`);
+// ---------- Optional SOPS (age) encryption of secrets.json ----------
+// Values inside secrets.json are always AES-256-GCM sealed; SOPS adds a second,
+// file-level layer whose key never touches the proxy's own data directory.
+
+const SOPS_BIN = (): string => process.env["MODEL_PROXY_SOPS_BIN"]?.trim() || "sops";
+
+/** True when a parsed JSON document carries SOPS metadata. */
+export function isSopsDocument(value: unknown): boolean {
+  return isObject(value) && isObject(value["sops"]);
+}
+
+function sopsRequired(): boolean {
+  const v = process.env["MODEL_PROXY_SECRETS_SOPS"]?.trim().toLowerCase();
+  return v === "1" || v === "true" || v === "required";
+}
+
+const SOPS_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "XDG_CONFIG_HOME",
+  "SOPS_AGE_KEY_FILE",
+  "SOPS_AGE_KEY",
+  "SOPS_AGE_KEY_CMD",
+  "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+];
+
+function runSops(args: string[]): string {
+  // Only the variables sops needs: hydrated provider keys never reach the child.
+  const env: Record<string, string> = {};
+  for (const k of SOPS_ENV_KEYS) {
+    const v = process.env[k];
+    if (v !== undefined) env[k] = v;
   }
-  const sealed = file["secrets"];
+  return execFileSync(SOPS_BIN(), ["--disable-version-check", ...args], {
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+/** age recipients for re-encryption: env override, else the ones already on the file. */
+function sopsRecipients(existing: unknown): string[] {
+  const env = process.env["MODEL_PROXY_SOPS_AGE_RECIPIENTS"]?.trim();
+  if (env) return env.split(/[\s,]+/).filter((r) => r.length > 0);
+  const age = (existing as { sops?: { age?: Array<{ recipient?: string }> } } | undefined)?.sops
+    ?.age;
+  return (age ?? []).map((a) => a.recipient ?? "").filter((r) => r.length > 0);
+}
+
+let sopsManaged = false;
+let sopsKnownRecipients: string[] = [];
+
+function validSecretsShape(file: unknown, origin: string): Record<string, string> {
+  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
+    throw new Error(`Invalid secrets config store shape in ${origin}`);
+  }
+  return { ...file["secrets"] };
+}
+
+/** Sealed (still AES-encrypted) secret values. Fails closed on anything unreadable. */
+function readSealedSecrets(): Record<string, string> {
+  const path = secretsPath();
+  if (!existsSync(path)) {
+    sopsManaged = sopsRequired();
+    return {};
+  }
+  const raw = readJson(path, undefined);
+  if (!isSopsDocument(raw)) {
+    if (sopsRequired()) {
+      throw new Error("MODEL_PROXY_SECRETS_SOPS is set but secrets.json is not SOPS-encrypted");
+    }
+    sopsManaged = false;
+    return validSecretsShape(raw, path);
+  }
+  sopsManaged = true;
+  sopsKnownRecipients = sopsRecipients(raw);
+  // A SOPS file that cannot be decrypted must not boot with zero keys.
+  let plain: string;
+  try {
+    plain = runSops(["--decrypt", "--input-type", "json", "--output-type", "json", path]);
+  } catch (err) {
+    const stderr = String((err as { stderr?: unknown }).stderr ?? "").split("\n")[0];
+    throw new Error(
+      `failed to decrypt SOPS secrets.json (is SOPS_AGE_KEY_FILE mounted?): ${stderr || String(err)}`,
+    );
+  }
+  return validSecretsShape(JSON.parse(plain) as unknown, `${path} (decrypted)`);
+}
+
+function writeSecretsDocument(doc: SecretsFileShape): void {
+  const path = secretsPath();
+  if (!sopsManaged && !sopsRequired()) {
+    writeJson(path, doc, 0o600);
+    return;
+  }
+  const recipients =
+    sopsKnownRecipients.length > 0 ? sopsKnownRecipients : sopsRecipients(undefined);
+  if (recipients.length === 0) {
+    throw new Error(
+      "secrets.json is SOPS-managed but no age recipients are known (set MODEL_PROXY_SOPS_AGE_RECIPIENTS)",
+    );
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  // Values in the plaintext temp file are already AES-256-GCM sealed; it lives
+  // for one sops call only.
+  const tmp = `${path}.${process.pid}.${randomUUID()}.plain.json`;
+  try {
+    writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    const args = ["--encrypt", "--input-type", "json", "--output-type", "json"];
+    for (const r of recipients) args.push("--age", r);
+    writeFileAtomic(path, runSops([...args, tmp]), 0o600);
+    sopsManaged = true;
+    sopsKnownRecipients = recipients;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function readSecretsFile(): Record<string, string> {
+  const sealed = readSealedSecrets();
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(sealed)) {
     try {
@@ -144,7 +272,7 @@ function persistSecrets(secrets: Record<string, string>): void {
     const sealedValue = sealCredential(value);
     if (sealedValue !== undefined) sealed[name] = sealedValue;
   }
-  writeJson(secretsPath(), { version: 1, secrets: sealed } satisfies SecretsFileShape, 0o600);
+  writeSecretsDocument({ version: 1, secrets: sealed } satisfies SecretsFileShape);
   invalidateConfigCache();
 }
 

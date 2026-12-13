@@ -34,6 +34,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
+      - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
         required: false
@@ -44,6 +45,7 @@ services:
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
+      SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:
       test:
         [
@@ -76,6 +78,7 @@ services:
       - ./config:/app/config
       - ./.env:/app/.env
       - ./.storage:/app/.storage
+      - ${SOPS_AGE_KEY_FILE_HOST:-/dev/null}:/run/secrets/sops-age-key:ro
     env_file:
       - path: .env
         required: false
@@ -86,6 +89,7 @@ services:
       MODEL_PROXY_STORAGE_DIR: /app/.storage
       MODEL_PROXY_DRAIN_TIMEOUT_MS: ${MODEL_PROXY_DRAIN_TIMEOUT_MS:-300000}
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "0"
+      SOPS_AGE_KEY_FILE: /run/secrets/sops-age-key
     healthcheck:
       test:
         [

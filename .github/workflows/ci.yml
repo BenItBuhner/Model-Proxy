@@ -66,7 +66,7 @@ jobs:
         with:
           name: playwright-results
           path: test-results/playwright
-          retention-days: 7
+          retention-days: 1
 
   docker-smoke:
     needs: check
