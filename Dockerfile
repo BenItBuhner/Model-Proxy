@@ -1,5 +1,16 @@
+# Bun 1.4.4 fixes CVE-2026-111497 (Brotli decoder out-of-bounds write).
+# oven/bun:1.4.4-alpine is Alpine 3.24, which is still in support.
+# ---------- sops (SOPS-encrypted secrets.json support; checksum-verified) ----------
+FROM oven/bun:1.4.4-alpine AS sops-bin
+ARG TARGETARCH=amd64
+ARG SOPS_VERSION=3.13.3
+RUN set -eu; f="sops-v${SOPS_VERSION}.linux.${TARGETARCH}"; \
+    wget -qO "/tmp/$f" "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/$f"; \
+    wget -qO /tmp/sums "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.checksums.txt"; \
+    cd /tmp && grep " $f\$" sums | sha256sum -c - && install -m 0755 "/tmp/$f" /usr/local/bin/sops
+
 # ---------- Stage 1: build the Next.js admin UI ----------
-FROM oven/bun:1.1.38-alpine AS web-build
+FROM oven/bun:1.4.4-alpine AS web-build
 WORKDIR /app
 COPY package.json bun.lock* ./
 COPY packages/contracts/package.json packages/contracts/package.json
@@ -13,7 +24,7 @@ ENV NODE_ENV=production
 RUN bun run --cwd apps/web build
 
 # ---------- Stage 2: install proxy runtime deps ----------
-FROM oven/bun:1.1.38-alpine AS server-deps
+FROM oven/bun:1.4.4-alpine AS server-deps
 WORKDIR /app
 COPY package.json bun.lock* ./
 COPY packages/contracts/package.json packages/contracts/package.json
@@ -23,7 +34,7 @@ COPY apps/web/package.json apps/web/package.json
 RUN bun install --frozen-lockfile --production
 
 # ---------- Stage 3: final runtime ----------
-FROM oven/bun:1.1.38-alpine
+FROM oven/bun:1.4.4-alpine
 WORKDIR /app
 
 COPY package.json bun.lock* ./
@@ -32,6 +43,7 @@ COPY packages/contracts packages/contracts
 COPY packages/server packages/server
 
 COPY --from=web-build /app/apps/web/out ./web-static
+COPY --from=sops-bin /usr/local/bin/sops /usr/local/bin/sops
 
 RUN mkdir -p /app/config/providers /app/config/models /app/config/templates /app/.storage /app/data \
     && chown -R bun:bun /app/config /app/.storage /app/data
