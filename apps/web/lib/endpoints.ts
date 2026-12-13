@@ -2,7 +2,7 @@
 
 import type { RequestLogRecord } from "@model-proxy/contracts/api/log-records.ts";
 
-import { apiFetch } from "./api";
+import { ApiException, apiFetch } from "./api";
 
 export type { RequestLogRecord } from "@model-proxy/contracts/api/log-records.ts";
 
@@ -476,6 +476,124 @@ export function listUserApiKeys(): Promise<{ keys: UserApiKeySummary[] }> {
 
 export async function deleteUserApiKey(id: string): Promise<void> {
   await apiFetch(`/v1/user/api-keys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+// -------- Provider subscription accounts --------
+export interface ProviderAccountRecord {
+  id: string;
+  provider: string;
+  kind: "oauth" | "token";
+  label: string;
+  email?: string;
+  account_id?: string;
+  plan?: string;
+  owner_user_id?: string;
+  shared: boolean;
+  status: "active" | "error" | "disabled";
+  last_error?: string;
+  last_used_at?: string;
+  last_refreshed_at?: string;
+  expires_at?: string;
+  created_at: string;
+  can_manage: boolean;
+  can_use: boolean;
+}
+
+export interface DeviceFlowRecord {
+  id: string;
+  user_code: string;
+  verification_url: string;
+  interval_ms: number;
+  expires_at: string;
+}
+
+/** False when the server runs with MODEL_PROXY_LEGACY_PROVIDERS=off (routes not mounted). */
+export async function legacyAccountsAvailable(): Promise<boolean> {
+  try {
+    await apiFetch("/v1/accounts/status");
+    return true;
+  } catch (reason) {
+    return !(reason instanceof ApiException && reason.status === 404);
+  }
+}
+
+export function listProviderAccounts(): Promise<{ accounts: ProviderAccountRecord[] }> {
+  return apiFetch("/v1/accounts");
+}
+
+export function startCodexOAuth(shared: boolean): Promise<{
+  flow: { id: string; authorize_url: string; expires_at: string; callback_uri: string };
+}> {
+  return apiFetch("/v1/accounts/codex/oauth/start", {
+    method: "POST",
+    body: { shared },
+  });
+}
+
+export function completeCodexOAuth(callbackUrl: string): Promise<{
+  account: ProviderAccountRecord;
+}> {
+  return apiFetch("/v1/accounts/codex/oauth/complete", {
+    method: "POST",
+    body: { callback_url: callbackUrl },
+  });
+}
+
+export function startAccountDeviceFlow(
+  provider: "codex" | "supergrok",
+  shared: boolean,
+): Promise<{ flow: DeviceFlowRecord }> {
+  return apiFetch(`/v1/accounts/${provider}/device/start`, {
+    method: "POST",
+    body: { shared },
+  });
+}
+
+export function pollAccountDeviceFlow(
+  provider: "codex" | "supergrok",
+  flowId: string,
+): Promise<{ account: ProviderAccountRecord }> {
+  return apiFetch(`/v1/accounts/${provider}/device/${encodeURIComponent(flowId)}/poll`, {
+    method: "POST",
+  });
+}
+
+export function importLocalCodexAccount(): Promise<{ account: ProviderAccountRecord }> {
+  return apiFetch("/v1/accounts/codex/import-local", { method: "POST" });
+}
+
+export function attachProviderToken(input: {
+  provider: string;
+  label?: string;
+  email?: string;
+  access_token: string;
+  shared: boolean;
+}): Promise<{ account: ProviderAccountRecord }> {
+  return apiFetch("/v1/accounts/token", { method: "POST", body: input });
+}
+
+export function updateProviderAccount(
+  accountId: string,
+  patch: { label?: string; shared?: boolean; status?: string },
+): Promise<{ account: ProviderAccountRecord }> {
+  return apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}`, {
+    method: "PATCH",
+    body: patch,
+  });
+}
+
+export function refreshProviderAccount(
+  accountId: string,
+): Promise<{ account: ProviderAccountRecord }> {
+  return apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}/refresh`, {
+    method: "POST",
+  });
+}
+
+export async function removeProviderAccount(accountId: string): Promise<void> {
+  await apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}`, {
     method: "DELETE",
   });
 }

@@ -8,7 +8,7 @@ import { envFlag } from "../../shared/utils.ts";
  * plumbing that is protocol-agnostic).
  */
 
-/** Forward client affinity metadata plus the caller's supported user agent. */
+/** Forward the opencode/zen affinity headers plus the caller's user agent. */
 export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
   const headers: Record<string, string> = {};
   const session = c.req.header("x-opencode-session") ?? c.req.header("x-session-affinity");
@@ -23,13 +23,18 @@ export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
   }
   const project = c.req.header("x-opencode-project");
   if (project !== undefined && project.length > 0) headers["x-opencode-project"] = project;
+  // kimi-web bridge controls (mode race|balance, account pin, supersede, job id); other upstreams ignore them.
+  for (const name of ["x-kimi-mode", "x-kimi-account", "x-kimi-supersede", "x-kimi-job"]) {
+    const value = c.req.header(name);
+    if (value !== undefined && value.length > 0 && value.length <= 200) headers[name] = value;
+  }
   const userAgent = c.req.header("user-agent");
-  // Forward known CLI user agents. Browser UAs forwarded to CDN-fronted APIs
-  // can trip signature-based bot protection.
+  // Forward official client UAs (opencode/codex/grok-cli). Browser UAs forwarded
+  // to CDN-fronted APIs (e.g. Groq) can trip Cloudflare Error 1010 signature bans.
   if (
     userAgent !== undefined &&
     userAgent.length > 0 &&
-    /^(opencode\/|codex_cli|model-proxy\/)/i.test(userAgent)
+    /^(opencode\/|codex_cli|grok-cli\/|model-proxy\/)/i.test(userAgent)
   ) {
     headers["User-Agent"] = userAgent;
   }

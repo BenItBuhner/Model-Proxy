@@ -13,13 +13,16 @@ Supported upstream transports are:
 
 OpenAI Chat Completions, OpenAI Responses (HTTP and WebSocket), Codex CLI protocol compatibility, and Anthropic Messages remain supported **client-facing protocols**. Supporting Codex CLI as a client does not imply ChatGPT/Codex subscription OAuth as an upstream.
 
-The following are intentionally unsupported and must not be reintroduced through UI aliases, implicit model substitutions, or request emulation:
+### Legacy transports (kept, switchable)
 
-- ChatGPT/Codex and SuperGrok consumer OAuth;
-- captured browser sessions or web-worker transports;
-- Prism/Astra, Kimi Web, DeepSeek Web, and OpenCode Zen free-tier emulation;
-- attached consumer subscription accounts and their token stores;
-- silently routing a retired logical model to a paid official API.
+The consumer-subscription and browser-session transports that existing local deployments rely on are kept as a separate, switchable layer:
+
+- OpenCode Zen (`opencode`), ChatGPT/Codex OAuth (`codex`), SuperGrok OAuth (`supergrok`), Prism/Astra (`prism-astra`) and Kimi Web (`kimi-web`);
+- attached provider accounts (`/v1/accounts*`) and the Prism and Kimi worker bridges.
+
+They are **on by default**, so an existing server keeps working with no change. Set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server: routes to these providers are skipped with an explicit reason, their adapters refuse to build, and the account and worker endpoints are not mounted. The list lives in `LEGACY_PROVIDER_TYPES` (`packages/contracts/src/schemas/provider.ts`) and the switch in `packages/server/src/providers/legacy.ts`.
+
+Hosted or multi-tenant deployments (anything serving people other than the operator) must run with the switch off: these transports use the operator's personal subscriptions and are not meant to be resold or shared. Do not silently route a legacy logical model to a paid official API.
 
 A model with no surviving route must be retired explicitly or migrated through an operator-approved replacement decision. A same-named logical model may be retained with explicit official routes when that compatibility alias is desired.
 

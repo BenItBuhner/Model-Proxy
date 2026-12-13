@@ -13,7 +13,7 @@ export function asReasoningEffort(value: unknown): ReasoningEffort | undefined {
 /**
  * Opaque effort string, forwarded the same way Chat Completions does.
  * Unlike {@link asReasoningEffort} (Anthropic thinking budgets only know
- * minimal|low|medium|high), this keeps provider-specific values such as `none`,
+ * minimal|low|medium|high), this keeps Prism vocabularies such as `none`,
  * `xhigh`, and `max` so an explicit client value is still present when
  * route body defaults are merged. Provider adapters clamp per model.
  * Whitespace-only is omitted so a missing effort still hits those defaults.

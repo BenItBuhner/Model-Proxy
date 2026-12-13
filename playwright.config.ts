@@ -60,6 +60,8 @@ export default defineConfig({
       `MODEL_PROXY_STORAGE_DIR=${shellQuote(join(root, "storage"))}`,
       `MODEL_PROXY_ENV_FILE=${shellQuote(join(root, "absent.env"))}`,
       `MODEL_PROXY_WEB_ROOT=${shellQuote(join(process.cwd(), "apps/web/out"))}`,
+      // The demo is an official-API-only deployment.
+      "MODEL_PROXY_LEGACY_PROVIDERS=off",
       "UPSTREAM_MODELS_FETCH_TIMEOUT_MS=100",
       "LOG_LEVEL=warn",
       shellQuote(bun),
