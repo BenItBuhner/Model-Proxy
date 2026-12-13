@@ -1,7 +1,4 @@
-import type {
-  ProviderCallContext,
-  ResponsesCallArgs,
-} from "./base.ts";
+import type { ProviderCallContext, ResponsesCallArgs } from "./base.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 
 /** ChatGPT subscription transport used by the official Codex CLI. */
@@ -21,9 +18,7 @@ export class CodexProvider extends OpenAIProvider {
     };
   }
 
-  protected override buildResponsesPayload(
-    args: ResponsesCallArgs,
-  ): Record<string, unknown> {
+  protected override buildResponsesPayload(args: ResponsesCallArgs): Record<string, unknown> {
     // The ChatGPT subscription surface is stateless from the proxy's point of
     // view. Model-Proxy owns response storage and previous_response_id chains.
     return { ...args, model: args.model, store: false };

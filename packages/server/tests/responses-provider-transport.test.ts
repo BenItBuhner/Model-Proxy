@@ -21,12 +21,12 @@ describe("native Responses provider transport", () => {
     const server = Bun.serve({
       port: 0,
       async fetch(request) {
-        const body = await request.json() as Record<string, unknown>;
+        const body = (await request.json()) as Record<string, unknown>;
         requests.push(body);
         if (body["stream"] === true) {
           return new Response(
             'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_transport"}}\n\n' +
-            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_transport","status":"completed","output":[]}}\n\n',
+              'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_transport","status":"completed","output":[]}}\n\n',
             { headers: { "content-type": "text/event-stream" } },
           );
         }
@@ -44,19 +44,22 @@ describe("native Responses provider transport", () => {
     const root = mkdtempSync(join(tmpdir(), "mp-responses-transport-"));
     roots.push(root);
     mkdirSync(join(root, "providers"), { recursive: true });
-    writeFileSync(join(root, "providers", "transport-fake.json"), JSON.stringify({
-      name: "transport-fake",
-      api_keys: { env_var_patterns: [], default_value: "test" },
-      endpoints: {
-        base_url: `http://127.0.0.1:${server.port}`,
-        completions: "/chat/completions",
-        streaming: "/chat/completions",
-        responses: "/responses",
-        responses_streaming: "/responses",
-        compatible_format: "openai",
-      },
-      authentication: { type: "none" },
-    }));
+    writeFileSync(
+      join(root, "providers", "transport-fake.json"),
+      JSON.stringify({
+        name: "transport-fake",
+        api_keys: { env_var_patterns: [], default_value: "test" },
+        endpoints: {
+          base_url: `http://127.0.0.1:${server.port}`,
+          completions: "/chat/completions",
+          streaming: "/chat/completions",
+          responses: "/responses",
+          responses_streaming: "/responses",
+          compatible_format: "openai",
+        },
+        authentication: { type: "none" },
+      }),
+    );
     setPrimaryConfigDirForTests(root);
 
     const provider = new OpenAIProvider("transport-fake");

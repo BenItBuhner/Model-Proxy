@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  pureContentDelta,
-  StreamPacer,
-  withDeltaContent,
-} from "../src/providers/stream-pacer.ts";
+import { pureContentDelta, StreamPacer, withDeltaContent } from "../src/providers/stream-pacer.ts";
 
 function contentChunk(text: string): Record<string, unknown> {
   return {

@@ -17,8 +17,7 @@ export const CODEX_OAUTH_DEFAULT_ISSUER = "https://auth.openai.com";
 export const CODEX_OAUTH_SCOPE = "openid profile email offline_access";
 export const CODEX_OAUTH_REDIRECT_PORT = 1455;
 export const CODEX_OAUTH_REDIRECT_PATH = "/auth/callback";
-export const CODEX_OAUTH_REDIRECT_URI =
-  `http://localhost:${CODEX_OAUTH_REDIRECT_PORT}${CODEX_OAUTH_REDIRECT_PATH}`;
+export const CODEX_OAUTH_REDIRECT_URI = `http://localhost:${CODEX_OAUTH_REDIRECT_PORT}${CODEX_OAUTH_REDIRECT_PATH}`;
 
 const CODEX_AUTH_CLAIM = "https://api.openai.com/auth";
 const FLOW_TTL_MS = 15 * 60 * 1000;
@@ -117,9 +116,7 @@ export function identityFromTokens(tokens: CodexTokenResponse): CodexAccountIden
   return {
     email: claims?.email,
     accountId:
-      claims?.chatgpt_account_id ??
-      auth?.chatgpt_account_id ??
-      claims?.organizations?.[0]?.id,
+      claims?.chatgpt_account_id ?? auth?.chatgpt_account_id ?? claims?.organizations?.[0]?.id,
     plan: claims?.chatgpt_plan_type ?? auth?.chatgpt_plan_type,
     subject: claims?.sub,
   };
@@ -149,11 +146,13 @@ export function buildAuthorizeUrl(options: {
  * Starts one browser PKCE flow. Multiple flows may remain pending at once:
  * every state has an independent verifier and account owner.
  */
-export function beginCodexBrowserFlow(input: {
-  ownerUserId?: string;
-  shared?: boolean;
-  startCallbackServer?: boolean;
-} = {}): PendingCodexFlow {
+export function beginCodexBrowserFlow(
+  input: {
+    ownerUserId?: string;
+    shared?: boolean;
+    startCallbackServer?: boolean;
+  } = {},
+): PendingCodexFlow {
   pruneExpiredFlows();
   const pkce = generatePkce();
   const state = randomBytes(32).toString("base64url");
@@ -280,10 +279,12 @@ export function createCodexAccountFromTokens(
 
 // -- Device authorization (recommended for hosted/headless deployments) ------
 
-export async function beginCodexDeviceFlow(input: {
-  ownerUserId?: string;
-  shared?: boolean;
-} = {}): Promise<CodexDeviceFlow> {
+export async function beginCodexDeviceFlow(
+  input: {
+    ownerUserId?: string;
+    shared?: boolean;
+  } = {},
+): Promise<CodexDeviceFlow> {
   const issuer = codexOAuthIssuer();
   const response = await fetch(`${issuer}/api/accounts/deviceauth/usercode`, {
     method: "POST",
@@ -329,7 +330,8 @@ export async function pollCodexDeviceFlow(
   signal?: AbortSignal,
 ): Promise<ProviderAccount> {
   while (Date.parse(flow.expiresAt) > Date.now()) {
-    if (signal?.aborted === true) throw new DOMException("Device authorization aborted", "AbortError");
+    if (signal?.aborted === true)
+      throw new DOMException("Device authorization aborted", "AbortError");
     const response = await fetch(`${codexOAuthIssuer()}/api/accounts/deviceauth/token`, {
       method: "POST",
       headers: {
@@ -347,10 +349,7 @@ export async function pollCodexDeviceFlow(
         authorization_code?: unknown;
         code_verifier?: unknown;
       };
-      if (
-        typeof data.authorization_code !== "string" ||
-        typeof data.code_verifier !== "string"
-      ) {
+      if (typeof data.authorization_code !== "string" || typeof data.code_verifier !== "string") {
         throw new Error("Codex device authorization returned an invalid token response");
       }
       const tokens = await exchangeCodexCode({
@@ -391,12 +390,14 @@ export function defaultCodexAuthPath(): string {
     : join(homedir(), ".codex", "auth.json");
 }
 
-export function importCodexAuthFile(input: {
-  path?: string;
-  ownerUserId?: string;
-  shared?: boolean;
-  label?: string;
-} = {}): ProviderAccount {
+export function importCodexAuthFile(
+  input: {
+    path?: string;
+    ownerUserId?: string;
+    shared?: boolean;
+    label?: string;
+  } = {},
+): ProviderAccount {
   const path = input.path ?? defaultCodexAuthPath();
   const file = JSON.parse(readFileSync(path, "utf8")) as CodexAuthFile;
   const nested = file.tokens ?? {};
@@ -556,9 +557,11 @@ function callbackPage(success: boolean, message: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
+  return (
+    `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
     `<body style="font-family:system-ui;padding:3rem;background:#111;color:#eee">` +
-    `<h1>${title}</h1><p>${safe}</p><p>You can close this window.</p></body></html>`;
+    `<h1>${title}</h1><p>${safe}</p><p>You can close this window.</p></body></html>`
+  );
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {

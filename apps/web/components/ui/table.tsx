@@ -18,11 +18,7 @@ export function Table({
 }
 
 export function Thead({ children }: { children: ReactNode }): React.ReactElement {
-  return (
-    <thead className="bg-ink-700 text-bone-500">
-      {children}
-    </thead>
-  );
+  return <thead className="bg-ink-700 text-bone-500">{children}</thead>;
 }
 
 export function Th({

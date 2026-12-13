@@ -4,7 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { isSopsDocument, readConfigValues, resetConfigCacheForTests, upsertConfigValues } from "../src/config/config-store.ts";
+import {
+  isSopsDocument,
+  readConfigValues,
+  resetConfigCacheForTests,
+  upsertConfigValues,
+} from "../src/config/config-store.ts";
 import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 
 function has(bin: string): boolean {
@@ -18,7 +23,12 @@ function has(bin: string): boolean {
 
 describe("config-store SOPS support", () => {
   let dir: string;
-  const touched = ["MODEL_PROXY_SECRETS_SOPS", "SOPS_AGE_KEY_FILE", "MODEL_PROXY_CREDENTIAL_ENCRYPTION_KEY", "TEST_ONLY_WRITE_KEY"] as const;
+  const touched = [
+    "MODEL_PROXY_SECRETS_SOPS",
+    "SOPS_AGE_KEY_FILE",
+    "MODEL_PROXY_CREDENTIAL_ENCRYPTION_KEY",
+    "TEST_ONLY_WRITE_KEY",
+  ] as const;
   const saved = Object.fromEntries(touched.map((k) => [k, process.env[k]]));
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "mp-sops-"));
@@ -42,13 +52,19 @@ describe("config-store SOPS support", () => {
   });
 
   test("required mode refuses a plain secrets.json", () => {
-    writeFileSync(join(dir, "secrets.json"), JSON.stringify({ version: 1, secrets: { A_KEY: "x" } }));
+    writeFileSync(
+      join(dir, "secrets.json"),
+      JSON.stringify({ version: 1, secrets: { A_KEY: "x" } }),
+    );
     process.env["MODEL_PROXY_SECRETS_SOPS"] = "required";
     expect(() => readConfigValues()).toThrow(/not SOPS-encrypted/);
   });
 
   test("plain secrets.json still loads when SOPS is not required", () => {
-    writeFileSync(join(dir, "secrets.json"), JSON.stringify({ version: 1, secrets: { TEST_ONLY_KEY: "plain-value" } }));
+    writeFileSync(
+      join(dir, "secrets.json"),
+      JSON.stringify({ version: 1, secrets: { TEST_ONLY_KEY: "plain-value" } }),
+    );
     delete process.env["MODEL_PROXY_SECRETS_SOPS"];
     expect(readConfigValues()["TEST_ONLY_KEY"]).toBe("plain-value");
   });
@@ -62,7 +78,17 @@ describe("config-store SOPS support", () => {
     writeFileSync(plain, JSON.stringify({ version: 1, secrets: { TEST_ONLY_KEY: "round-trip" } }));
     const enc = execFileSync(
       "sops",
-      ["--disable-version-check", "--encrypt", "--age", recipient, "--input-type", "json", "--output-type", "json", plain],
+      [
+        "--disable-version-check",
+        "--encrypt",
+        "--age",
+        recipient,
+        "--input-type",
+        "json",
+        "--output-type",
+        "json",
+        plain,
+      ],
       { encoding: "utf8" },
     );
     rmSync(plain);

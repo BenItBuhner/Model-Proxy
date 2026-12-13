@@ -204,7 +204,8 @@ export function parseDurationSeconds(value: unknown): number | undefined {
   }
   if (value !== null && typeof value === "object") {
     const record = value as { seconds?: unknown; nanos?: unknown };
-    const seconds = typeof record.seconds === "number" ? record.seconds : Number(record.seconds ?? 0);
+    const seconds =
+      typeof record.seconds === "number" ? record.seconds : Number(record.seconds ?? 0);
     const nanos = typeof record.nanos === "number" ? record.nanos : Number(record.nanos ?? 0);
     const total = seconds + nanos / 1e9;
     return Number.isFinite(total) ? total : undefined;
@@ -308,7 +309,10 @@ export function segmentTranscript(
       continue;
     }
 
-    const tokens = part.text.trim().split(/\s+/).filter((token) => token.length > 0);
+    const tokens = part.text
+      .trim()
+      .split(/\s+/)
+      .filter((token) => token.length > 0);
     const display = tokens.length === timed.length ? tokens : timed.map((word) => word.word);
 
     let current: string[] = [];
@@ -379,7 +383,8 @@ export function buildDiarizedJsonBody(transcript: GeminiTranscript): Record<stri
   const segments = transcript.parts.map((part, index) => {
     const timed = part.words.filter((word) => word.start !== undefined && word.end !== undefined);
     const start = timed.length > 0 ? Math.min(...timed.map((word) => word.start!)) : 0;
-    const end = timed.length > 0 ? Math.max(...timed.map((word) => word.end!)) : transcript.duration ?? 0;
+    const end =
+      timed.length > 0 ? Math.max(...timed.map((word) => word.end!)) : (transcript.duration ?? 0);
     return {
       id: `seg_${index}`,
       type: "transcript.text.segment",

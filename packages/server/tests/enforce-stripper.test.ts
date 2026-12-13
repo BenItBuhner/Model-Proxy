@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  responseContainsFlag,
-  stripTerminationFlag,
-} from "../src/routing/enforce/stripper.ts";
+import { responseContainsFlag, stripTerminationFlag } from "../src/routing/enforce/stripper.ts";
 
 const FLAG = '{"tool_loop":"completed"}';
 
@@ -21,9 +18,10 @@ describe("stripTerminationFlag (OpenAI)", () => {
       FLAG,
       "openai",
     );
-    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.[
-      "message"
-    ] as Record<string, unknown>;
+    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<
+      string,
+      unknown
+    >;
     expect(msg["content"]).toBe("Here is your answer.");
   });
 
@@ -40,10 +38,7 @@ describe("stripTerminationFlag (OpenAI)", () => {
       FLAG,
       "openai",
     );
-    const choice = (out["choices"] as Array<Record<string, unknown>>)[0] as Record<
-      string,
-      unknown
-    >;
+    const choice = (out["choices"] as Array<Record<string, unknown>>)[0] as Record<string, unknown>;
     const msg = choice["message"] as Record<string, unknown>;
     expect(msg["content"]).toBeNull();
     expect(choice["finish_reason"]).toBe("stop");
@@ -71,9 +66,10 @@ describe("stripTerminationFlag (OpenAI)", () => {
       FLAG,
       "openai",
     );
-    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.[
-      "message"
-    ] as Record<string, unknown>;
+    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<
+      string,
+      unknown
+    >;
     const toolCalls = msg["tool_calls"] as Array<Record<string, unknown>>;
     expect(toolCalls[0]).toEqual(toolCall);
   });
@@ -85,9 +81,7 @@ describe("stripTerminationFlag (OpenAI)", () => {
           {
             message: {
               role: "assistant",
-              content: [
-                { type: "text", text: `Done. ${FLAG}` },
-              ],
+              content: [{ type: "text", text: `Done. ${FLAG}` }],
             },
           },
         ],
@@ -95,9 +89,10 @@ describe("stripTerminationFlag (OpenAI)", () => {
       FLAG,
       "openai",
     );
-    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.[
-      "message"
-    ] as Record<string, unknown>;
+    const msg = (out["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<
+      string,
+      unknown
+    >;
     const arr = msg["content"] as Array<Record<string, unknown>>;
     expect(arr[0]?.["text"]).toBe("Done.");
   });
@@ -141,9 +136,7 @@ describe("responseContainsFlag", () => {
     expect(
       responseContainsFlag(
         {
-          choices: [
-            { message: { content: `answer ${FLAG}` } },
-          ],
+          choices: [{ message: { content: `answer ${FLAG}` } }],
         },
         FLAG,
         "openai",

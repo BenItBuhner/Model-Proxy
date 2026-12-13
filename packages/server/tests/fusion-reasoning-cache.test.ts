@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { ReasoningCache } from "../src/routing/fusion/reasoning-cache.ts";
-import type { FusionRequestContext, SubTask, ComplexityScore, SubagentResult } from "../src/routing/fusion/types.ts";
+import type {
+  FusionRequestContext,
+  SubTask,
+  ComplexityScore,
+  SubagentResult,
+} from "../src/routing/fusion/types.ts";
 import type { FusionConfig } from "@model-proxy/contracts/schemas/fusion.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -16,7 +21,12 @@ const testFusionConfig: FusionConfig = {
   },
   fusion: { model_routing: "complete", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -43,15 +53,20 @@ describe("ReasoningCache", () => {
       const files = fs.readdirSync(TEST_CACHE_DIR);
       for (const f of files) fs.unlinkSync(path.join(TEST_CACHE_DIR, f));
       fs.rmdirSync(TEST_CACHE_DIR);
-    } catch { /* ok */ }
+    } catch {
+      /* ok */
+    }
   });
 
   it("stores and retrieves cache entries", () => {
-    const ctx = makeCtx([
-      { role: "user", content: "Test query" },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "Test query" }]);
     const subTasks: SubTask[] = [
-      { id: "t1", description: "Sub task 1", focus_area: "test", suggested_model_routing: "complete" },
+      {
+        id: "t1",
+        description: "Sub task 1",
+        focus_area: "test",
+        suggested_model_routing: "complete",
+      },
     ];
     const score: ComplexityScore = { score: 0.1, effort: 1, reason: "test", tokenCount: 10 };
     const results: SubagentResult[] = [
@@ -83,8 +98,12 @@ describe("ReasoningCache", () => {
   it("computes consistent keys for identical inputs", () => {
     const ctx1 = makeCtx([{ role: "user", content: "Same query" }]);
     const ctx2 = makeCtx([{ role: "user", content: "Same query" }]);
-    const tasks1: SubTask[] = [{ id: "a", description: "Task A", focus_area: "x", suggested_model_routing: "m" }];
-    const tasks2: SubTask[] = [{ id: "a", description: "Task A", focus_area: "x", suggested_model_routing: "m" }];
+    const tasks1: SubTask[] = [
+      { id: "a", description: "Task A", focus_area: "x", suggested_model_routing: "m" },
+    ];
+    const tasks2: SubTask[] = [
+      { id: "a", description: "Task A", focus_area: "x", suggested_model_routing: "m" },
+    ];
 
     const key1 = cache.computeKey(ctx1, tasks1);
     const key2 = cache.computeKey(ctx2, tasks2);
@@ -94,7 +113,9 @@ describe("ReasoningCache", () => {
   it("computes different keys for different inputs", () => {
     const ctx1 = makeCtx([{ role: "user", content: "Query A" }]);
     const ctx2 = makeCtx([{ role: "user", content: "Query B" }]);
-    const tasks: SubTask[] = [{ id: "a", description: "Task", focus_area: "x", suggested_model_routing: "m" }];
+    const tasks: SubTask[] = [
+      { id: "a", description: "Task", focus_area: "x", suggested_model_routing: "m" },
+    ];
 
     const key1 = cache.computeKey(ctx1, tasks);
     const key2 = cache.computeKey(ctx2, tasks);
@@ -105,7 +126,12 @@ describe("ReasoningCache", () => {
     const ctx = makeCtx([{ role: "user", content: "Repeatable agent turn" }]);
     ctx.inputFingerprint = "stable-input";
     const subTasks: SubTask[] = [
-      { id: "t1", description: "Research prior context", focus_area: "research", suggested_model_routing: "complete" },
+      {
+        id: "t1",
+        description: "Research prior context",
+        focus_area: "research",
+        suggested_model_routing: "complete",
+      },
     ];
     const score: ComplexityScore = { score: 0.5, effort: 2, reason: "test", tokenCount: 25 };
     const results: SubagentResult[] = [
@@ -132,7 +158,9 @@ describe("ReasoningCache", () => {
     expect(cache.size).toBe(0);
 
     const ctx = makeCtx([{ role: "user", content: "Test" }]);
-    const tasks: SubTask[] = [{ id: "t1", description: "Test", focus_area: "x", suggested_model_routing: "m" }];
+    const tasks: SubTask[] = [
+      { id: "t1", description: "Test", focus_area: "x", suggested_model_routing: "m" },
+    ];
     const score: ComplexityScore = { score: 0.1, effort: 1, reason: "test", tokenCount: 0 };
 
     const key = cache.computeKey(ctx, tasks);
@@ -143,7 +171,9 @@ describe("ReasoningCache", () => {
 
   it("has() checks existence", () => {
     const ctx = makeCtx([{ role: "user", content: "Existence test" }]);
-    const tasks: SubTask[] = [{ id: "t1", description: "Test", focus_area: "x", suggested_model_routing: "m" }];
+    const tasks: SubTask[] = [
+      { id: "t1", description: "Test", focus_area: "x", suggested_model_routing: "m" },
+    ];
     const score: ComplexityScore = { score: 0.1, effort: 1, reason: "test", tokenCount: 0 };
 
     const key = cache.computeKey(ctx, tasks);

@@ -64,21 +64,13 @@ describe("OpenCodeProvider", () => {
       signal: undefined,
     };
     const headers = provider["openAIRequestHeaders"](ctx, "application/json");
-    expect(headers["x-opencode-session"]).toMatch(
-      /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/,
-    );
-    expect(headers["x-opencode-request"]).toMatch(
-      /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/,
-    );
+    expect(headers["x-opencode-session"]).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+    expect(headers["x-opencode-request"]).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
   });
 
   test("createOpenCodeSessionId / RequestId match Zen regex", () => {
-    expect(createOpenCodeSessionId()).toMatch(
-      /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/,
-    );
-    expect(createOpenCodeRequestId()).toMatch(
-      /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/,
-    );
+    expect(createOpenCodeSessionId()).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+    expect(createOpenCodeRequestId()).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
   });
 
   test("shapeOpenAIArgsForZen forces stream and sentinel tools", () => {
@@ -135,9 +127,7 @@ describe("OpenCodeProvider", () => {
       input: "hi",
     });
     expect(shaped.stream).toBe(true);
-    const names = (shaped.tools ?? []).map(
-      (tool) => (tool as { name?: string }).name,
-    );
+    const names = (shaped.tools ?? []).map((tool) => (tool as { name?: string }).name);
     expect(names).toContain("bash");
     expect(names).toContain("read");
   });

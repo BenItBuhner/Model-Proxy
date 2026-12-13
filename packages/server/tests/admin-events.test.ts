@@ -20,14 +20,13 @@ import { providerRegistry } from "../src/providers/registry.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-events-${process.pid}-${Date.now()}`);
 
 mkdirSync(join(tmpRoot, "models"), { recursive: true });
 mkdirSync(join(tmpRoot, "providers"), { recursive: true });
 setPrimaryConfigDirForTests(tmpRoot);
-
-
 
 class FakeProvider implements BaseProvider {
   readonly providerName = "fakee";
@@ -58,9 +57,10 @@ class FakeProvider implements BaseProvider {
     ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown> {
     FakeProvider.streamCalls.push({ args, ctx });
-    const next = FakeProvider.streamResponder !== undefined
-      ? await FakeProvider.streamResponder(args, ctx)
-      : FakeProvider.streamResponses.shift();
+    const next =
+      FakeProvider.streamResponder !== undefined
+        ? await FakeProvider.streamResponder(args, ctx)
+        : FakeProvider.streamResponses.shift();
     if (next === undefined) throw new Error("no stream response queued");
     if (next instanceof Error) throw next;
     const chunk = {
@@ -149,9 +149,7 @@ beforeAll(() => {
       logical_name: "fakee-model",
       timeout_seconds: 5,
       default_cooldown_seconds: 0,
-      model_routings: [
-        { provider: "fakee", model: "fakee-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "fakee", model: "fakee-backend", wire_protocol: "openai" }],
     }),
   );
 
@@ -186,10 +184,24 @@ beforeAll(() => {
           2: { subagent_count: { min: 2, max: 2 }, model_routings: ["fakee-model"], tools: [] },
           3: { subagent_count: { min: 2, max: 2 }, model_routings: ["fakee-model"], tools: [] },
         },
-        fusion: { model_routing: "fakee-model", strategy: "sequential_append", wire_protocol: "openai" },
-        summarizer: { enabled: false, model_routing: "fakee-model", segment_chars: 1400, max_summary_tokens: 256 },
+        fusion: {
+          model_routing: "fakee-model",
+          strategy: "sequential_append",
+          wire_protocol: "openai",
+        },
+        summarizer: {
+          enabled: false,
+          model_routing: "fakee-model",
+          segment_chars: 1400,
+          max_summary_tokens: 256,
+        },
         cache: { enabled: false, scope: "permanent" },
-        scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120000 },
+        scheduler: {
+          allow_nested_fusion: false,
+          max_depth: 0,
+          max_leaf_calls: 8,
+          max_wall_ms: 120000,
+        },
       },
     }),
   );
@@ -213,10 +225,24 @@ beforeAll(() => {
           2: { subagent_count: { min: 2, max: 2 }, model_routings: ["fakee-model"], tools: [] },
           3: { subagent_count: { min: 2, max: 2 }, model_routings: ["fakee-model"], tools: [] },
         },
-        fusion: { model_routing: "fakee-model", strategy: "sequential_append", wire_protocol: "openai" },
-        summarizer: { enabled: true, model_routing: "fakee-model", segment_chars: 200, max_summary_tokens: 128 },
+        fusion: {
+          model_routing: "fakee-model",
+          strategy: "sequential_append",
+          wire_protocol: "openai",
+        },
+        summarizer: {
+          enabled: true,
+          model_routing: "fakee-model",
+          segment_chars: 200,
+          max_summary_tokens: 128,
+        },
         cache: { enabled: false, scope: "permanent" },
-        scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120000 },
+        scheduler: {
+          allow_nested_fusion: false,
+          max_depth: 0,
+          max_leaf_calls: 8,
+          max_wall_ms: 120000,
+        },
       },
     }),
   );
@@ -253,6 +279,7 @@ afterEach(() => {
   FakeProvider.streamCalls = [];
   eventSink._resetForTests();
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 
@@ -276,21 +303,22 @@ describe("request-scoped event tracing", () => {
       },
     ];
 
-    const id = "test-req-aaa";
+    const callerId = "test-req-aaa";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fakee-model",
         messages: [{ role: "user", content: "hi" }],
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
 
-    const snapRes = await app.request(
-      `/v1/admin/events/${encodeURIComponent(id)}`,
-      { headers: auth },
-    );
+    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+      headers: auth,
+    });
     expect(snapRes.status).toBe(200);
     const snap = (await snapRes.json()) as {
       requestId: string;
@@ -318,46 +346,52 @@ describe("request-scoped event tracing", () => {
       {
         id: "divide-1",
         object: "chat.completion",
-        choices: [{
-          index: 0,
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "call_divide",
-              type: "function",
-              function: {
-                name: "divide_task",
-                arguments: JSON.stringify({
-                  sub_tasks: [
-                    {
-                      id: "repo-context",
-                      description: "Analyze repository context and cleanup risk.",
-                      focus_area: "repository",
-                      suggested_model_routing: "fakee-model",
-                    },
-                    {
-                      id: "fusion-contract",
-                      description: "Analyze Fusion subagent and dashboard contract.",
-                      focus_area: "fusion",
-                      suggested_model_routing: "fakee-model",
-                    },
-                  ],
-                }),
-              },
-            }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_divide",
+                  type: "function",
+                  function: {
+                    name: "divide_task",
+                    arguments: JSON.stringify({
+                      sub_tasks: [
+                        {
+                          id: "repo-context",
+                          description: "Analyze repository context and cleanup risk.",
+                          focus_area: "repository",
+                          suggested_model_routing: "fakee-model",
+                        },
+                        {
+                          id: "fusion-contract",
+                          description: "Analyze Fusion subagent and dashboard contract.",
+                          focus_area: "fusion",
+                          suggested_model_routing: "fakee-model",
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
           },
-          finish_reason: "tool_calls",
-        }],
+        ],
       },
       {
         id: "fuse-1",
         object: "chat.completion",
-        choices: [{
-          index: 0,
-          message: { role: "assistant", content: "Final fused answer from HTTP-level Fusion." },
-          finish_reason: "stop",
-        }],
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "Final fused answer from HTTP-level Fusion." },
+            finish_reason: "stop",
+          },
+        ],
         usage: { prompt_tokens: 24, completion_tokens: 8, total_tokens: 32 },
       },
     ];
@@ -374,17 +408,18 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-e2e";
+    const callerId = "test-req-fusion-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         messages: [
           { role: "system", content: "You are testing Fusion observability." },
           {
             role: "user",
-            content: "Triage a complex repository cleanup and Fusion verification plan with many possible tools.",
+            content:
+              "Triage a complex repository cleanup and Fusion verification plan with many possible tools.",
           },
         ],
         tools,
@@ -393,6 +428,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const body = (await inferRes.json()) as {
       fusion_trace?: {
         fusionRunId?: string;
@@ -421,7 +458,9 @@ describe("request-scoped event tracing", () => {
       expect(call.args.stream).toBe(true);
     }
 
-    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, { headers: auth });
+    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+      headers: auth,
+    });
     expect(snapRes.status).toBe(200);
     const snap = (await snapRes.json()) as {
       finished: boolean;
@@ -441,8 +480,12 @@ describe("request-scoped event tracing", () => {
     expect(types).toContain("fusion.subagent");
     expect(types).toContain("fusion.pipeline.completed");
     expect(types[types.length - 1]).toBe("request.finished");
-    const terminalSubagent = snap.events.find((event) =>
-      event.type === "fusion.subagent" && event.status === "completed" && event.detail?.["stage"] === "completed");
+    const terminalSubagent = snap.events.find(
+      (event) =>
+        event.type === "fusion.subagent" &&
+        event.status === "completed" &&
+        event.detail?.["stage"] === "completed",
+    );
     expect(terminalSubagent?.detail?.["contextWindow"]).toBe(128_000);
     const completed = snap.events.find((event) => event.type === "fusion.pipeline.completed");
     expect(completed?.trace?.["subTaskCount"]).toBe(2);
@@ -455,37 +498,42 @@ describe("request-scoped event tracing", () => {
       {
         id: "divide-stream-1",
         object: "chat.completion",
-        choices: [{
-          index: 0,
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "call_divide_stream",
-              type: "function",
-              function: {
-                name: "divide_task",
-                arguments: JSON.stringify({
-                  sub_tasks: [
-                    {
-                      id: "stream-repo-context",
-                      description: "Analyze repository context during streaming Fusion.",
-                      focus_area: "repository",
-                      suggested_model_routing: "fakee-model",
-                    },
-                    {
-                      id: "stream-dashboard",
-                      description: "Analyze live dashboard event coverage during streaming Fusion.",
-                      focus_area: "observability",
-                      suggested_model_routing: "fakee-model",
-                    },
-                  ],
-                }),
-              },
-            }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_divide_stream",
+                  type: "function",
+                  function: {
+                    name: "divide_task",
+                    arguments: JSON.stringify({
+                      sub_tasks: [
+                        {
+                          id: "stream-repo-context",
+                          description: "Analyze repository context during streaming Fusion.",
+                          focus_area: "repository",
+                          suggested_model_routing: "fakee-model",
+                        },
+                        {
+                          id: "stream-dashboard",
+                          description:
+                            "Analyze live dashboard event coverage during streaming Fusion.",
+                          focus_area: "observability",
+                          suggested_model_routing: "fakee-model",
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
           },
-          finish_reason: "tool_calls",
-        }],
+        ],
       },
     ];
     FakeProvider.streamResponses = [
@@ -502,10 +550,10 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-stream-e2e";
+    const callerId = "test-req-fusion-stream-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         messages: [
@@ -522,6 +570,8 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("Streaming final fused answer from HTTP-level Fusion.");
     expect(streamText.trim().endsWith("data: [DONE]")).toBe(true);
@@ -535,7 +585,9 @@ describe("request-scoped event tracing", () => {
     expect(FakeProvider.streamCalls[2]?.args.tools).toHaveLength(9);
     expect(FakeProvider.streamCalls[2]?.args.tool_choice).toBe("auto");
 
-    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, { headers: auth });
+    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+      headers: auth,
+    });
     expect(snapRes.status).toBe(200);
     const snap = (await snapRes.json()) as {
       finished: boolean;
@@ -560,8 +612,12 @@ describe("request-scoped event tracing", () => {
     expect(completed?.trace?.["cacheHit"]).toBe(false);
     expect(finished?.fusionTrace?.["subTaskCount"]).toBe(2);
     expect(finished?.fusionTrace?.["fusionRunId"]).toBe(completed?.trace?.["fusionRunId"]);
-    const terminalSubagent = snap.events.find((event) =>
-      event.type === "fusion.subagent" && event.status === "completed" && event.detail?.["stage"] === "completed");
+    const terminalSubagent = snap.events.find(
+      (event) =>
+        event.type === "fusion.subagent" &&
+        event.status === "completed" &&
+        event.detail?.["stage"] === "completed",
+    );
     expect(terminalSubagent?.detail?.["contextWindow"]).toBe(128_000);
   });
 
@@ -570,37 +626,42 @@ describe("request-scoped event tracing", () => {
       {
         id: "divide-anthropic-stream-1",
         object: "chat.completion",
-        choices: [{
-          index: 0,
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "call_divide_anthropic_stream",
-              type: "function",
-              function: {
-                name: "divide_task",
-                arguments: JSON.stringify({
-                  sub_tasks: [
-                    {
-                      id: "anthropic-stream-repo",
-                      description: "Analyze repository readiness through Anthropic streaming Fusion.",
-                      focus_area: "repository",
-                      suggested_model_routing: "fakee-model",
-                    },
-                    {
-                      id: "anthropic-stream-dashboard",
-                      description: "Analyze Anthropic streaming dashboard trace coverage.",
-                      focus_area: "observability",
-                      suggested_model_routing: "fakee-model",
-                    },
-                  ],
-                }),
-              },
-            }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_divide_anthropic_stream",
+                  type: "function",
+                  function: {
+                    name: "divide_task",
+                    arguments: JSON.stringify({
+                      sub_tasks: [
+                        {
+                          id: "anthropic-stream-repo",
+                          description:
+                            "Analyze repository readiness through Anthropic streaming Fusion.",
+                          focus_area: "repository",
+                          suggested_model_routing: "fakee-model",
+                        },
+                        {
+                          id: "anthropic-stream-dashboard",
+                          description: "Analyze Anthropic streaming dashboard trace coverage.",
+                          focus_area: "observability",
+                          suggested_model_routing: "fakee-model",
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
           },
-          finish_reason: "tool_calls",
-        }],
+        ],
       },
     ];
     FakeProvider.streamResponses = [
@@ -614,25 +675,30 @@ describe("request-scoped event tracing", () => {
       input_schema: { type: "object", properties: { query: { type: "string" } } },
     }));
 
-    const id = "test-req-fusion-anthropic-stream-e2e";
+    const callerId = "test-req-fusion-anthropic-stream-e2e";
     const inferRes = await app.request("/v1/messages", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e",
         max_tokens: 1024,
         stream: true,
         system: "You are testing Anthropic streaming Fusion observability.",
-        messages: [{
-          role: "user",
-          content: "Stream a complex Fusion verification pass through the Anthropic messages API.",
-        }],
+        messages: [
+          {
+            role: "user",
+            content:
+              "Stream a complex Fusion verification pass through the Anthropic messages API.",
+          },
+        ],
         tools,
         tool_choice: { type: "auto" },
         fusion_effort: "high",
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("event: message_start");
     expect(streamText).toContain("event: content_block_delta");
@@ -648,7 +714,9 @@ describe("request-scoped event tracing", () => {
     }
     expect(FakeProvider.streamCalls[2]?.args.stream).toBe(true);
 
-    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, { headers: auth });
+    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+      headers: auth,
+    });
     expect(snapRes.status).toBe(200);
     const snap = (await snapRes.json()) as {
       finished: boolean;
@@ -675,37 +743,42 @@ describe("request-scoped event tracing", () => {
       {
         id: "divide-summary-stream-1",
         object: "chat.completion",
-        choices: [{
-          index: 0,
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "call_divide_summary_stream",
-              type: "function",
-              function: {
-                name: "divide_task",
-                arguments: JSON.stringify({
-                  sub_tasks: [
-                    {
-                      id: "stream-summary-repo",
-                      description: "Analyze repository cleanup risks during streaming Fusion.",
-                      focus_area: "repository",
-                      suggested_model_routing: "fakee-model",
-                    },
-                    {
-                      id: "stream-summary-dashboard",
-                      description: "Analyze live summary event coverage during streaming Fusion.",
-                      focus_area: "observability",
-                      suggested_model_routing: "fakee-model",
-                    },
-                  ],
-                }),
-              },
-            }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_divide_summary_stream",
+                  type: "function",
+                  function: {
+                    name: "divide_task",
+                    arguments: JSON.stringify({
+                      sub_tasks: [
+                        {
+                          id: "stream-summary-repo",
+                          description: "Analyze repository cleanup risks during streaming Fusion.",
+                          focus_area: "repository",
+                          suggested_model_routing: "fakee-model",
+                        },
+                        {
+                          id: "stream-summary-dashboard",
+                          description:
+                            "Analyze live summary event coverage during streaming Fusion.",
+                          focus_area: "observability",
+                          suggested_model_routing: "fakee-model",
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
           },
-          finish_reason: "tool_calls",
-        }],
+        ],
       },
     ];
     FakeProvider.streamResponder = (args) => {
@@ -730,17 +803,18 @@ describe("request-scoped event tracing", () => {
       },
     }));
 
-    const id = "test-req-fusion-summary-stream-e2e";
+    const callerId = "test-req-fusion-summary-stream-e2e";
     const inferRes = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fusion-e2e-summary",
         messages: [
           { role: "system", content: "You are testing streaming Fusion summaries." },
           {
             role: "user",
-            content: "Stream a complex Fusion pass and expose live summary events to the admin dashboard.",
+            content:
+              "Stream a complex Fusion pass and expose live summary events to the admin dashboard.",
           },
         ],
         stream: true,
@@ -750,25 +824,32 @@ describe("request-scoped event tracing", () => {
       }),
     });
     expect(inferRes.status).toBe(200);
+    const id = inferRes.headers.get("x-request-id")!;
+    expect(id).not.toBe(callerId);
     const streamText = await inferRes.text();
     expect(streamText).toContain("Streaming final answer with live summary events");
     expect(streamText).toContain("reasoning_content");
     expect(streamText.trim().endsWith("data: [DONE]")).toBe(true);
 
-    const subagentCalls = FakeProvider.streamCalls.filter((call) => call.args.tool_choice === "none");
+    const subagentCalls = FakeProvider.streamCalls.filter(
+      (call) => call.args.tool_choice === "none",
+    );
     expect(subagentCalls).toHaveLength(2);
     for (const call of subagentCalls) {
       expect(call.args.tools).toBeUndefined();
       expect(call.args.stream).toBe(true);
     }
     const summaryCalls = FakeProvider.streamCalls.filter((call) =>
-      JSON.stringify(call.args.messages).includes("live reasoning summarizer"));
+      JSON.stringify(call.args.messages).includes("live reasoning summarizer"),
+    );
     expect(summaryCalls.length).toBeGreaterThanOrEqual(1);
     const finalCall = FakeProvider.streamCalls.find((call) => Array.isArray(call.args.tools));
     expect(finalCall?.args.tools).toHaveLength(9);
     expect(finalCall?.args.tool_choice).toBe("auto");
 
-    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, { headers: auth });
+    const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+      headers: auth,
+    });
     expect(snapRes.status).toBe(200);
     const snap = (await snapRes.json()) as {
       finished: boolean;
@@ -788,15 +869,22 @@ describe("request-scoped event tracing", () => {
     expect(summaryEvent?.text).toContain("Repository cleanup risks");
     const completed = snap.events.find((event) => event.type === "fusion.pipeline.completed");
     const finished = snap.events.find((event) => event.type === "request.finished");
-    const completedSummaries = completed?.trace?.["summaries"] as Array<Record<string, unknown>> | undefined;
-    const finishedSummaries = finished?.fusionTrace?.["summaries"] as Array<Record<string, unknown>> | undefined;
-    expect(completedSummaries?.some((summary) =>
-      String(summary["label"] ?? "").includes("stream-summary") &&
-      String(summary["text"] ?? "").includes("Repository cleanup risks")
-    )).toBe(true);
-    expect(finishedSummaries?.some((summary) =>
-      String(summary["text"] ?? "").includes("Repository cleanup risks")
-    )).toBe(true);
+    const completedSummaries = completed?.trace?.["summaries"] as
+      Array<Record<string, unknown>> | undefined;
+    const finishedSummaries = finished?.fusionTrace?.["summaries"] as
+      Array<Record<string, unknown>> | undefined;
+    expect(
+      completedSummaries?.some(
+        (summary) =>
+          String(summary["label"] ?? "").includes("stream-summary") &&
+          String(summary["text"] ?? "").includes("Repository cleanup risks"),
+      ),
+    ).toBe(true);
+    expect(
+      finishedSummaries?.some((summary) =>
+        String(summary["text"] ?? "").includes("Repository cleanup risks"),
+      ),
+    ).toBe(true);
     expect(completed?.trace?.["subTaskCount"]).toBe(2);
     expect(completed?.trace?.["cacheHit"]).toBe(false);
     expect(finished?.fusionTrace?.["subTaskCount"]).toBe(2);
@@ -816,10 +904,10 @@ describe("request-scoped event tracing", () => {
     });
     FakeProvider.responses = [responsePromise];
 
-    const id = "test-req-running";
+    const callerId = "test-req-running";
     const inferPromise = app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+      headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
       body: JSON.stringify({
         model: "fakee-model",
         messages: [{ role: "user", content: "please take your time" }],
@@ -844,17 +932,22 @@ describe("request-scoped event tracing", () => {
         promptTokensEstimated?: boolean;
       }>;
     };
-    const running = logs.records.find((record) => record.requestId === id);
+    const running = logs.records.find(
+      (record) => record.state === "running" && record.requestedModel === "fakee-model",
+    );
     expect(logs.active_count).toBe(1);
     expect(running).toBeDefined();
+    const id = running!.requestId;
+    expect(id).not.toBe(callerId);
     expect(running?.state).toBe("running");
     expect(running?.responseStatus).toBeUndefined();
     expect(running?.elapsedMs).toBeGreaterThanOrEqual(0);
     expect(running?.requestedModel).toBe("fakee-model");
     expect(running?.resolvedProvider).toBe("fakee");
     expect(running?.resolvedModel).toBe("fakee-backend");
-    expect(running?.promptTokens).toBeGreaterThan(0);
-    expect(running?.promptTokensEstimated).toBe(true);
+    // No proxy-side estimate while running: prompt tokens stay unknown.
+    expect(running?.promptTokens).toBeUndefined();
+    expect(running?.promptTokensEstimated).toBeFalsy();
 
     resolveResponse({
       id: "c-running",
@@ -875,7 +968,12 @@ describe("request-scoped event tracing", () => {
     const finalLogsRes = await app.request("/v1/admin/logs", { headers: auth });
     const finalLogs = (await finalLogsRes.json()) as {
       active_count: number;
-      records: Array<{ requestId: string; state: string; responseStatus?: number; promptTokens?: number }>;
+      records: Array<{
+        requestId: string;
+        state: string;
+        responseStatus?: number;
+        promptTokens?: number;
+      }>;
     };
     const completed = finalLogs.records.find((record) => record.requestId === id);
     expect(finalLogs.active_count).toBe(0);
@@ -915,21 +1013,22 @@ describe("request-scoped event tracing", () => {
     resetProxyState("fakee-proxy");
 
     try {
-      const id = "test-req-proxy";
+      const callerId = "test-req-proxy";
       const inferRes = await app.request("/v1/chat/completions", {
         method: "POST",
-        headers: { ...auth, "content-type": "application/json", "x-request-id": id },
+        headers: { ...auth, "content-type": "application/json", "x-request-id": callerId },
         body: JSON.stringify({
           model: "fakee-proxy-model",
           messages: [{ role: "user", content: "hi" }],
         }),
       });
       expect(inferRes.status).toBe(200);
+      const id = inferRes.headers.get("x-request-id")!;
+      expect(id).not.toBe(callerId);
 
-      const snapRes = await app.request(
-        `/v1/admin/events/${encodeURIComponent(id)}`,
-        { headers: auth },
-      );
+      const snapRes = await app.request(`/v1/admin/events/${encodeURIComponent(id)}`, {
+        headers: auth,
+      });
       expect(snapRes.status).toBe(200);
       const snap = (await snapRes.json()) as {
         events: Array<{

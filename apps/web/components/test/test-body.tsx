@@ -42,13 +42,9 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
   const [session, setSession] = useState<TestSessionState>(() => loadSession());
   const [busy, setBusy] = useState<boolean>(false);
   const [events, setEvents] = useState<RequestEvent[]>([]);
-  const [lastResult, setLastResult] = useState<DispatchResult | undefined>(
-    undefined,
-  );
+  const [lastResult, setLastResult] = useState<DispatchResult | undefined>(undefined);
   const [statusText, setStatusText] = useState<string>("");
-  const [liveAssistant, setLiveAssistant] = useState<
-    ThreadMessageOpenAI | undefined
-  >(undefined);
+  const [liveAssistant, setLiveAssistant] = useState<ThreadMessageOpenAI | undefined>(undefined);
   const abortRef = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => {
@@ -69,10 +65,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
     (logicalModel: string) => setSession((s) => ({ ...s, logicalModel })),
     [],
   );
-  const setParams = useCallback(
-    (params: ParamState) => setSession((s) => ({ ...s, params })),
-    [],
-  );
+  const setParams = useCallback((params: ParamState) => setSession((s) => ({ ...s, params })), []);
   const setMessages = useCallback(
     (messages: ThreadMessage[]) => setSession((s) => ({ ...s, messages })),
     [],
@@ -152,10 +145,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
           setLastResult({ status: result.status, body: result.response });
           setStatusText(`HTTP ${result.status}`);
           if (result.status >= 200 && result.status < 300) {
-            const assistantMsg = extractAssistantMessage(
-              session.protocol,
-              result.response,
-            );
+            const assistantMsg = extractAssistantMessage(session.protocol, result.response);
             if (assistantMsg !== undefined) {
               setSession((s) => ({
                 ...s,
@@ -175,12 +165,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
         abortRef.current = undefined;
       }
     },
-    [
-      session.logicalModel,
-      session.params,
-      session.protocol,
-      session.tools,
-    ],
+    [session.logicalModel, session.params, session.protocol, session.tools],
   );
 
   const handleSubmitChat = useCallback(
@@ -214,10 +199,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
         const last = session.messages[lastIdx];
         if (last === undefined) return;
         const toolBlocks = replies
-          .filter(
-            (r): r is Extract<typeof r, { kind: "anthropic" }> =>
-              r.kind === "anthropic",
-          )
+          .filter((r): r is Extract<typeof r, { kind: "anthropic" }> => r.kind === "anthropic")
           .map((r) => r.block);
         const userMsg: ThreadMessageAnthropic = {
           role: "user",
@@ -242,9 +224,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
 
   const statusActions = (
     <div className="flex items-center gap-2">
-      {hasPending ? (
-        <Badge tone="warning">tool calls pending</Badge>
-      ) : null}
+      {hasPending ? <Badge tone="warning">tool calls pending</Badge> : null}
       <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300">
         {statusText}
       </span>
@@ -284,11 +264,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
             />
           </Panel>
 
-          <Panel
-            title="tools"
-            accent
-            className="min-h-0 shrink-0 overflow-hidden"
-          >
+          <Panel title="tools" accent className="min-h-0 shrink-0 overflow-hidden">
             <ToolsPanel tools={session.tools} onChange={setTools} />
           </Panel>
 
@@ -298,12 +274,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
             className="flex h-[220px] min-h-0 shrink-0 flex-col overflow-hidden"
             bodyClassName="min-h-0 flex-1 flex flex-col overflow-hidden"
           >
-            <EventTimeline
-              events={events}
-              live={busy}
-              compact
-              onClear={() => setEvents([])}
-            />
+            <EventTimeline events={events} live={busy} compact onClear={() => setEvents([])} />
           </Panel>
         </div>
 
@@ -329,11 +300,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
           </Panel>
 
           {lastResult !== undefined ? (
-            <Panel
-              title="raw response"
-              accent
-              subtitle={`HTTP ${lastResult.status}`}
-            >
+            <Panel title="raw response" accent subtitle={`HTTP ${lastResult.status}`}>
               <pre className="max-h-[300px] overflow-auto bg-ink-700 p-3 font-mono text-[11px] text-bone-700 shadow-edge">
                 {JSON.stringify(lastResult.body, null, 2)}
               </pre>

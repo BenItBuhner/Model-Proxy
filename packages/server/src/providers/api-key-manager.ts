@@ -11,7 +11,6 @@ import { matchEnvKeys, providerNameToEnvToken } from "./env-matcher.ts";
 
 const log = createLogger("api-keys");
 
-
 const KEY_COOLDOWN_SECONDS = envNumber("KEY_COOLDOWN_SECONDS", 180);
 const MAX_KEY_RETRY_CYCLES = envNumber("MAX_KEY_RETRY_CYCLES", 1);
 
@@ -95,10 +94,7 @@ export function parseProviderKeys(provider: string, principal?: Principal): stri
   return keys;
 }
 
-function isKeyInCooldown(
-  entry: FailEntry | undefined,
-  nowMs: number,
-): boolean {
+function isKeyInCooldown(entry: FailEntry | undefined, nowMs: number): boolean {
   if (entry === undefined) return false;
   if (KEY_COOLDOWN_SECONDS <= 0) return false;
   const elapsed = nowMs - entry.failedAtMs;
@@ -149,9 +145,7 @@ export class KeyCycleTracker {
       options.routeCooldownSeconds ?? this.providerCooldownSeconds,
     );
     this.routeKey =
-      options.model !== undefined
-        ? `${options.provider}/${options.model}`
-        : options.provider;
+      options.model !== undefined ? `${options.provider}/${options.model}` : options.provider;
     this.allKeys = parseProviderKeys(options.provider, options.principal);
     this.keyIndex = getState(options.provider).lastUsedIndex;
   }
@@ -190,8 +184,7 @@ export class KeyCycleTracker {
       this.keysTriedThisCycle.add(candidate);
       this.keysAttempted.add(candidate);
       state.lastUsedIndex = this.keyIndex;
-      const keyHint =
-        candidate.length >= 4 ? `...${candidate.slice(-4)}` : "****";
+      const keyHint = candidate.length >= 4 ? `...${candidate.slice(-4)}` : "****";
       log.info("using api key", {
         provider: this.provider,
         model: this.model,
@@ -307,10 +300,7 @@ export function markKeyFailed(
   }
 }
 
-export function markProviderFailed(
-  provider: string,
-  cooldownSeconds: number,
-): void {
+export function markProviderFailed(provider: string, cooldownSeconds: number): void {
   const state = getState(provider);
   state.providerFailedUntilMs = Date.now() + cooldownSeconds * 1000;
   log.warn("provider-wide cooldown set", {

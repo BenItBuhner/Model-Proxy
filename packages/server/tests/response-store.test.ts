@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  closeOperationalDbForTests,
-} from "../src/storage/operational-db.ts";
+import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
 import {
   resetGlobalResponseStoreForTests,
   type StoredResponseEntry,

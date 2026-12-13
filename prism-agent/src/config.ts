@@ -79,7 +79,8 @@ function envInt(name: string, fallback: number): number {
 }
 
 function firstExistingChrome(): string {
-  const explicit = envStr("PRISM_AGENT_CHROME_PATH") || envStr("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH");
+  const explicit =
+    envStr("PRISM_AGENT_CHROME_PATH") || envStr("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH");
   if (explicit) return explicit;
   // Common Debian/Ubuntu locations; the box has google-chrome-stable.
   return "/usr/bin/google-chrome-stable";
@@ -94,8 +95,7 @@ export function loadConfig(): AgentConfig {
   const workerToken = envStr("PRISM_WORKER_TOKEN") || envStr("CLIENT_API_KEY");
   const projectId = envStr("PRISM_PROJECT_ID");
   const prismOrigin = envStr("PRISM_ORIGIN", "https://prism.openai.com").replace(/\/+$/, "");
-  const profileDir =
-    envStr("PRISM_AGENT_PROFILE_DIR") || join(defaultDataDir(), "prism-profile");
+  const profileDir = envStr("PRISM_AGENT_PROFILE_DIR") || join(defaultDataDir(), "prism-profile");
   return {
     proxyBase,
     workerToken,

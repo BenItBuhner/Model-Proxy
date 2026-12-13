@@ -45,7 +45,8 @@
       "action": "global_key_failure"
     },
     "429": {
-      "action": "provider_cooldown"
+      "action": "model_key_failure",
+      "cooldown_seconds": 60
     },
     "500": {
       "action": "model_key_failure"

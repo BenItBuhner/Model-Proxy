@@ -3,10 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { AudioRouteConfigSchema } from "@model-proxy/contracts/schemas/audio-routing.ts";
 import { AudioTranscriptionRequestSchema } from "@model-proxy/contracts/schemas/audio-wire.ts";
 
-import {
-  AudioProviderCapabilityError,
-  requireAudioCapabilities,
-} from "../src/audio/base.ts";
+import { AudioProviderCapabilityError, requireAudioCapabilities } from "../src/audio/base.ts";
 
 function route(capabilities?: Record<string, boolean>) {
   return AudioRouteConfigSchema.parse({
@@ -49,32 +46,18 @@ describe("audio route capabilities", () => {
 
   test("a route with no capabilities still allows streaming, SRT, VTT, timestamps, and URL input", () => {
     for (const capabilities of [capabilitiesOf(), capabilitiesOf({})]) {
+      expect(() => requireAudioCapabilities(capabilities, request({ stream: true }))).not.toThrow();
       expect(() =>
-        requireAudioCapabilities(capabilities, request({ stream: true })),
+        requireAudioCapabilities(capabilities, request({ response_format: "srt" })),
       ).not.toThrow();
       expect(() =>
-        requireAudioCapabilities(
-          capabilities,
-          request({ response_format: "srt" }),
-        ),
+        requireAudioCapabilities(capabilities, request({ response_format: "vtt" })),
       ).not.toThrow();
       expect(() =>
-        requireAudioCapabilities(
-          capabilities,
-          request({ response_format: "vtt" }),
-        ),
+        requireAudioCapabilities(capabilities, request({ timestamp_granularities: ["word"] })),
       ).not.toThrow();
       expect(() =>
-        requireAudioCapabilities(
-          capabilities,
-          request({ timestamp_granularities: ["word"] }),
-        ),
-      ).not.toThrow();
-      expect(() =>
-        requireAudioCapabilities(
-          capabilities,
-          request({ url: "https://example.com/a.wav" }),
-        ),
+        requireAudioCapabilities(capabilities, request({ url: "https://example.com/a.wav" })),
       ).not.toThrow();
     }
   });
@@ -96,26 +79,20 @@ describe("audio route capabilities", () => {
       url_input: false,
     });
 
+    expect(() => requireAudioCapabilities(denied, request({ stream: true }))).toThrow(
+      AudioProviderCapabilityError,
+    );
+    expect(() => requireAudioCapabilities(denied, request({ response_format: "srt" }))).toThrow(
+      AudioProviderCapabilityError,
+    );
+    expect(() => requireAudioCapabilities(denied, request({ response_format: "vtt" }))).toThrow(
+      AudioProviderCapabilityError,
+    );
     expect(() =>
-      requireAudioCapabilities(denied, request({ stream: true })),
+      requireAudioCapabilities(denied, request({ timestamp_granularities: ["segment"] })),
     ).toThrow(AudioProviderCapabilityError);
     expect(() =>
-      requireAudioCapabilities(denied, request({ response_format: "srt" })),
-    ).toThrow(AudioProviderCapabilityError);
-    expect(() =>
-      requireAudioCapabilities(denied, request({ response_format: "vtt" })),
-    ).toThrow(AudioProviderCapabilityError);
-    expect(() =>
-      requireAudioCapabilities(
-        denied,
-        request({ timestamp_granularities: ["segment"] }),
-      ),
-    ).toThrow(AudioProviderCapabilityError);
-    expect(() =>
-      requireAudioCapabilities(
-        denied,
-        request({ url: "https://example.com/a.wav" }),
-      ),
+      requireAudioCapabilities(denied, request({ url: "https://example.com/a.wav" })),
     ).toThrow(AudioProviderCapabilityError);
   });
 });

@@ -18,7 +18,11 @@ function collectText(job: PrismJob): string {
       if (typeof content === "string") parts.push(content);
       else if (Array.isArray(content)) {
         for (const c of content) {
-          if (c !== null && typeof c === "object" && typeof (c as { text?: unknown }).text === "string") {
+          if (
+            c !== null &&
+            typeof c === "object" &&
+            typeof (c as { text?: unknown }).text === "string"
+          ) {
             parts.push((c as { text: string }).text);
           }
         }
@@ -59,7 +63,12 @@ export class FakeExecutor implements TurnExecutor {
           request_id: "selftest-req",
           response: {
             output: [
-              { type: "function_call", call_id: "call_selftest1", name: "exec_command", arguments: JSON.stringify(carrier) },
+              {
+                type: "function_call",
+                call_id: "call_selftest1",
+                name: "exec_command",
+                arguments: JSON.stringify(carrier),
+              },
             ],
           },
         },
@@ -72,7 +81,11 @@ export class FakeExecutor implements TurnExecutor {
         request_id: "selftest-req",
         response: {
           output: [
-            { type: "message", role: "assistant", content: [{ type: "output_text", text: "SELFTEST_PONG" }] },
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "SELFTEST_PONG" }],
+            },
           ],
         },
       },

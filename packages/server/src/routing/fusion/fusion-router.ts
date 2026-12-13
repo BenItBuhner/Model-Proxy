@@ -67,7 +67,6 @@ interface SubagentDecisionSignals {
   suppressors: string[];
 }
 
-
 function traceSubTasks(results: SubagentResult[]): Array<{
   id: string;
   focus: string;
@@ -160,7 +159,10 @@ export class FusionRouter {
       label: "Image Preprocessing",
       startedAt: new Date(Date.now() - (performance.now() - imgStart)).toISOString(),
       durationMs: Math.round(performance.now() - imgStart),
-      details: { hadImages: ctx.hadImages ?? false, descriptionCount: ctx.imageDescriptions?.length ?? 0 },
+      details: {
+        hadImages: ctx.hadImages ?? false,
+        descriptionCount: ctx.imageDescriptions?.length ?? 0,
+      },
     });
 
     // Layer 2: Score complexity
@@ -230,12 +232,13 @@ export class FusionRouter {
       complexityScore: score.score,
       complexityReason: score.reason,
       steps,
-      subTaskCount: result.subagentResults.length > 0
-        ? new Set(result.subagentResults.map(r => r.subTask.id)).size
-        : 0,
+      subTaskCount:
+        result.subagentResults.length > 0
+          ? new Set(result.subagentResults.map((r) => r.subTask.id)).size
+          : 0,
       subTasks: traceSubTasks(result.subagentResults),
       summaries: ctx.fusionSummaries,
-      subagentDetails: result.subagentResults.map(r => ({
+      subagentDetails: result.subagentResults.map((r) => ({
         id: r.subTask.id,
         focus_area: r.subTask.focus_area,
         success: r.success,
@@ -348,7 +351,14 @@ export class FusionRouter {
             effort: effectiveEffort,
             complexityScore: score.score,
             complexityReason: score.reason,
-            steps: [{ type: "effort_1_fast_path", label: "Effort 1 Fast Path", durationMs: fastMs, modelRouting: fastModel }],
+            steps: [
+              {
+                type: "effort_1_fast_path",
+                label: "Effort 1 Fast Path",
+                durationMs: fastMs,
+                modelRouting: fastModel,
+              },
+            ],
             subTaskCount: 0,
             summaries: ctx.fusionSummaries,
             subagentDetails: [],
@@ -404,11 +414,26 @@ export class FusionRouter {
         durationMs: 0,
         details: { requestCacheKey: requestCacheKey.slice(0, 16), hit: !!cachedByRequest },
       });
-      emitFusion(ctx, { type: "fusion.cache", at: nowIso(), kind: "request", hit: !!cachedByRequest });
+      emitFusion(ctx, {
+        type: "fusion.cache",
+        at: nowIso(),
+        kind: "request",
+        hit: !!cachedByRequest,
+      });
       if (cachedByRequest) {
         log.info("pre-divider cache hit — reusing subagent results", { requestCacheKey });
-        this.emitReusedSubagentEvents(ctx, cachedByRequest.subagentResults, "request", cachedByRequest.key);
-        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...cachedByRequest.subagentResults], steps, costs);
+        this.emitReusedSubagentEvents(
+          ctx,
+          cachedByRequest.subagentResults,
+          "request",
+          cachedByRequest.key,
+        );
+        const result = await this.responseFuser.fuse(
+          ctx,
+          [...imageResults, ...cachedByRequest.subagentResults],
+          steps,
+          costs,
+        );
         result.cacheHit = true;
         result.cacheKey = cachedByRequest.key;
         return result;
@@ -438,11 +463,22 @@ export class FusionRouter {
         if (requestCacheKey !== undefined) {
           this.reasoningCache.linkRequestKey(requestCacheKey, reuse.entry.key);
         }
-        this.emitReusedSubagentEvents(ctx, reuse.entry.subagentResults, "conversation", reuse.entry.key, {
-          deltaCount: reuse.deltaCount,
-          reason: reuse.reason,
-        });
-        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...reuse.entry.subagentResults], steps, costs);
+        this.emitReusedSubagentEvents(
+          ctx,
+          reuse.entry.subagentResults,
+          "conversation",
+          reuse.entry.key,
+          {
+            deltaCount: reuse.deltaCount,
+            reason: reuse.reason,
+          },
+        );
+        const result = await this.responseFuser.fuse(
+          ctx,
+          [...imageResults, ...reuse.entry.subagentResults],
+          steps,
+          costs,
+        );
         result.cacheHit = true;
         result.cacheKey = reuse.entry.key;
         return result;
@@ -503,7 +539,12 @@ export class FusionRouter {
       modelRouting: ctx.fusionConfig.task_divider.model_routing,
       details: {
         subTaskCount: subTasks.length,
-        subTasks: subTasks.map(t => ({ id: t.id, focus: t.focus_area, model: t.suggested_model_routing, desc: t.description.slice(0, 100) })),
+        subTasks: subTasks.map((t) => ({
+          id: t.id,
+          focus: t.focus_area,
+          model: t.suggested_model_routing,
+          desc: t.description.slice(0, 100),
+        })),
       },
     });
     emitFusion(ctx, {
@@ -545,7 +586,10 @@ export class FusionRouter {
 
     if (cachedEntry) {
       log.info("cache hit — reconstructing subagent results", { key: cacheKey });
-      steps[steps.length - 1].details = { ...steps[steps.length - 1].details as Record<string, unknown>, hit: true };
+      steps[steps.length - 1].details = {
+        ...(steps[steps.length - 1].details as Record<string, unknown>),
+        hit: true,
+      };
       const base = cachedEntry.subagentResults;
       this.emitReusedSubagentEvents(ctx, base, "subtask", cachedEntry.key);
       const result = await this.responseFuser.fuse(ctx, [...imageResults, ...base], steps, costs);
@@ -582,10 +626,10 @@ export class FusionRouter {
       durationMs: Math.round(performance.now() - execStart),
       details: {
         total: subagentResults.length,
-        succeeded: subagentResults.filter(r => r.success).length,
-        failed: subagentResults.filter(r => !r.success).length,
-        models: [...new Set(subagentResults.map(r => r.usedModelRouting))],
-        subagentTimings: subagentResults.map(r => ({
+        succeeded: subagentResults.filter((r) => r.success).length,
+        failed: subagentResults.filter((r) => !r.success).length,
+        models: [...new Set(subagentResults.map((r) => r.usedModelRouting))],
+        subagentTimings: subagentResults.map((r) => ({
           id: r.subTask.id,
           model: r.usedModelRouting,
           success: r.success,
@@ -596,32 +640,11 @@ export class FusionRouter {
     });
 
     const combined = [...imageResults, ...subagentResults];
-    const succeeded = combined.filter(r => r.success).length;
+    const succeeded = combined.filter((r) => r.success).length;
     log.info(`subagent execution complete: ${succeeded}/${combined.length} succeeded`);
 
-    // Collect costs from subagent calls
-    for (const r of subagentResults) {
-      if (r.success && r.content) {
-        const estTokens = Math.ceil(r.content.length / 4);
-        const pricing = resolvePricing({ requestedModel: r.usedModelRouting });
-        const costs_ = calculateCosts(
-          usageSnapshotFromCounts({
-            promptTokens: estTokens,
-            completionTokens: estTokens,
-            totalTokens: estTokens * 2,
-          }),
-          pricing,
-        );
-        costs.push({
-          modelRouting: r.usedModelRouting,
-          promptTokens: estTokens,
-          completionTokens: estTokens,
-          totalTokens: estTokens * 2,
-          userCostUsd: costs_.userCostUsd,
-          typicalCostUsd: costs_.typicalCostUsd,
-        });
-      }
-    }
+    // Subagent calls expose no upstream usage here; they are NOT costed from
+    // a chars/4 estimate (real provider usage only — unknown stays unknown).
 
     // Layer 5: Fuse responses
     const fusionResult = await this.responseFuser.fuse(ctx, combined, steps, costs);
@@ -664,24 +687,8 @@ export class FusionRouter {
       cacheHit: boolean,
       cacheKey?: string,
     ): void => {
-      const estCosts = results
-        .filter((r) => r.success && r.content)
-        .map((r) => {
-          const estTokens = Math.ceil(r.content.length / 4);
-          const pricing = resolvePricing({ requestedModel: r.usedModelRouting });
-          const c = calculateCosts(
-            usageSnapshotFromCounts({ promptTokens: estTokens, completionTokens: estTokens, totalTokens: estTokens * 2 }),
-            pricing,
-          );
-          return {
-            modelRouting: r.usedModelRouting,
-            promptTokens: estTokens,
-            completionTokens: estTokens,
-            totalTokens: estTokens * 2,
-            userCostUsd: c.userCostUsd,
-            typicalCostUsd: c.typicalCostUsd,
-          };
-        });
+      // No chars/4 estimates: subagent calls carry no upstream usage here.
+      const estCosts: FusionCostEntry[] = [];
       ctx.streamFusionTrace = {
         version: 1,
         effort: ctx.runtimeEffort ?? effort,
@@ -727,11 +734,18 @@ export class FusionRouter {
         at: nowIso(),
         kind: "request",
         hit: !!cachedByRequest,
-        detail: cachedByRequest ? `reused ${cachedByRequest.subagentResults.length} subagent result(s)` : undefined,
+        detail: cachedByRequest
+          ? `reused ${cachedByRequest.subagentResults.length} subagent result(s)`
+          : undefined,
       });
       if (cachedByRequest) {
         log.info("pre-divider stream cache hit — reusing subagent results", { requestCacheKey });
-        this.emitReusedSubagentEvents(ctx, cachedByRequest.subagentResults, "request", cachedByRequest.key);
+        this.emitReusedSubagentEvents(
+          ctx,
+          cachedByRequest.subagentResults,
+          "request",
+          cachedByRequest.key,
+        );
         const combined = [...imageResults, ...cachedByRequest.subagentResults];
         streamSteps.push({ type: "cache_lookup", label: "Pre-Divider Cache Hit", durationMs: 0 });
         yield* paceReasoningText(
@@ -774,10 +788,16 @@ export class FusionRouter {
         if (requestCacheKey !== undefined) {
           this.reasoningCache.linkRequestKey(requestCacheKey, reuse.entry.key);
         }
-        this.emitReusedSubagentEvents(ctx, reuse.entry.subagentResults, "conversation", reuse.entry.key, {
-          deltaCount: reuse.deltaCount,
-          reason: reuse.reason,
-        });
+        this.emitReusedSubagentEvents(
+          ctx,
+          reuse.entry.subagentResults,
+          "conversation",
+          reuse.entry.key,
+          {
+            deltaCount: reuse.deltaCount,
+            reason: reuse.reason,
+          },
+        );
         const combined = [...imageResults, ...reuse.entry.subagentResults];
         streamSteps.push({ type: "cache_lookup", label: "Conversation Reuse", durationMs: 0 });
         yield* paceReasoningText(
@@ -944,7 +964,11 @@ export class FusionRouter {
       const succeeded = subagentResults.filter((r) => r.success).length;
       const execMs = Math.round(performance.now() - execStart);
       log.info(`subagent execution complete: ${succeeded}/${subTasks.length} succeeded`);
-      streamSteps.push({ type: "subagent_execution", label: "Subagent Execution", durationMs: execMs });
+      streamSteps.push({
+        type: "subagent_execution",
+        label: "Subagent Execution",
+        durationMs: execMs,
+      });
       emitFusion(ctx, {
         type: "fusion.phase",
         at: nowIso(),
@@ -972,11 +996,23 @@ export class FusionRouter {
     setStreamTrace(subagentResults, !!cachedEntry, cacheKey);
 
     // Store in cache if not already cached
-    if (!cachedEntry && cacheKey !== undefined && this.shouldCacheSubagentResults(subagentResults)) {
-      this.reasoningCache.set(cacheKey, subagentResults, subTasks, score, undefined, requestCacheKey, {
-        conversationId: ctx.conversationId,
-        messages: ctx.messages,
-      });
+    if (
+      !cachedEntry &&
+      cacheKey !== undefined &&
+      this.shouldCacheSubagentResults(subagentResults)
+    ) {
+      this.reasoningCache.set(
+        cacheKey,
+        subagentResults,
+        subTasks,
+        score,
+        undefined,
+        requestCacheKey,
+        {
+          conversationId: ctx.conversationId,
+          messages: ctx.messages,
+        },
+      );
     }
   }
 
@@ -1017,18 +1053,22 @@ export class FusionRouter {
 
     const toolCalls = message["tool_calls"] as unknown[] | undefined;
     const reasoning = typeof message["reasoning"] === "string" ? message["reasoning"] : undefined;
-    const reasoningContent = typeof message["reasoning_content"] === "string" ? message["reasoning_content"] : undefined;
-    const content = toolCalls && toolCalls.length > 0
-      ? null
-      : (message["content"] as string ?? JSON.stringify(response));
+    const reasoningContent =
+      typeof message["reasoning_content"] === "string" ? message["reasoning_content"] : undefined;
+    const content =
+      toolCalls && toolCalls.length > 0
+        ? null
+        : ((message["content"] as string) ?? JSON.stringify(response));
 
     // Extract usage from response
     const usageObj = response["usage"] as Record<string, unknown> | undefined;
-    const usage = usageObj ? {
-      promptTokens: Number(usageObj["prompt_tokens"] ?? 0),
-      completionTokens: Number(usageObj["completion_tokens"] ?? 0),
-      totalTokens: Number(usageObj["total_tokens"] ?? 0),
-    } : undefined;
+    const usage = usageObj
+      ? {
+          promptTokens: Number(usageObj["prompt_tokens"] ?? 0),
+          completionTokens: Number(usageObj["completion_tokens"] ?? 0),
+          totalTokens: Number(usageObj["total_tokens"] ?? 0),
+        }
+      : undefined;
 
     return { content, reasoning, reasoningContent, toolCalls, finishReason, usage };
   }
@@ -1055,7 +1095,8 @@ export class FusionRouter {
         extraHeaders: ctx.extraHeaders,
       });
 
-      const { content, reasoning, reasoningContent, toolCalls, finishReason, usage } = this.extractToolCallsFromResponse(response);
+      const { content, reasoning, reasoningContent, toolCalls, finishReason, usage } =
+        this.extractToolCallsFromResponse(response);
 
       steps.push({
         type: "effort_1_fast_path",
@@ -1159,26 +1200,44 @@ export class FusionRouter {
     const messageCount = ctx.messages.length;
     const text = JSON.stringify(ctx.messages).toLowerCase();
     const hasCodeOrFileWork =
-      /\b(refactor|implement|edit|modify|patch|debug|fix|test|typescript|javascript|tsx|schema|database|migration|api|route|component)\b/.test(text);
-    const referencedFiles = text.match(/\b[\w./-]+\.(?:ts|tsx|js|jsx|json|md|css|py|go|rs|java|kt|sql|ya?ml)\b/g) ?? [];
+      /\b(refactor|implement|edit|modify|patch|debug|fix|test|typescript|javascript|tsx|schema|database|migration|api|route|component)\b/.test(
+        text,
+      );
+    const referencedFiles =
+      text.match(/\b[\w./-]+\.(?:ts|tsx|js|jsx|json|md|css|py|go|rs|java|kt|sql|ya?ml)\b/g) ?? [];
     const hasLargeEditIntent =
-      /\b(multi[-\s]?file|multiple files|across (?:the )?(?:repo|repository|codebase|modules|packages)|large (?:file )?(?:edit|refactor|migration)|end[-\s]?to[-\s]?end|full implementation|repo[-\s]?wide|repository[-\s]?wide)\b/.test(text) ||
-      /\b(refactor|implement|migrate|update)\b[\s\S]{0,160}\b(tests?|docs?|schemas?|routes?|components?|providers?|configs?)\b/.test(text) ||
+      /\b(multi[-\s]?file|multiple files|across (?:the )?(?:repo|repository|codebase|modules|packages)|large (?:file )?(?:edit|refactor|migration)|end[-\s]?to[-\s]?end|full implementation|repo[-\s]?wide|repository[-\s]?wide)\b/.test(
+        text,
+      ) ||
+      /\b(refactor|implement|migrate|update)\b[\s\S]{0,160}\b(tests?|docs?|schemas?|routes?|components?|providers?|configs?)\b/.test(
+        text,
+      ) ||
       referencedFiles.length >= 3;
-    const toolResultMessages = ctx.messages.filter((msg) =>
-      typeof msg === "object" &&
-      msg !== null &&
-      ((msg as Record<string, unknown>)["role"] === "tool" ||
-        (Array.isArray((msg as Record<string, unknown>)["content"]) &&
-          ((msg as Record<string, unknown>)["content"] as unknown[]).some((part) =>
-            typeof part === "object" && part !== null && (part as Record<string, unknown>)["type"] === "tool_result"))));
+    const toolResultMessages = ctx.messages.filter(
+      (msg) =>
+        typeof msg === "object" &&
+        msg !== null &&
+        ((msg as Record<string, unknown>)["role"] === "tool" ||
+          (Array.isArray((msg as Record<string, unknown>)["content"]) &&
+            ((msg as Record<string, unknown>)["content"] as unknown[]).some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                (part as Record<string, unknown>)["type"] === "tool_result",
+            ))),
+    );
     const hasToolResults = toolResultMessages.length > 0;
     const toolDeltaClassification = hasToolResults
       ? classifyConversationDelta(ctx.messages, toolResultMessages)
       : undefined;
     const significantToolResults = toolDeltaClassification?.significant === true;
-    const declaredFusionContextWindow = resolveDeclaredContextWindow(ctx.fusionConfig.fusion.model_routing);
-    const activeFusionContextWindow = this.activeFusionContextWindow(ctx, declaredFusionContextWindow);
+    const declaredFusionContextWindow = resolveDeclaredContextWindow(
+      ctx.fusionConfig.fusion.model_routing,
+    );
+    const activeFusionContextWindow = this.activeFusionContextWindow(
+      ctx,
+      declaredFusionContextWindow,
+    );
     const largeContextThreshold = this.largeContextThreshold(activeFusionContextWindow);
     const largeContext = score.tokenCount >= largeContextThreshold;
     const manyTools = toolUseAllowed && tools.length >= 8;
@@ -1212,30 +1271,59 @@ export class FusionRouter {
       return { useSubagents: false, reason: "fast-path effort does not use subagents", signals };
     }
     if (explicitHigh) {
-      return { useSubagents: true, reason: "F3/high effort explicitly requires parallel deep reasoning", signals };
+      return {
+        useSubagents: true,
+        reason: "F3/high effort explicitly requires parallel deep reasoning",
+        signals,
+      };
     }
     if (images) {
-      return { useSubagents: true, reason: "image-derived context requires dedicated reasoning before synthesis", signals };
+      return {
+        useSubagents: true,
+        reason: "image-derived context requires dedicated reasoning before synthesis",
+        signals,
+      };
     }
     if (largeContext) {
-      return { useSubagents: true, reason: "large context benefits from parallel context triage", signals };
+      return {
+        useSubagents: true,
+        reason: "large context benefits from parallel context triage",
+        signals,
+      };
     }
     if (manyTools) {
-      return { useSubagents: true, reason: "large tool surface benefits from parallel risk analysis", signals };
+      return {
+        useSubagents: true,
+        reason: "large tool surface benefits from parallel risk analysis",
+        signals,
+      };
     }
     if (hasCodeOrFileWork && hasLargeEditIntent) {
-      return { useSubagents: true, reason: "large implementation plan benefits from parallel review before synthesis", signals };
+      return {
+        useSubagents: true,
+        reason: "large implementation plan benefits from parallel review before synthesis",
+        signals,
+      };
     }
     if (significantToolResults && (hasCodeOrFileWork || score.tokenCount >= 8_000)) {
-      return { useSubagents: true, reason: "tool results introduced substantial implementation context", signals };
+      return {
+        useSubagents: true,
+        reason: "tool results introduced substantial implementation context",
+        signals,
+      };
     }
     if (longConversation && hasCodeOrFileWork) {
-      return { useSubagents: true, reason: "multi-turn implementation context benefits from parallel review", signals };
+      return {
+        useSubagents: true,
+        reason: "multi-turn implementation context benefits from parallel review",
+        signals,
+      };
     }
 
     return {
       useSubagents: false,
-      reason: "moderate request is within synthesis model context; subagents would add latency without clear benefit",
+      reason:
+        "moderate request is within synthesis model context; subagents would add latency without clear benefit",
       signals,
     };
   }
@@ -1269,16 +1357,22 @@ export class FusionRouter {
     if (args.images) activeTriggers.push("image context");
     if (args.largeContext) activeTriggers.push("large context");
     if (args.manyTools) activeTriggers.push("large tool surface");
-    if (args.hasCodeOrFileWork && args.hasLargeEditIntent) activeTriggers.push("large implementation intent");
+    if (args.hasCodeOrFileWork && args.hasLargeEditIntent)
+      activeTriggers.push("large implementation intent");
     if (args.significantToolResults) activeTriggers.push("significant tool results");
-    if (args.longConversation && args.hasCodeOrFileWork) activeTriggers.push("multi-turn implementation context");
+    if (args.longConversation && args.hasCodeOrFileWork)
+      activeTriggers.push("multi-turn implementation context");
 
     if (!args.largeContext) suppressors.push("context fits synthesis route");
     if (args.toolCount > 0 && !args.toolUseAllowed) suppressors.push("tool use disabled");
-    if (args.toolCount > 0 && args.toolUseAllowed && !args.manyTools) suppressors.push("tool surface below parallel threshold");
-    if (args.hasToolResults && !args.significantToolResults) suppressors.push("tool results are trivial");
-    if (args.hasCodeOrFileWork && !args.hasLargeEditIntent && !args.longConversation) suppressors.push("implementation scope is local");
-    if (activeTriggers.length === 0 && args.runtimeEffort > 1) suppressors.push("no strong parallel-reasoning trigger");
+    if (args.toolCount > 0 && args.toolUseAllowed && !args.manyTools)
+      suppressors.push("tool surface below parallel threshold");
+    if (args.hasToolResults && !args.significantToolResults)
+      suppressors.push("tool results are trivial");
+    if (args.hasCodeOrFileWork && !args.hasLargeEditIntent && !args.longConversation)
+      suppressors.push("implementation scope is local");
+    if (activeTriggers.length === 0 && args.runtimeEffort > 1)
+      suppressors.push("no strong parallel-reasoning trigger");
 
     return {
       runtimeEffort: args.runtimeEffort,
@@ -1290,7 +1384,8 @@ export class FusionRouter {
       declaredFusionContextWindow: args.declaredFusionContextWindow,
       activeFusionContextWindow: args.activeFusionContextWindow,
       largeContextThreshold: args.largeContextThreshold,
-      contextLoadPercent: Math.round((args.tokenCount / Math.max(1, args.largeContextThreshold)) * 1000) / 10,
+      contextLoadPercent:
+        Math.round((args.tokenCount / Math.max(1, args.largeContextThreshold)) * 1000) / 10,
       largeContext: args.largeContext,
       manyTools: args.manyTools,
       longConversation: args.longConversation,
@@ -1306,7 +1401,10 @@ export class FusionRouter {
     };
   }
 
-  private activeFusionContextWindow(ctx: FusionRequestContext, declaredContextWindow: number): number {
+  private activeFusionContextWindow(
+    ctx: FusionRequestContext,
+    declaredContextWindow: number,
+  ): number {
     return Math.max(4096, Math.min(ctx.fusionConfig.context_window, declaredContextWindow));
   }
 
@@ -1426,17 +1524,21 @@ export class FusionRouter {
     return Math.max(8_000, Math.min(160_000, Math.floor(activeContextWindow * 0.35)));
   }
 
-
   private shouldCacheSubagentResults(results: SubagentResult[]): boolean {
-    return results.length > 0 && results.every((result) => result.success && result.content.trim().length > 0);
+    return (
+      results.length > 0 &&
+      results.every((result) => result.success && result.content.trim().length > 0)
+    );
   }
 
-  private startRun(
-    ctx: FusionRequestContext,
-    effort: number,
-    score: ComplexityScore,
-  ): void {
-    if (!ctx.fusionRunId || !ctx.requestId || !ctx.turnId || !ctx.conversationId || !ctx.inputFingerprint) {
+  private startRun(ctx: FusionRequestContext, effort: number, score: ComplexityScore): void {
+    if (
+      !ctx.fusionRunId ||
+      !ctx.requestId ||
+      !ctx.turnId ||
+      !ctx.conversationId ||
+      !ctx.inputFingerprint
+    ) {
       return;
     }
     try {
@@ -1497,7 +1599,8 @@ export class FusionRouter {
     return ctx.imageDescriptions.map((desc, i) => ({
       subTask: {
         id: `image-desc-${i + 1}`,
-        description: "Provide a detailed textual description of the user-provided image(s) so that text-only models can reason about visual content.",
+        description:
+          "Provide a detailed textual description of the user-provided image(s) so that text-only models can reason about visual content.",
         focus_area: "vision",
         suggested_model_routing: "kimi-k3",
       },

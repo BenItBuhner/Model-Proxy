@@ -11,9 +11,7 @@ export const OpenAIMessageContentPart = z.union([
   z
     .object({
       type: z.literal("image_url"),
-      image_url: z
-        .object({ url: z.string(), detail: z.string().optional() })
-        .passthrough(),
+      image_url: z.object({ url: z.string(), detail: z.string().optional() }).passthrough(),
     })
     .passthrough(),
   z.record(z.string(), z.unknown()),
@@ -36,10 +34,8 @@ export type OpenAIToolCall = z.infer<typeof OpenAIToolCall>;
 
 export const OpenAIMessage = z
   .object({
-    role: z.enum(["system", "user", "assistant", "tool"]),
-    content: z
-      .union([z.string(), z.array(OpenAIMessageContentPart), z.null()])
-      .optional(),
+    role: z.enum(["system", "developer", "user", "assistant", "tool"]),
+    content: z.union([z.string(), z.array(OpenAIMessageContentPart), z.null()]).optional(),
     name: z.string().optional(),
     tool_call_id: z.string().optional(),
     tool_calls: z.array(OpenAIToolCall).optional(),
@@ -88,9 +84,7 @@ export const OpenAIChatCompletionRequest = z
   })
   .passthrough();
 
-export type OpenAIChatCompletionRequest = z.infer<
-  typeof OpenAIChatCompletionRequest
->;
+export type OpenAIChatCompletionRequest = z.infer<typeof OpenAIChatCompletionRequest>;
 
 export const OpenAIChoice = z
   .object({
@@ -121,9 +115,7 @@ export const OpenAIChatCompletionResponse = z
   })
   .passthrough();
 
-export type OpenAIChatCompletionResponse = z.infer<
-  typeof OpenAIChatCompletionResponse
->;
+export type OpenAIChatCompletionResponse = z.infer<typeof OpenAIChatCompletionResponse>;
 
 /**
  * OpenAI Responses API request (subset).

@@ -83,11 +83,9 @@ export class AnthropicProvider extends AbstractProvider {
       }
 
       if (response.body === null) {
-        throw new ProviderAPIError(
-          "anthropic streaming response body was empty",
-          502,
-          { provider: "anthropic" },
-        );
+        throw new ProviderAPIError("anthropic streaming response body was empty", 502, {
+          provider: "anthropic",
+        });
       }
 
       for await (const line of readSSELines(response.body)) {
@@ -104,9 +102,7 @@ export class AnthropicProvider extends AbstractProvider {
     _args: OpenAICallArgs,
     _ctx: ProviderCallContext,
   ): Promise<Record<string, unknown>> {
-    throw new Error(
-      "Anthropic provider does not implement the OpenAI wire protocol directly",
-    );
+    throw new Error("Anthropic provider does not implement the OpenAI wire protocol directly");
   }
 
   private buildPayload(args: AnthropicCallArgs): Record<string, unknown> {

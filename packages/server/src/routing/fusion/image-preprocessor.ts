@@ -185,7 +185,7 @@ export class ImagePreprocessor {
   }
 
   /**
-   * Call the vision-capable model (kimi-k2.7-code) to describe images.
+   * Call the vision-capable model (IMAGE_DESCRIPTION_MODEL) to describe images.
    */
   private async callVisionModel(
     ctx: FusionRequestContext,
@@ -193,8 +193,9 @@ export class ImagePreprocessor {
     assistantContext: string,
   ): Promise<string> {
     const imageCount = images.length;
-    const prompt = imageCount === 1
-      ? `Describe this image in comprehensive detail. Include:
+    const prompt =
+      imageCount === 1
+        ? `Describe this image in comprehensive detail. Include:
 - The overall scene/subject
 - Key objects, people, text, or elements visible
 - Colors, composition, spatial relationships
@@ -202,7 +203,7 @@ export class ImagePreprocessor {
 - The mood, style, or context
 
 Be thorough and specific — this description will be used by other AI models that cannot see the image directly.`
-      : `Here are ${imageCount} images. Please describe EACH IMAGE in comprehensive detail, clearly labeling them as "Image 1:", "Image 2:", etc. For each include:
+        : `Here are ${imageCount} images. Please describe EACH IMAGE in comprehensive detail, clearly labeling them as "Image 1:", "Image 2:", etc. For each include:
 - The overall scene/subject
 - Key objects, people, text, or elements visible
 - Colors, composition, spatial relationships
@@ -228,7 +229,8 @@ Be thorough and specific — these descriptions will be used by other AI models 
     const visionMessages: Record<string, unknown>[] = [
       {
         role: "system",
-        content: "You are a precise image analyst. Describe images in thorough, objective detail. Focus on factual visual elements and avoid subjective interpretation unless asked.",
+        content:
+          "You are a precise image analyst. Describe images in thorough, objective detail. Focus on factual visual elements and avoid subjective interpretation unless asked.",
       },
       {
         role: "user",
@@ -293,7 +295,7 @@ Be thorough and specific — these descriptions will be used by other AI models 
       if (p["type"] === "image_url") {
         // Replace with description text
         const desc = descriptions[imageIndex] ?? "(image description unavailable)";
-        const detail = (images[imageIndex]?.image_url?.detail ?? "auto");
+        const detail = images[imageIndex]?.image_url?.detail ?? "auto";
         const detailNote = detail !== "auto" ? ` (detail: ${detail})` : "";
 
         newContent.push({

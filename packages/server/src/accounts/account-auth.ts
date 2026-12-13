@@ -41,9 +41,7 @@ export async function resolveAccountContext(
     apiKey: account.accessToken,
     extraHeaders: {
       ...(ctx.extraHeaders ?? {}),
-      ...(account.accountId !== undefined
-        ? { "ChatGPT-Account-Id": account.accountId }
-        : {}),
+      ...(account.accountId !== undefined ? { "ChatGPT-Account-Id": account.accountId } : {}),
     },
     accountRef: ctx.apiKey,
   };
@@ -78,9 +76,7 @@ async function refreshAccountOnce(account: ProviderAccount): Promise<ProviderAcc
   return promise;
 }
 
-export async function refreshAttachedAccount(
-  account: ProviderAccount,
-): Promise<ProviderAccount> {
+export async function refreshAttachedAccount(account: ProviderAccount): Promise<ProviderAccount> {
   log.info("refreshing provider account", {
     accountId: account.id,
     provider: account.provider,

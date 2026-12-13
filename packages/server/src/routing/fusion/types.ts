@@ -171,7 +171,14 @@ export interface ReasoningSummaryEvent {
  */
 export interface FusionStep {
   /** Step type identifier. */
-  type: "complexity_scoring" | "task_division" | "subagent_execution" | "synthesis" | "effort_1_fast_path" | "image_preprocessing" | "cache_lookup";
+  type:
+    | "complexity_scoring"
+    | "task_division"
+    | "subagent_execution"
+    | "synthesis"
+    | "effort_1_fast_path"
+    | "image_preprocessing"
+    | "cache_lookup";
   /** The step label for display. */
   label: string;
   /** When this step started (ISO timestamp). */

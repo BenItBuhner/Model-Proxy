@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Model-Proxy: a fast, modular LLM routing proxy on Bun.",
+  "packageManager": "bun@1.4.4",
   "workspaces": [
     "packages/*",
     "apps/cli",
@@ -15,11 +16,18 @@
     "build": "bun run --cwd packages/server build",
     "build:web": "bun run --cwd apps/web build",
     "build:cli": "bun build --compile apps/cli/src/main.ts --outfile dist/model-proxy",
-    "test": "bun run --cwd packages/server test && bun run --cwd apps/web test",
+    "test": "bun run --cwd packages/contracts test && bun run --cwd packages/server test && bun run test:migration && bun run --cwd apps/web test",
+    "test:migration": "bun test scripts/api-first-migration/tests",
+    "test:e2e": "playwright test",
+    "demo:api-first": "bun run build:web && bun run test:e2e",
     "test:responses-sdk": "bun run --cwd packages/server test:responses-sdk",
     "eval:fusion-quality": "bun run --cwd packages/server eval:fusion-quality",
     "eval:fusion-scorecard": "bun run --cwd packages/server eval:fusion-scorecard",
-    "typecheck": "bun run --cwd packages/contracts typecheck && bun run --cwd packages/server typecheck && bun run --cwd apps/web typecheck"
+    "typecheck": "bun run --cwd packages/contracts typecheck && bun run --cwd packages/server typecheck && bun run --cwd apps/cli typecheck && bun run --cwd apps/web typecheck && tsc --project scripts/api-first-migration/tsconfig.json && tsc --project tsconfig.e2e.json",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run build:web && bun run build:cli"
   },
   "overrides": {
     "postcss": "8.5.31",
@@ -28,6 +36,20 @@
     "source-map-js": "1.2.2"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.4 <2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@next/eslint-plugin-next": "15.0.3",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "22.9.0",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^10.0.0",
+    "eslint-plugin-jsx-a11y": "^6.10.0",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "5.6.3",
+    "typescript-eslint": "^8.0.0"
   }
 }

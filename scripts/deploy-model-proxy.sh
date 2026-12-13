@@ -43,6 +43,12 @@ require_tools() {
   require_tool curl
 }
 
+ensure_active_file() {
+  if [[ ! -f "$ACTIVE_FILE" ]]; then
+    install -m 0644 "$ACTIVE_FILE.example" "$ACTIVE_FILE"
+  fi
+}
+
 read_active_color() {
   if grep -q "proxy-green:9876" "$ACTIVE_FILE"; then
     printf "green"
@@ -378,8 +384,8 @@ main() {
   require_tools
   case "${1:-}" in
     status) cmd_status ;;
-    bootstrap) cmd_bootstrap ;;
-    deploy) cmd_deploy ;;
+    bootstrap) ensure_active_file; cmd_bootstrap ;;
+    deploy) ensure_active_file; cmd_deploy ;;
     rollback) cmd_rollback ;;
     -h|--help|help|"") usage ;;
     *) echo "unknown command: $1" >&2; usage; exit 1 ;;

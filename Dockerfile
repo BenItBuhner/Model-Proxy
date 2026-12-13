@@ -39,6 +39,10 @@ WORKDIR /app
 
 COPY package.json bun.lock* ./
 COPY --from=server-deps /app/node_modules ./node_modules
+# Bun's isolated linker keeps each workspace's dependency symlinks beside that
+# workspace. The root store alone is not enough for runtime module resolution.
+COPY --from=server-deps /app/packages/contracts/node_modules ./packages/contracts/node_modules
+COPY --from=server-deps /app/packages/server/node_modules ./packages/server/node_modules
 COPY packages/contracts packages/contracts
 COPY packages/server packages/server
 

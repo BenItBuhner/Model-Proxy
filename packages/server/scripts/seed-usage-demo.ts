@@ -6,9 +6,27 @@ rmSync(join(process.cwd(), ".storage"), { recursive: true, force: true });
 mkdirSync(root, { recursive: true });
 
 const providers = [
-  { provider: "openai", model: "gpt-4o-mini", key: "OPENAI_API_KEY", userRate: 0.15, typicalRate: 2.5 },
-  { provider: "groq", model: "llama-3.3-70b", key: "GROQ_API_KEY", userRate: 0.05, typicalRate: 1.8 },
-  { provider: "cerebras", model: "zai-glm-4.7", key: "CEREBRAS_API_KEY", userRate: 0.02, typicalRate: 1.2 },
+  {
+    provider: "openai",
+    model: "gpt-4o-mini",
+    key: "OPENAI_API_KEY",
+    userRate: 0.15,
+    typicalRate: 2.5,
+  },
+  {
+    provider: "groq",
+    model: "llama-3.3-70b",
+    key: "GROQ_API_KEY",
+    userRate: 0.05,
+    typicalRate: 1.8,
+  },
+  {
+    provider: "cerebras",
+    model: "zai-glm-4.7",
+    key: "CEREBRAS_API_KEY",
+    userRate: 0.02,
+    typicalRate: 1.2,
+  },
 ] as const;
 
 const now = Date.now();
@@ -32,7 +50,8 @@ for (let hoursBack = 96; hoursBack >= 0; hoursBack -= 1) {
     const cacheHit = (hoursBack + i) % 5 === 0;
     const matched = cacheHit ? Math.floor(prompt * 0.6) : 0;
     const userCost = (prompt / 1e6) * route.userRate + (completion / 1e6) * route.userRate * 3;
-    const typicalCost = (prompt / 1e6) * route.typicalRate + (completion / 1e6) * route.typicalRate * 4;
+    const typicalCost =
+      (prompt / 1e6) * route.typicalRate + (completion / 1e6) * route.typicalRate * 4;
     const ts = new Date(bucketStart.getTime() + i * 7 * 60 * 1000 + ((hoursBack * 13) % 50) * 1000);
     const day = ts.toISOString().slice(0, 10);
     push(day, {
@@ -73,7 +92,10 @@ for (let hoursBack = 96; hoursBack >= 0; hoursBack -= 1) {
 }
 
 for (const [day, rows] of byDay) {
-  writeFileSync(join(root, `requests-${day}.jsonl`), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  writeFileSync(
+    join(root, `requests-${day}.jsonl`),
+    rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+  );
 }
 
 console.log(`Seeded ${id} demo requests across ${byDay.size} days into .storage/metrics`);

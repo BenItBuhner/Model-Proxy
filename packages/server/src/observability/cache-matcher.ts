@@ -52,7 +52,7 @@ function loadEntries(): CacheEntry[] {
     if (existsSync(path)) {
       try {
         const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-        cache = Array.isArray(parsed) ? parsed as CacheEntry[] : [];
+        cache = Array.isArray(parsed) ? (parsed as CacheEntry[]) : [];
       } catch {
         cache = [];
       }
@@ -117,15 +117,10 @@ export function recordCacheMatch(input: CacheMatchInput): CacheMatchResult {
   );
   const msSinceLastMatch =
     previous !== undefined ? Math.max(0, nowMs - Date.parse(previous.completedAt)) : undefined;
-  const withinWindow =
-    msSinceLastMatch !== undefined && msSinceLastMatch <= cacheWindowMs();
+  const withinWindow = msSinceLastMatch !== undefined && msSinceLastMatch <= cacheWindowMs();
   const promptTokens = input.promptTokens ?? 0;
   const matchedTokens =
-    input.cacheReadTokens !== undefined
-      ? input.cacheReadTokens
-      : withinWindow
-        ? promptTokens
-        : 0;
+    input.cacheReadTokens !== undefined ? input.cacheReadTokens : withinWindow ? promptTokens : 0;
 
   upsertEntry(entries, {
     scope: cacheScope,
@@ -152,7 +147,10 @@ export function recordCacheMatch(input: CacheMatchInput): CacheMatchResult {
   };
 }
 
-function emptyResult(cacheScope: string | undefined, promptFingerprint: string | undefined): CacheMatchResult {
+function emptyResult(
+  cacheScope: string | undefined,
+  promptFingerprint: string | undefined,
+): CacheMatchResult {
   return {
     cacheScope,
     promptFingerprint,
@@ -163,7 +161,11 @@ function emptyResult(cacheScope: string | undefined, promptFingerprint: string |
 }
 
 function buildScope(input: CacheMatchInput): string | undefined {
-  if (input.provider === undefined || input.model === undefined || input.apiKeyEnvVar === undefined) {
+  if (
+    input.provider === undefined ||
+    input.model === undefined ||
+    input.apiKeyEnvVar === undefined
+  ) {
     return undefined;
   }
   return `${input.provider}|${input.apiKeyEnvVar}|${input.model}`;
@@ -171,7 +173,9 @@ function buildScope(input: CacheMatchInput): string | undefined {
 
 function fingerprintPrompt(value: unknown): string | undefined {
   if (value === undefined) return undefined;
-  return createHash("sha256").update(stableStringify(extractPromptShape(value))).digest("hex");
+  return createHash("sha256")
+    .update(stableStringify(extractPromptShape(value)))
+    .digest("hex");
 }
 
 function extractPromptShape(value: unknown): unknown {
@@ -197,7 +201,10 @@ function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const obj = value as Record<string, unknown>;
-  return `{${Object.keys(obj).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(",")}}`;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`)
+    .join(",")}}`;
 }
 
 function cacheWindowMs(): number {

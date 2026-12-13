@@ -79,14 +79,11 @@ export default function LoginPage(): React.ReactElement {
           <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-bone-300">
             model / proxy · control surface
           </div>
-          <h1 className="font-mono text-2xl tracking-tight text-bone-900">
-            Request session
-          </h1>
+          <h1 className="font-mono text-2xl tracking-tight text-bone-900">Request session</h1>
           <p className="mx-auto max-w-[36ch] text-sm text-bone-500">
-            Authenticate with your proxy&apos;s admin API key. On a fresh
-            install the key is generated automatically and printed once in the
-            server console. It is held locally in your browser and exchanged
-            for an http-only session cookie.
+            Authenticate with your proxy&apos;s admin API key. On a fresh install the key is
+            generated automatically and printed once in the server console. It is held locally in
+            your browser and exchanged for an http-only session cookie.
           </p>
         </div>
         <div className="corners relative bg-ink-800 shadow-edge">

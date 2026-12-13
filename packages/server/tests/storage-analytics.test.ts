@@ -16,6 +16,7 @@ import {
   recordRequestStart,
   resetRequestLogForTests,
 } from "../src/server/request-log.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-storage-${process.pid}-${Date.now()}`);
 
@@ -23,11 +24,13 @@ beforeEach(() => {
   delete process.env.PERSIST_COMPLETIONS;
   setStorageRootForTests(tmpRoot);
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });
 
 afterEach(() => {
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   setStorageRootForTests(undefined);
   rmWithRetry(tmpRoot, { recursive: true, force: true });
 });
@@ -264,8 +267,10 @@ describe("persistent completion storage and analytics", () => {
     const miss = rows.find((row) => row.requestId === "cache-b1");
     expect(hit?.isCacheHit).toBe(true);
     expect(hit?.matchedTokens).toBe(100);
-    expect(hit?.cacheReadTokens).toBe(100);
-    expect(hit?.typicalCostUsd).toBe(0.0001);
+    // A fingerprint match is proxy-side inference, not provider usage: it is
+    // reported as matchedTokens but never billed as cache-read tokens.
+    expect(hit?.cacheReadTokens).toBeUndefined();
+    expect(hit?.typicalCostUsd).toBe(0.001);
     expect(miss?.isCacheHit).toBe(false);
   });
 

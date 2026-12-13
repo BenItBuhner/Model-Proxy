@@ -1,6 +1,7 @@
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/index.ts";
 
 import { ProviderAPIError } from "../providers/errors.ts";
+import { streamErrorFromChunk } from "../providers/stream-error.ts";
 
 /**
  * SSE stream inspection helpers for the routing core: decide whether a
@@ -129,6 +130,13 @@ export async function* requireMeaningfulStream(
       yield chunk;
       continue;
     }
+
+    // Nothing has reached the client yet: an upstream error frame inside an
+    // HTTP 200 stream (429/503 JSON, SSE `event: error`) is a failed attempt,
+    // so throw and let the router retry / fall back. Once content has been
+    // sent (branch above) error frames pass through untouched as before.
+    const inStreamError = streamErrorFromChunk(chunk, route.provider);
+    if (inStreamError !== undefined) throw inStreamError;
 
     buffered.push(chunk);
     if (

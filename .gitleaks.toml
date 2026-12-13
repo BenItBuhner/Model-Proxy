@@ -60,4 +60,6 @@ paths = [
 ]
 regexes = [
   '''(?i)(?:example|placeholder|dummy|fake|changeme|your[_-]?(?:api[_-]?)?key|xxxx+)''',
+  # Env var *names* such as ANTHROPIC_API_KEY_2 (model-proxy routes keys by env var name, never by value)
+  '''^[A-Z][A-Z0-9_]*_KEY(?:_[0-9]+)?$''',
 ]

@@ -1,4 +1,8 @@
-import type { ProviderConfig, ProviderType } from "@model-proxy/contracts/schemas/provider.ts";
+import {
+  isLegacyProviderType,
+  type ProviderConfig,
+  type ProviderType,
+} from "@model-proxy/contracts/schemas/provider.ts";
 
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { BaseProvider } from "./base.ts";
@@ -7,8 +11,10 @@ import { CodexProvider } from "./codex-provider.ts";
 import { GeminiOpenAIProvider } from "./gemini-provider.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 import { OpenCodeProvider } from "./opencode-provider.ts";
+import { KimiWebProvider } from "./kimi/kimi-web-provider.ts";
 import { PrismAstraProvider } from "./prism/prism-astra-provider.ts";
 import { SuperGrokProvider } from "./supergrok-provider.ts";
+import { legacyProvidersEnabled } from "./legacy.ts";
 
 type ProviderFactory = () => BaseProvider;
 
@@ -26,6 +32,7 @@ const typeFactories: Record<ProviderType, (name: string) => BaseProvider> = {
   codex: (name) => new CodexProvider(name),
   supergrok: (name) => new SuperGrokProvider(name),
   "prism-astra": (name) => new PrismAstraProvider(name),
+  "kimi-web": (name) => new KimiWebProvider(name),
 };
 
 /** Well-known names keep their specialty adapters when `type` is omitted. */
@@ -36,7 +43,21 @@ const inferredTypeByName: Record<string, ProviderType> = {
   codex: "codex",
   supergrok: "supergrok",
   "prism-astra": "prism-astra",
+  "kimi-web": "kimi-web",
 };
+
+function resolveType(providerName: string, config: ProviderConfig): ProviderType {
+  return config.type ?? inferredTypeByName[providerName] ?? "openai-compat";
+}
+
+export class LegacyProviderDisabledError extends Error {
+  constructor(providerName: string) {
+    super(
+      `Provider '${providerName}' uses a legacy subscription/browser transport, which is disabled (MODEL_PROXY_LEGACY_PROVIDERS=off).`,
+    );
+    this.name = "LegacyProviderDisabledError";
+  }
+}
 
 const customFactories = new Map<string, ProviderFactory>();
 
@@ -59,7 +80,10 @@ export const providerRegistry = {
     const config = providerConfigLoader.loadProvider(providerName);
     const cached = instanceCache.get(providerName);
     if (cached !== undefined && cached.config === config) return cached.provider;
-    const type = config.type ?? inferredTypeByName[providerName] ?? "openai-compat";
+    const type = resolveType(providerName, config);
+    if (!legacyProvidersEnabled() && isLegacyProviderType(type)) {
+      throw new LegacyProviderDisabledError(providerName);
+    }
     const provider = typeFactories[type](providerName);
     instanceCache.set(providerName, { config, provider });
     return provider;
@@ -68,8 +92,19 @@ export const providerRegistry = {
   isValidProvider(providerName: string): boolean {
     if (customFactories.has(providerName)) return true;
     try {
-      providerConfigLoader.loadProvider(providerName);
-      return true;
+      const config = providerConfigLoader.loadProvider(providerName);
+      return legacyProvidersEnabled() || !isLegacyProviderType(resolveType(providerName, config));
+    } catch {
+      return false;
+    }
+  },
+
+  /** True when the provider resolves to a legacy transport and those are switched off. */
+  isDisabledLegacyProvider(providerName: string): boolean {
+    if (legacyProvidersEnabled() || customFactories.has(providerName)) return false;
+    try {
+      const config = providerConfigLoader.loadProvider(providerName);
+      return isLegacyProviderType(resolveType(providerName, config));
     } catch {
       return false;
     }
@@ -77,10 +112,7 @@ export const providerRegistry = {
 
   getAvailableProviders(): string[] {
     return Array.from(
-      new Set([
-        ...providerConfigLoader.getAvailableProviders(),
-        ...customFactories.keys(),
-      ]),
+      new Set([...providerConfigLoader.getAvailableProviders(), ...customFactories.keys()]),
     ).sort();
   },
 

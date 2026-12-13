@@ -17,9 +17,7 @@ import {
 import { formatRelativeTime } from "@/lib/utils";
 
 export default function ProvidersPage(): React.ReactElement {
-  return (
-        <ProvidersBody />
-  );
+  return <ProvidersBody />;
 }
 
 /**
@@ -111,7 +109,8 @@ function ProvidersBody(): React.ReactElement {
 
   async function remove(): Promise<void> {
     if (active === undefined) return;
-    if (!window.confirm(`Delete provider '${active}'? This will remove the JSON file on disk.`)) return;
+    if (!window.confirm(`Delete provider '${active}'? This will remove the JSON file on disk.`))
+      return;
     try {
       await deleteProvider(active);
       setActive(undefined);
@@ -157,7 +156,9 @@ function ProvidersBody(): React.ReactElement {
             <Button onClick={() => setCreating(!creating)}>
               {creating ? "cancel" : "new provider"}
             </Button>
-            <Button variant="outline" onClick={reload}>refresh</Button>
+            <Button variant="outline" onClick={reload}>
+              refresh
+            </Button>
           </div>
         }
       />
@@ -173,9 +174,8 @@ function ProvidersBody(): React.ReactElement {
         <Panel title="new provider" accent className="mb-6">
           <PanelBody className="space-y-4">
             <p className="max-w-[70ch] text-sm text-bone-500">
-              Any OpenAI-compatible upstream works with zero code — this
-              scaffolds the JSON, then fine-tune it in the editor. Add the
-              matching API key under Test environment → env.
+              Any OpenAI-compatible upstream works with zero code — this scaffolds the JSON, then
+              fine-tune it in the editor. Add the matching API key under Test environment → env.
             </p>
             <div className="grid gap-4 md:grid-cols-2">
               <div>
@@ -203,7 +203,10 @@ function ProvidersBody(): React.ReactElement {
                 />
               </div>
             </div>
-            <Button onClick={create} disabled={newName.trim().length === 0 || newBaseUrl.trim().length === 0}>
+            <Button
+              onClick={create}
+              disabled={newName.trim().length === 0 || newBaseUrl.trim().length === 0}
+            >
               create provider
             </Button>
           </PanelBody>
@@ -216,8 +219,12 @@ function ProvidersBody(): React.ReactElement {
             <Thead>
               <Tr>
                 <Th>Name</Th>
-                <Th align="center" width="10ch">Status</Th>
-                <Th align="right" width="18ch">Modified</Th>
+                <Th align="center" width="10ch">
+                  Status
+                </Th>
+                <Th align="right" width="18ch">
+                  Modified
+                </Th>
               </Tr>
             </Thead>
             <tbody>
@@ -227,14 +234,26 @@ function ProvidersBody(): React.ReactElement {
                 items.map((p) => (
                   <Tr
                     key={p.name}
-                    onClick={() => open(p.name)}
+                    onClick={() => void open(p.name)}
                     className={
                       p.name === active
                         ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
                         : undefined
                     }
                   >
-                    <Td className="text-bone-900">{p.name}</Td>
+                    <Td className="text-bone-900">
+                      <button
+                        type="button"
+                        aria-label={`Edit provider ${p.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void open(p.name);
+                        }}
+                        className="text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                      >
+                        {p.name}
+                      </button>
+                    </Td>
                     <Td align="center">
                       {p.enabled ? (
                         <Badge tone="phosphor">enabled</Badge>
@@ -263,8 +282,12 @@ function ProvidersBody(): React.ReactElement {
                     {status}
                   </span>
                 ) : null}
-                <Button variant="outline" onClick={persist}>save</Button>
-                <Button variant="danger" onClick={remove}>delete</Button>
+                <Button variant="outline" onClick={persist}>
+                  save
+                </Button>
+                <Button variant="danger" onClick={remove}>
+                  delete
+                </Button>
               </>
             ) : null
           }

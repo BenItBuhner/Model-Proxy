@@ -101,11 +101,7 @@ describe("isSameOriginMutation", () => {
   });
 
   test("GET requests always pass", async () => {
-    const ok = await probe(
-      "http://evil.example/probe",
-      { origin: "https://evil.example" },
-      "GET",
-    );
+    const ok = await probe("http://evil.example/probe", { origin: "https://evil.example" }, "GET");
     expect(ok).toBe(true);
   });
 });

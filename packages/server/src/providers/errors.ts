@@ -34,11 +34,7 @@ export class ProviderAPIError extends Error {
 export class ProviderTimeoutError extends Error {
   readonly timeoutMs: number;
 
-  constructor(
-    message: string,
-    timeoutMs: number,
-    options: { cause?: unknown } = {},
-  ) {
+  constructor(message: string, timeoutMs: number, options: { cause?: unknown } = {}) {
     super(message);
     this.name = "ProviderTimeoutError";
     this.timeoutMs = timeoutMs;
@@ -61,10 +57,7 @@ export class RouteExecutionError extends Error {
   readonly statusCode: number | undefined;
   readonly originalError: unknown;
 
-  constructor(
-    message: string,
-    options: { statusCode?: number; cause?: unknown } = {},
-  ) {
+  constructor(message: string, options: { statusCode?: number; cause?: unknown } = {}) {
     super(message);
     this.name = "RouteExecutionError";
     this.statusCode = options.statusCode;

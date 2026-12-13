@@ -65,7 +65,10 @@ export function verifyClientApiKey(c: Context): boolean {
   return constantTimeEquals(presented, expected);
 }
 
-export function authenticateRequest(c: Context, options: { allowSession?: boolean } = {}): Principal | undefined {
+export function authenticateRequest(
+  c: Context,
+  options: { allowSession?: boolean } = {},
+): Principal | undefined {
   const expected = clientApiKey();
   if (options.allowSession) {
     const sessionPrincipal = authenticateSession(c);
@@ -101,9 +104,7 @@ export function principal(c: Context): Principal | undefined {
   return c.get("principal");
 }
 
-export function requireAuth(
-  options: { allowSession?: boolean } = {},
-): MiddlewareHandler {
+export function requireAuth(options: { allowSession?: boolean } = {}): MiddlewareHandler {
   return async (c, next) => {
     const authenticated = authenticateRequest(c, options);
     if (authenticated === undefined) {

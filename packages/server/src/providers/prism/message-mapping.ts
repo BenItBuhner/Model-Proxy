@@ -43,7 +43,10 @@ export function contentToText(content: unknown): string {
       }
       if (!isRecord(part)) continue;
       const type = part["type"];
-      if (typeof part["text"] === "string" && (type === undefined || type === "text" || type === "input_text" || type === "output_text")) {
+      if (
+        typeof part["text"] === "string" &&
+        (type === undefined || type === "text" || type === "input_text" || type === "output_text")
+      ) {
         parts.push(part["text"]);
       } else if (type === "image_url" || type === "input_image" || type === "image") {
         parts.push("[image content omitted: this route is text-only]");
@@ -84,8 +87,18 @@ function describeAssistantToolCalls(message: Record<string, unknown>, verbose: b
   const calls = rawCalls.flatMap((raw) => {
     if (!isRecord(raw)) return [];
     const fn = isRecord(raw["function"]) ? raw["function"] : {};
-    const name = typeof fn["name"] === "string" ? fn["name"] : typeof raw["name"] === "string" ? raw["name"] : "";
-    const id = typeof raw["id"] === "string" ? raw["id"] : typeof raw["call_id"] === "string" ? raw["call_id"] : "";
+    const name =
+      typeof fn["name"] === "string"
+        ? fn["name"]
+        : typeof raw["name"] === "string"
+          ? raw["name"]
+          : "";
+    const id =
+      typeof raw["id"] === "string"
+        ? raw["id"]
+        : typeof raw["call_id"] === "string"
+          ? raw["call_id"]
+          : "";
     return [{ id, name, arguments: parseToolArguments(fn["arguments"] ?? raw["arguments"]) }];
   });
   const lines: string[] = [];
@@ -108,7 +121,8 @@ function describeToolResult(message: Record<string, unknown>, verbose: boolean):
           : "";
   const name = typeof message["name"] === "string" ? message["name"] : "";
   const output = contentToText(message["content"]);
-  const label = name.length > 0 ? `[Tool result for ${callId} / ${name}]` : `[Tool result for ${callId}]`;
+  const label =
+    name.length > 0 ? `[Tool result for ${callId} / ${name}]` : `[Tool result for ${callId}]`;
   return verbose ? `${label}\n${output}\n${TOOL_RESULT_TRAILER_FULL}` : `${label}\n${output}`;
 }
 
@@ -181,7 +195,7 @@ export function mapChatMessagesToPrismInput(messages: unknown[]): PrismInputItem
 export const TRANSCRIPT_HEADER =
   "[FULL CONVERSATION TRANSCRIPT — replayed by the proxy]\n" +
   "Earlier turns are NOT otherwise visible to you; treat the transcript below as the complete, authoritative " +
-  "history of this conversation. Blocks marked \"Tool result\" were produced by the client's own tools. " +
+  'history of this conversation. Blocks marked "Tool result" were produced by the client\'s own tools. ' +
   "Respond ONLY to the FINAL message, continuing exactly where the conversation left off, and keep the " +
   "user's original objective.";
 
@@ -210,7 +224,9 @@ export function collapseForFreshConversation(items: PrismInputItem[]): PrismInpu
   if (systems.length === 1) {
     out.push(systems[0]!);
   } else if (systems.length > 1) {
-    out.push(textMessage("system", systems.map((item) => item.content[0]?.text ?? "").join("\n\n")));
+    out.push(
+      textMessage("system", systems.map((item) => item.content[0]?.text ?? "").join("\n\n")),
+    );
   }
   if (rest.length === 0) return out;
   if (rest.length === 1) {
@@ -222,7 +238,9 @@ export function collapseForFreshConversation(items: PrismInputItem[]): PrismInpu
     const item = rest[i]!;
     const text = item.content[0]?.text ?? "";
     const last = i === rest.length - 1;
-    blocks.push(last ? `${TRANSCRIPT_FINAL_MARKER}\n${roleMarker(item.role)}` : roleMarker(item.role));
+    blocks.push(
+      last ? `${TRANSCRIPT_FINAL_MARKER}\n${roleMarker(item.role)}` : roleMarker(item.role),
+    );
     blocks.push(text.length > 0 ? text : "(empty)");
     blocks.push("");
   }
@@ -242,7 +260,7 @@ export function collapseForFreshConversation(items: PrismInputItem[]): PrismInpu
 
 export const RESUME_DELTA_HEADER =
   "[NEW MESSAGES since your previous reply — same conversation, continue it]\n" +
-  "Blocks marked \"Tool result\" are the outputs of the client tool calls you requested in your previous " +
+  'Blocks marked "Tool result" are the outputs of the client tool calls you requested in your previous ' +
   "reply. Keep the user's original objective; respond ONLY to the final message below.";
 
 export const RESUME_DELTA_FINAL_MARKER = "=== FINAL MESSAGE (respond to this) ===";
@@ -258,7 +276,12 @@ export function indexOfAssistantToolCall(messages: unknown[], toolCallId: string
     const calls = Array.isArray(raw["tool_calls"]) ? raw["tool_calls"] : [];
     for (const call of calls) {
       if (!isRecord(call)) continue;
-      const id = typeof call["id"] === "string" ? call["id"] : typeof call["call_id"] === "string" ? call["call_id"] : "";
+      const id =
+        typeof call["id"] === "string"
+          ? call["id"]
+          : typeof call["call_id"] === "string"
+            ? call["call_id"]
+            : "";
       if (id === toolCallId) return i;
     }
   }
@@ -316,7 +339,10 @@ export function collapseForResumedTurn(items: PrismInputItem[]): PrismInputItem[
   const rest = items.filter((item) => item.role !== "system");
   const out: PrismInputItem[] = [];
   if (systems.length === 1) out.push(systems[0]!);
-  else if (systems.length > 1) out.push(textMessage("system", systems.map((item) => item.content[0]?.text ?? "").join("\n\n")));
+  else if (systems.length > 1)
+    out.push(
+      textMessage("system", systems.map((item) => item.content[0]?.text ?? "").join("\n\n")),
+    );
   if (rest.length === 0) return out;
   if (rest.length === 1) {
     out.push(rest[0]!);
@@ -327,7 +353,9 @@ export function collapseForResumedTurn(items: PrismInputItem[]): PrismInputItem[
     const item = rest[i]!;
     const text = item.content[0]?.text ?? "";
     const last = i === rest.length - 1;
-    blocks.push(last ? `${RESUME_DELTA_FINAL_MARKER}\n${roleMarker(item.role)}` : roleMarker(item.role));
+    blocks.push(
+      last ? `${RESUME_DELTA_FINAL_MARKER}\n${roleMarker(item.role)}` : roleMarker(item.role),
+    );
     blocks.push(text.length > 0 ? text : "(empty)");
     blocks.push("");
   }
@@ -416,7 +444,13 @@ export function compactItemsToBudget(
   measure: (items: PrismInputItem[]) => number = serializedInputBytes,
 ): { items: PrismInputItem[]; report: CompactionReport } {
   const beforeBytes = measure(items);
-  const report: CompactionReport = { compacted: false, beforeBytes, afterBytes: beforeBytes, truncatedBlocks: 0, droppedBlocks: 0 };
+  const report: CompactionReport = {
+    compacted: false,
+    beforeBytes,
+    afterBytes: beforeBytes,
+    truncatedBlocks: 0,
+    droppedBlocks: 0,
+  };
   if (!(budgetBytes > 0) || beforeBytes <= budgetBytes) return { items, report };
 
   const systems = items.filter((item) => item.role === "system");
@@ -454,7 +488,12 @@ export function compactItemsToBudget(
     while (keep > MIN_RECENT_MIDDLE_BLOCKS) {
       keep = Math.max(MIN_RECENT_MIDDLE_BLOCKS, Math.floor(keep / 2));
       const dropped = middle.length - keep;
-      rest = [first, textMessage("user", DROPPED_BLOCKS_NOTE(dropped)), ...middle.slice(middle.length - keep), last];
+      rest = [
+        first,
+        textMessage("user", DROPPED_BLOCKS_NOTE(dropped)),
+        ...middle.slice(middle.length - keep),
+        last,
+      ];
       report.droppedBlocks = dropped;
       if (fits()) return { items: rebuild(), report };
     }
@@ -494,7 +533,11 @@ export function compactItemsToBudget(
     const original = textOf(rest[lastIdx]!);
     if (original.length > 2_000) {
       report.truncatedBlocks += 1;
-      if (trimToFit(original, (t) => { rest[lastIdx] = withText(rest[lastIdx]!, t); })) {
+      if (
+        trimToFit(original, (t) => {
+          rest[lastIdx] = withText(rest[lastIdx]!, t);
+        })
+      ) {
         return { items: rebuild(), report };
       }
     }
@@ -503,7 +546,9 @@ export function compactItemsToBudget(
     const merged = systems.map(textOf).join("\n\n");
     if (merged.length > 2_000) {
       report.truncatedBlocks += 1;
-      trimToFit(merged, (t) => { systems.splice(0, systems.length, textMessage("system", t)); });
+      trimToFit(merged, (t) => {
+        systems.splice(0, systems.length, textMessage("system", t));
+      });
     }
   }
   fits();

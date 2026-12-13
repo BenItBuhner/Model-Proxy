@@ -1,6 +1,7 @@
 import { readJsonObject } from "../read-json-object.ts";
 import { isSameOriginMutation } from "../same-origin.ts";
 import { matchesLogFilters } from "../../shared/log-filters.ts";
+import { envFlag } from "../../shared/utils.ts";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
@@ -18,7 +19,11 @@ import {
   patchProviderConfig,
   writeProviderConfig,
 } from "../../config/provider-writer.ts";
-import { listConfigEntries, replaceConfigValues } from "../../config/config-store.ts";
+import {
+  type ConfigEntryInput,
+  listConfigEntries,
+  replaceConfigValues,
+} from "../../config/config-store.ts";
 import { getWritableConfigDir } from "../../config/paths.ts";
 import {
   currentProxyStatus,
@@ -27,11 +32,7 @@ import {
   type ProxyDiscoveryReport,
 } from "../../providers/proxy-discovery.ts";
 import { exportBundle } from "../../config/bundle-exporter.ts";
-import {
-  applyBundle,
-  parseBundle,
-  previewBundle,
-} from "../../config/bundle-importer.ts";
+import { applyBundle, parseBundle, previewBundle } from "../../config/bundle-importer.ts";
 import type { ImportOptions } from "@model-proxy/contracts/schemas/config-bundle.ts";
 import { eventSink } from "../../observability/event-sink.ts";
 import { createLogger } from "../../observability/logger.ts";
@@ -64,17 +65,17 @@ import {
   type AnalyticsPricingSettings,
 } from "../../storage/pricing-store.ts";
 import type { RequestLogFilters } from "../../storage/types.ts";
-import {
-  getUserLimits,
-  setUserLimits,
-  type UserLimits,
-} from "../../storage/limit-store.ts";
+import { getUserLimits, setUserLimits, type UserLimits } from "../../storage/limit-store.ts";
 import {
   listUserEntitlements,
   setUserEntitlements,
   type EntitlementResourceType,
 } from "../../storage/policy-store.ts";
-import { activeRequestCount, activeRequestCountForUser, recentRequestLogs } from "../request-log.ts";
+import {
+  activeRequestCount,
+  activeRequestCountForUser,
+  recentRequestLogs,
+} from "../request-log.ts";
 import {
   authenticateRequest,
   isAuthConfigured,
@@ -123,7 +124,6 @@ function logsRange(query: (name: string) => string | undefined): { limit: number
   };
 }
 
-
 function logWithDerivedCosts(
   row: ReturnType<typeof recentRequestLogs>[number],
 ): ReturnType<typeof recentRequestLogs>[number] {
@@ -135,12 +135,15 @@ function logWithDerivedCosts(
   ) {
     return row;
   }
-  const costs = calculateCosts(logUsage(row), resolvePricing({
-    requestedModel: row.requestedModel,
-    resolvedProvider: row.resolvedProvider,
-    resolvedModel: row.resolvedModel,
-    apiKeyEnvVar: row.apiKeyEnvVar,
-  }));
+  const costs = calculateCosts(
+    logUsage(row),
+    resolvePricing({
+      requestedModel: row.requestedModel,
+      resolvedProvider: row.resolvedProvider,
+      resolvedModel: row.resolvedModel,
+      apiKeyEnvVar: row.apiKeyEnvVar,
+    }),
+  );
   return {
     ...row,
     userCostUsd: costs.userCostUsd,
@@ -160,8 +163,9 @@ function logsPayload({
   limit: number;
   offset: number;
 }) {
-  const filtered = recentRequestLogs(Number.MAX_SAFE_INTEGER, 0)
-    .filter((record) => matchesLogFilters(record, filters));
+  const filtered = recentRequestLogs(Number.MAX_SAFE_INTEGER, 0).filter((record) =>
+    matchesLogFilters(record, filters),
+  );
   const records = filtered.slice(offset, offset + limit).map(logWithDerivedCosts);
   return {
     count: records.length,
@@ -188,6 +192,14 @@ function logUsage(row: ReturnType<typeof recentRequestLogs>[number]): UsageSnaps
     cacheCreationTokens: row.cacheCreationTokens,
     cachedTokens: row.cachedTokens,
   };
+}
+
+function hasAdminAccess(p: ReturnType<typeof principal>): boolean {
+  if (p === undefined) return false;
+  if (p.ownerBypass && p.scopes.includes("*")) return true;
+  if (!p.isOwner && p.role !== "admin") return false;
+  if (p.authMethod !== "api-key") return true;
+  return p.scopes.includes("admin") || p.scopes.includes("*");
 }
 
 export function createAdminRoutes(): Hono {
@@ -241,7 +253,10 @@ export function createAdminRoutes(): Hono {
     const password = typeof body["password"] === "string" ? body["password"] : "";
     const inviteToken = typeof body["invite_token"] === "string" ? body["invite_token"].trim() : "";
     if (!isValidSignupInput(email, password)) {
-      return c.json({ error: "Email and password are required; password must be at least 8 characters." }, 400);
+      return c.json(
+        { error: "Email and password are required; password must be at least 8 characters." },
+        400,
+      );
     }
 
     const usingInvite = inviteToken.length > 0;
@@ -272,7 +287,8 @@ export function createAdminRoutes(): Hono {
         completionLoggingEnabled: false,
       });
       const invite = usingInvite ? consumeInvite(inviteToken, user.id, email) : undefined;
-      if (usingInvite && invite === undefined) return c.json({ error: "Invite could not be consumed." }, 409);
+      if (usingInvite && invite === undefined)
+        return c.json({ error: "Invite could not be consumed." }, 409);
       if (invite) {
         const inviteLimits = invite.limits;
         if (inviteLimits && Object.keys(inviteLimits).length > 0) {
@@ -281,7 +297,11 @@ export function createAdminRoutes(): Hono {
         const modelAccess = listModelConfigs().map((model) => model.logical_name);
         const entitlements = modelAccess.flatMap((model) => [
           { resourceType: "model" as EntitlementResourceType, resourceId: model, allowed: true },
-          { resourceType: "fusion_model" as EntitlementResourceType, resourceId: model, allowed: true },
+          {
+            resourceType: "fusion_model" as EntitlementResourceType,
+            resourceId: model,
+            allowed: true,
+          },
         ]);
         setUserEntitlements(user.id, entitlements);
       }
@@ -324,7 +344,10 @@ export function createAdminRoutes(): Hono {
 
   app.post("/v1/auth/logout", (c) => {
     revokeSessionToken(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    deleteCookie(c, SESSION_COOKIE, {
+      path: "/",
+      secure: shouldUseSecureSessionCookie(c.req.raw),
+    });
     return c.json({ success: true });
   });
 
@@ -338,57 +361,59 @@ export function createAdminRoutes(): Hono {
   });
 
   // -- Protected routes go into their own sub-Hono with gate middleware -----
-  // The middleware is scoped to admin paths only so that mounting this router
-  // at "/" does not accidentally gate the static UI or inference endpoints.
+  // Wildcards keep future endpoints protected by default. Authentication alone
+  // is sufficient for self-service routes; administration additionally requires
+  // an owner/admin role and, for API keys, an explicit administrative scope.
   const protectedApp = new Hono();
-  const gate: Parameters<Hono["use"]>[1] = async (c, next) => {
+  const authenticatedGate: Parameters<Hono["use"]>[1] = async (c, next) => {
     if (!isSameOriginMutation(c)) return c.json({ error: "Cross-origin mutation denied" }, 403);
     return requireAuth({ allowSession: true })(c, next);
   };
-  protectedApp.use("/v1/admin/logs", gate);
-  protectedApp.use("/v1/admin/analytics", gate);
-  protectedApp.use("/v1/admin/analytics/*", gate);
-  protectedApp.use("/v1/admin/storage/*", gate);
-  protectedApp.use("/v1/admin/config/*", gate);
-  protectedApp.use("/v1/admin/events/*", gate);
-  protectedApp.use("/v1/admin/proxies", gate);
-  protectedApp.use("/v1/admin/proxies/*", gate);
-  protectedApp.use("/v1/admin/users", gate);
-  protectedApp.use("/v1/admin/users/*", gate);
-  protectedApp.use("/v1/admin/invites", gate);
-  protectedApp.use("/v1/admin/invites/*", gate);
-  protectedApp.use("/v1/admin/signup-settings", gate);
-  protectedApp.use("/v1/user/*", gate);
+  const adminGate: Parameters<Hono["use"]>[1] = async (c, next) => {
+    return authenticatedGate(c, async () => {
+      if (!hasAdminAccess(principal(c))) {
+        c.res = c.json({ error: "Forbidden" }, 403);
+        return;
+      }
+      await next();
+    });
+  };
+  protectedApp.use("/v1/admin/*", adminGate);
+  protectedApp.use("/v1/user/*", authenticatedGate);
 
   protectedApp.get("/v1/admin/users", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ users: listUsers() });
   });
 
   protectedApp.get("/v1/admin/users/:userId/entitlements", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ entitlements: listUserEntitlements(c.req.param("userId")) });
   });
 
   protectedApp.put("/v1/admin/users/:userId/entitlements", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const entries = Array.isArray(body["entitlements"]) ? body["entitlements"] : [];
-    const entitlements = entries.flatMap((entry): Array<{
-      resourceType: EntitlementResourceType;
-      resourceId: string;
-      allowed?: boolean;
-    }> => {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
-      const obj = entry as Record<string, unknown>;
-      const resourceType = obj["resource_type"];
-      const resourceId = obj["resource_id"];
-      if (!isEntitlementResourceType(resourceType) || typeof resourceId !== "string") return [];
-      return [{ resourceType, resourceId, allowed: booleanField(obj["allowed"]) }];
-    });
+    const entitlements = entries.flatMap(
+      (
+        entry,
+      ): Array<{
+        resourceType: EntitlementResourceType;
+        resourceId: string;
+        allowed?: boolean;
+      }> => {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+        const obj = entry as Record<string, unknown>;
+        const resourceType = obj["resource_type"];
+        const resourceId = obj["resource_id"];
+        if (!isEntitlementResourceType(resourceType) || typeof resourceId !== "string") return [];
+        return [{ resourceType, resourceId, allowed: booleanField(obj["allowed"]) }];
+      },
+    );
     const userId = c.req.param("userId");
     const saved = setUserEntitlements(userId, entitlements);
     recordAuditEvent({
@@ -403,13 +428,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/users/:userId/limits", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ limits: getUserLimits(c.req.param("userId")) });
   });
 
   protectedApp.put("/v1/admin/users/:userId/limits", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const userId = c.req.param("userId");
     const limits = setUserLimits(userId, limitsFromBody(body));
@@ -425,13 +450,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/invites", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ invites: listInvites() });
   });
 
   protectedApp.post("/v1/admin/invites", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const expiresAt = typeof body["expires_at"] === "string" ? body["expires_at"] : undefined;
     const email = typeof body["email"] === "string" ? body["email"] : undefined;
@@ -441,9 +466,7 @@ export function createAdminRoutes(): Hono {
       createdByUserId: p.userId,
       limits: objectField(body["limits"]),
       accessProfileId:
-        typeof body["access_profile_id"] === "string"
-          ? body["access_profile_id"]
-          : undefined,
+        typeof body["access_profile_id"] === "string" ? body["access_profile_id"] : undefined,
     });
     recordAuditEvent({
       actorUserId: p.userId,
@@ -457,27 +480,27 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/signup-settings", (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     return c.json({ signup: readSignupSettings() });
   });
 
   protectedApp.put("/v1/admin/signup-settings", async (c) => {
     const p = principal(c);
-    if (p === undefined || (!p.isOwner && p.role !== "admin")) return c.json({ error: "Forbidden" }, 403);
+    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
     const body = await readJsonObject(c);
     const signup = writeSignupSettings({
-        multiUserEnabled: booleanField(body["multi_user_enabled"]),
-        openSignupEnabled: booleanField(body["open_signup_enabled"]),
-        inviteSignupEnabled: booleanField(body["invite_signup_enabled"]),
-        allowUserKeyCreation: booleanField(body["allow_user_key_creation"]),
-        allowUserCompletionLogging: booleanField(body["allow_user_completion_logging"]),
-        defaultAccessProfileId:
-          typeof body["default_access_profile_id"] === "string"
-            ? body["default_access_profile_id"]
-            : undefined,
-        defaultLimits: objectField(body["default_limits"]),
-        inviteLimits: objectField(body["invite_limits"]),
-      });
+      multiUserEnabled: booleanField(body["multi_user_enabled"]),
+      openSignupEnabled: booleanField(body["open_signup_enabled"]),
+      inviteSignupEnabled: booleanField(body["invite_signup_enabled"]),
+      allowUserKeyCreation: booleanField(body["allow_user_key_creation"]),
+      allowUserCompletionLogging: booleanField(body["allow_user_completion_logging"]),
+      defaultAccessProfileId:
+        typeof body["default_access_profile_id"] === "string"
+          ? body["default_access_profile_id"]
+          : undefined,
+      defaultLimits: objectField(body["default_limits"]),
+      inviteLimits: objectField(body["invite_limits"]),
+    });
     recordAuditEvent({
       actorUserId: p.userId,
       eventType: "signup.settings.updated",
@@ -498,14 +521,19 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/limits", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     return c.json({ limits: getUserLimits(p.userId) });
   });
 
   protectedApp.get("/v1/user/analytics", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
     await new Promise((resolve) => setTimeout(resolve, 0));
     return c.json({
       filters_applied: filters,
@@ -515,8 +543,12 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/analytics/timeseries", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
     const bucket = c.req.query("bucket") === "day" ? "day" : "hour";
     await new Promise((resolve) => setTimeout(resolve, 0));
     return c.json({
@@ -528,17 +560,25 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/user/logs", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const { limit, offset } = logsRange((name) => c.req.query(name));
-    const filters: RequestLogFilters = { ...filtersFromQuery((name) => c.req.query(name)), userId: p.userId };
-    return c.json(logsPayload({ filters, activeCount: activeRequestCountForUser(p.userId), limit, offset }));
+    const filters: RequestLogFilters = {
+      ...filtersFromQuery((name) => c.req.query(name)),
+      userId: p.userId,
+    };
+    return c.json(
+      logsPayload({ filters, activeCount: activeRequestCountForUser(p.userId), limit, offset }),
+    );
   });
 
   protectedApp.post("/v1/user/api-keys", async (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const settings = readSignupSettings();
-    if (!p.isOwner && !settings.allowUserKeyCreation) return c.json({ error: "API key creation is disabled." }, 403);
+    if (!p.isOwner && !settings.allowUserKeyCreation)
+      return c.json({ error: "API key creation is disabled." }, 403);
     const body = await readJsonObject(c);
     const label = typeof body["label"] === "string" ? body["label"] : undefined;
     return c.json({ api_key: createUserApiKey({ userId: p.userId, label }) }, 201);
@@ -546,7 +586,8 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.delete("/v1/user/api-keys/:id", (c) => {
     const p = principal(c);
-    if (p?.userId === undefined) return c.json({ error: "A persisted user account is required." }, 400);
+    if (p?.userId === undefined)
+      return c.json({ error: "A persisted user account is required." }, 400);
     const keyId = c.req.param("id");
     if (!deleteUserApiKey(p.userId, keyId)) return c.json({ error: "API key not found" }, 404);
     recordAuditEvent({
@@ -693,7 +734,6 @@ export function createAdminRoutes(): Hono {
     });
   });
 
-
   // -- Proxy discovery / status ----------------------------------------------
 
   let lastProxyDiscovery: ProxyDiscoveryReport | undefined;
@@ -710,9 +750,13 @@ export function createAdminRoutes(): Hono {
 
   protectedApp.get("/v1/admin/proxies", (c) => {
     const providersParam = c.req.query("providers");
-    const providers = providersParam !== undefined && providersParam.length > 0
-      ? providersParam.split(",").map((p) => p.trim()).filter((p) => p.length > 0)
-      : undefined;
+    const providers =
+      providersParam !== undefined && providersParam.length > 0
+        ? providersParam
+            .split(",")
+            .map((p) => p.trim())
+            .filter((p) => p.length > 0)
+        : undefined;
     return c.json({
       status: currentProxyStatus(providers),
       last_discovery: lastProxyDiscovery,
@@ -907,13 +951,18 @@ export function createAdminRoutes(): Hono {
   });
 
   protectedApp.put("/v1/admin/config/env", async (c) => {
-    const body = (await c.req.json()) as {
-      entries?: Array<{ key: string; value: string }>;
-    };
-    if (!Array.isArray(body.entries)) {
-      return c.json({ error: "Request body must contain an 'entries' array" }, 400);
+    const body = (await c.req.json()) as { entries?: unknown };
+    const entries = parseConfigEntries(body.entries);
+    if (entries === undefined) {
+      return c.json(
+        {
+          error:
+            "Request body must contain an 'entries' array of {key, value} or {key, keepFrom} objects",
+        },
+        400,
+      );
     }
-    const result = replaceConfigValues(body.entries);
+    const result = replaceConfigValues(entries);
     return c.json({
       path: getWritableConfigDir(),
       applied: result.applied,
@@ -942,10 +991,7 @@ export function createAdminRoutes(): Hono {
     try {
       body = await c.req.json();
     } catch (err) {
-      return c.json(
-        { error: `Request body must be valid JSON: ${(err as Error).message}` },
-        400,
-      );
+      return c.json({ error: `Request body must be valid JSON: ${(err as Error).message}` }, 400);
     }
 
     const envelope = (body ?? {}) as {
@@ -989,10 +1035,19 @@ function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string): vo
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
+    secure: shouldUseSecureSessionCookie(c.req.raw),
     maxAge: SESSION_MAX_AGE,
   });
 }
 
+/**
+ * Secure is inferred only from the actual request URL, never forwarded headers.
+ * TLS-terminating proxies must set MODEL_PROXY_SECURE_COOKIES=true explicitly;
+ * local HTTP deployments keep working without insecure-cookie warnings.
+ */
+export function shouldUseSecureSessionCookie(request: Request): boolean {
+  return envFlag("MODEL_PROXY_SECURE_COOKIES") ?? new URL(request.url).protocol === "https:";
+}
 
 function isValidSignupInput(email: string, password: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && password.length >= 8;
@@ -1000,7 +1055,7 @@ function isValidSignupInput(email: string, password: string): boolean {
 
 function objectField(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : undefined;
 }
 
@@ -1009,7 +1064,9 @@ function booleanField(value: unknown): boolean | undefined {
 }
 
 function isEntitlementResourceType(value: unknown): value is EntitlementResourceType {
-  return value === "model" || value === "audio_model" || value === "route" || value === "fusion_model";
+  return (
+    value === "model" || value === "audio_model" || value === "route" || value === "fusion_model"
+  );
 }
 
 function limitsFromBody(body: Record<string, unknown>): UserLimits {
@@ -1026,5 +1083,16 @@ function numberField(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-
-
+function parseConfigEntries(raw: unknown): ConfigEntryInput[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const entries: ConfigEntryInput[] = [];
+  for (const item of raw as unknown[]) {
+    if (typeof item !== "object" || item === null) return undefined;
+    const { key, value, keepFrom } = item as Record<string, unknown>;
+    if (typeof key !== "string") return undefined;
+    if (typeof keepFrom === "string") entries.push({ key, keepFrom });
+    else if (typeof value === "string") entries.push({ key, value });
+    else return undefined;
+  }
+  return entries;
+}

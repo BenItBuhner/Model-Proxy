@@ -30,18 +30,11 @@ export class NvidiaNimHttpAudioProvider implements AudioProviderAdapter {
     }
 
     const providerConfig = providerConfigLoader.loadProvider(ctx.route.provider);
-    const url = buildEndpointUrl(
-      providerConfig,
-      ctx.route.baseUrl,
-      "audio_transcriptions",
-    );
+    const url = buildEndpointUrl(providerConfig, ctx.route.baseUrl, "audio_transcriptions");
     const outbound = new FormData();
     const file = ctx.file ?? ctx.formData.get("file");
     if (file instanceof Blob) outbound.set("file", file);
-    outbound.set(
-      "language",
-      ctx.request.language ?? ctx.route.languageDefault ?? "en-US",
-    );
+    outbound.set("language", ctx.request.language ?? ctx.route.languageDefault ?? "en-US");
     if (ctx.request.prompt !== undefined) outbound.set("prompt", ctx.request.prompt);
     if (ctx.request.temperature !== undefined) {
       outbound.set("temperature", String(ctx.request.temperature));
@@ -72,9 +65,7 @@ export class NvidiaNimHttpAudioProvider implements AudioProviderAdapter {
       }
 
       return {
-        body: JSON.stringify(
-          normalizeAudioJsonResponse(normalizeNimResponse(bodyText), format),
-        ),
+        body: JSON.stringify(normalizeAudioJsonResponse(normalizeNimResponse(bodyText), format)),
         status: response.status,
         headers: new Headers({ "content-type": audioContentType(format) }),
         streaming: false,
@@ -105,4 +96,3 @@ function normalizeNimResponse(bodyText: string): Record<string, unknown> {
           : "";
   return { ...record, text };
 }
-

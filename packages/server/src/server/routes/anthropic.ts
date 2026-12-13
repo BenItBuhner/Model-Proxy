@@ -11,22 +11,11 @@ import {
   modelConfigLoader,
 } from "../../config/model-loader.ts";
 import { createLogger } from "../../observability/logger.ts";
-import {
-  emit,
-  nowIso,
-  runWithRequestContext,
-} from "../../observability/request-context.ts";
+import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
 import { StreamUsageTracker } from "../../observability/stream-usage.ts";
-import {
-  AccessDeniedError,
-  assertCanUseLogicalModel,
-} from "../../policy/access-control.ts";
-import { reserveRequest } from "../../storage/limit-store.ts";
+import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
 import { RouteExecutionError } from "../../providers/errors.ts";
-import {
-  EnforceRouter,
-  EnforceValidationError,
-} from "../../routing/enforce/index.ts";
+import { EnforceRouter, EnforceValidationError } from "../../routing/enforce/index.ts";
 import { FallbackRouter } from "../../routing/fallback.ts";
 // Fusion is an optional module: only type imports are static; the runtime
 // implementation is loaded lazily when a fusion-enabled model is requested.
@@ -41,11 +30,10 @@ import {
 import { principal, requireAuth } from "../auth.ts";
 import { formatAnthropicError } from "../error-formatters.ts";
 import {
-  estimateRequestTokens,
   recordRequestAbort,
   recordRequestFinish,
   recordRequestProgress,
-  recordRequestStart,
+  reserveAndRecordRequestStart,
 } from "../request-log.ts";
 
 const log = createLogger("routes.anthropic");
@@ -59,7 +47,6 @@ function routingErrorStatus(err: RoutingError): ContentfulStatusCode {
   if (statuses.length > 0 && statuses.every((status) => status === 504)) return 504;
   return 503;
 }
-
 
 export function createAnthropicRoutes(): Hono {
   const app = new Hono();
@@ -81,17 +68,13 @@ export function createAnthropicRoutes(): Hono {
 
     const parsed = AnthropicMessagesRequest.safeParse(body);
     if (!parsed.success) {
-      return c.json(
-        formatAnthropicError(400, `Invalid request: ${parsed.error.message}`),
-        400,
-      );
+      return c.json(formatAnthropicError(400, `Invalid request: ${parsed.error.message}`), 400);
     }
 
     const request = parsed.data;
     const requestDict: Record<string, unknown> = { ...request };
     const isStream = Boolean(requestDict["stream"]);
     const p = principal(c);
-    const estimatedPromptTokens = estimateRequestTokens(requestDict);
     try {
       assertCanUseLogicalModel(p, request.model);
     } catch (err) {
@@ -100,11 +83,6 @@ export function createAnthropicRoutes(): Hono {
       }
       throw err;
     }
-    const limitDecision = reserveRequest(p, estimatedPromptTokens ?? 0);
-    if (!limitDecision.allowed) {
-      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
-    }
-
     let modelConfig: ModelRoutingConfig;
     try {
       modelConfig = modelConfigLoader.loadConfig(request.model);
@@ -115,10 +93,7 @@ export function createAnthropicRoutes(): Hono {
         err instanceof ConfigValidationError
       ) {
         return c.json(
-          formatAnthropicError(
-            400,
-            `Model '${request.model}' not found in routing configuration.`,
-          ),
+          formatAnthropicError(400, `Model '${request.model}' not found in routing configuration.`),
           400,
         );
       }
@@ -137,7 +112,7 @@ export function createAnthropicRoutes(): Hono {
     });
     const persistCompletions = completionPersistenceForRequest(p, modelConfig.persist_completions);
 
-    recordRequestStart({
+    const limitDecision = reserveAndRecordRequestStart(p, {
       requestId,
       endpoint: "/v1/messages",
       method: "POST",
@@ -146,8 +121,6 @@ export function createAnthropicRoutes(): Hono {
       wireProtocol: "anthropic",
       isStreaming: isStream,
       enforceMode: enforceConfig.enabled,
-      promptTokens: estimatedPromptTokens,
-      promptTokensEstimated: true,
       requestBody: requestDict,
       persistCompletions,
       userId: p?.userId,
@@ -155,6 +128,9 @@ export function createAnthropicRoutes(): Hono {
       principalRole: p?.role,
       ownerBypass: p?.ownerBypass,
     });
+    if (!limitDecision.allowed) {
+      return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
+    }
 
     const signal = c.req.raw.signal;
     const recordAbort = () => {
@@ -435,10 +411,7 @@ export function createAnthropicRoutes(): Hono {
           errorType: errType,
           errorMessage: message,
         });
-        return c.json(
-          formatAnthropicError(500, `Error processing request: ${message}`),
-          500,
-        );
+        return c.json(formatAnthropicError(500, `Error processing request: ${message}`), 500);
       }
     });
   });
@@ -520,7 +493,13 @@ async function handleAnthropicFusionRequest({
         resolvedProvider: "fusion",
         resolvedModel: result.fusedByModelRouting,
       });
-      emit({ type: "request.finished", at: nowIso(), status: 200, totalMs, fusionTrace: result.fusionTrace } as any);
+      emit({
+        type: "request.finished",
+        at: nowIso(),
+        status: 200,
+        totalMs,
+        fusionTrace: result.fusionTrace as Record<string, unknown> | undefined,
+      });
       return c.json(response);
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);
@@ -535,7 +514,14 @@ async function handleAnthropicFusionRequest({
         errorType,
         responseBody: errorPayload,
       });
-      emit({ type: "request.finished", at: nowIso(), status: 500, totalMs, errorType, errorMessage: message });
+      emit({
+        type: "request.finished",
+        at: nowIso(),
+        status: 500,
+        totalMs,
+        errorType,
+        errorMessage: message,
+      });
       return c.json(errorPayload, 500);
     }
   });
@@ -564,10 +550,13 @@ function handleAnthropicFusionStream(
         }
       };
 
-      const heartbeat = setInterval(() => {
-        if (Date.now() - lastWrite < STREAM_HEARTBEAT_MS) return;
-        if (!safeEnqueue(`: keep-alive ${Date.now()}\n\n`)) clearInterval(heartbeat);
-      }, Math.max(1_000, Math.floor(STREAM_HEARTBEAT_MS / 2)));
+      const heartbeat = setInterval(
+        () => {
+          if (Date.now() - lastWrite < STREAM_HEARTBEAT_MS) return;
+          if (!safeEnqueue(`: keep-alive ${Date.now()}\n\n`)) clearInterval(heartbeat);
+        },
+        Math.max(1_000, Math.floor(STREAM_HEARTBEAT_MS / 2)),
+      );
 
       let status = 200;
       try {
@@ -577,7 +566,10 @@ function handleAnthropicFusionStream(
       } catch (err) {
         status = 500;
         const message = err instanceof Error ? err.message : String(err);
-        const payload = { type: "error", error: { type: "api_error", message: `Fusion error: ${message}` } };
+        const payload = {
+          type: "error",
+          error: { type: "api_error", message: `Fusion error: ${message}` },
+        };
         safeEnqueue(`event: error\ndata: ${JSON.stringify(payload)}\n\n`);
       } finally {
         clearInterval(heartbeat);
@@ -609,7 +601,8 @@ function handleAnthropicFusionStream(
           latencyMs: totalMs,
         });
       }
-      const fusionUsage = status === 200 ? fusionUsageFromTrace(fusionCtx.streamFusionTrace) : undefined;
+      const fusionUsage =
+        status === 200 ? fusionUsageFromTrace(fusionCtx.streamFusionTrace) : undefined;
       recordRequestFinish({
         requestId,
         responseStatus: status,
@@ -621,8 +614,6 @@ function handleAnthropicFusionStream(
               promptTokens: fusionUsage.promptTokens,
               completionTokens: fusionUsage.completionTokens,
               totalTokens: fusionUsage.totalTokens,
-              promptTokensEstimated: true,
-              completionTokensEstimated: true,
             }
           : {}),
       });
@@ -677,7 +668,9 @@ function anthropicFusionResponse(
       let input: unknown = {};
       try {
         input = JSON.parse(String(fn?.["arguments"] ?? "{}"));
-      } catch { /* leave empty input for malformed arguments */ }
+      } catch {
+        /* leave empty input for malformed arguments */
+      }
       contentBlocks.push({
         type: "tool_use",
         id: String(tc["id"] ?? `toolu-${requestId}-${i}`),

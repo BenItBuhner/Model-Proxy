@@ -217,7 +217,10 @@ export function derivePipelineState(events: RequestEvent[]): PipelineState {
       }
       case "fusion.pipeline.completed": {
         state.hasFusionEvents = true;
-        state.completed = { totalMs: event.totalMs, trace: event.trace as FusionTraceLike | undefined };
+        state.completed = {
+          totalMs: event.totalMs,
+          trace: event.trace as FusionTraceLike | undefined,
+        };
         break;
       }
       default:
@@ -251,9 +254,16 @@ export function stateFromTrace(trace: FusionTraceLike): PipelineState {
           }
         : undefined,
     phases,
-    caches: trace.cacheHit !== undefined
-      ? [{ kind: "subtask", hit: trace.cacheHit, detail: trace.cacheKey !== undefined ? `key ${trace.cacheKey}` : undefined }]
-      : [],
+    caches:
+      trace.cacheHit !== undefined
+        ? [
+            {
+              kind: "subtask",
+              hit: trace.cacheHit,
+              detail: trace.cacheKey !== undefined ? `key ${trace.cacheKey}` : undefined,
+            },
+          ]
+        : [],
     subTasks: trace.subTasks ?? [],
     subagents: (trace.subagentDetails ?? []).map((sa) => ({
       id: sa.id,

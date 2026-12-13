@@ -15,7 +15,7 @@
     "build": "bun build ./src/cli/main.ts --target=bun --outfile=../../dist/server.js",
     "eval:fusion-quality": "bun test tests/fusion-complexity-scorer.test.ts tests/fusion-quality-gauntlet.test.ts tests/fusion-quality-scorecard.test.ts tests/fusion-scorecard-benchmark.test.ts",
     "eval:fusion-scorecard": "bun run benchmarks/fusion-quality-scorecard.ts",
-    "test": "bun test",
+    "test": "bun test --preload ./tests/no-external-network.ts",
     "test:responses-sdk": "bun run scripts/responses-openai-sdk-conformance.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -32,6 +32,6 @@
     "typescript": "^5.6.3"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.4 <2"
   }
 }

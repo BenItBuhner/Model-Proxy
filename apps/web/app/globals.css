@@ -95,11 +95,7 @@ body {
 body {
   min-height: 100vh;
   background-image:
-    radial-gradient(
-      ellipse 90% 70% at 50% -10%,
-      var(--ambient-glow),
-      transparent 70%
-    ),
+    radial-gradient(ellipse 90% 70% at 50% -10%, var(--ambient-glow), transparent 70%),
     linear-gradient(var(--grid-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size:
@@ -203,4 +199,21 @@ kbd {
   background: var(--kbd-bg);
   color: rgb(var(--color-bone-500) / 1);
   border-radius: 3px;
+}
+
+/* Keep the terminal identity without forcing animation on users who opt out. */
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }

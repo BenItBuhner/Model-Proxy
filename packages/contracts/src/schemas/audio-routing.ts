@@ -1,9 +1,12 @@
 import { z } from "zod";
 
-const EnvSubstitutedUrlSchema = z.string().min(1).refine(
-  (value) => value.includes("${") || z.string().url().safeParse(value).success,
-  "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
-);
+const EnvSubstitutedUrlSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => value.includes("${") || z.string().url().safeParse(value).success,
+    "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
+  );
 
 export const AudioProviderFormatSchema = z.enum([
   "openai_audio",
@@ -59,9 +62,7 @@ export const AudioModelRoutingConfigSchema = z
 export type AudioProviderFormat = z.infer<typeof AudioProviderFormatSchema>;
 export type AudioCapabilities = z.infer<typeof AudioCapabilitiesSchema>;
 export type AudioRouteConfig = z.infer<typeof AudioRouteConfigSchema>;
-export type AudioModelRoutingConfig = z.infer<
-  typeof AudioModelRoutingConfigSchema
->;
+export type AudioModelRoutingConfig = z.infer<typeof AudioModelRoutingConfigSchema>;
 
 export interface ResolvedAudioRoute {
   sourceLogicalModel: string;
@@ -83,15 +84,10 @@ export class AudioRoutingError extends Error {
   readonly logicalModel: string;
   readonly errors: Array<Record<string, unknown>>;
 
-  constructor(
-    logicalModel: string,
-    errors: Array<Record<string, unknown>>,
-    message: string,
-  ) {
+  constructor(logicalModel: string, errors: Array<Record<string, unknown>>, message: string) {
     super(message);
     this.name = "AudioRoutingError";
     this.logicalModel = logicalModel;
     this.errors = errors;
   }
 }
-

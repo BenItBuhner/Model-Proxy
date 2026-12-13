@@ -23,7 +23,10 @@ export class ProxyClient {
   ) {}
 
   private headers(): Record<string, string> {
-    const h: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+    const h: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
     if (this.cfg.workerToken.length > 0) h["Authorization"] = `Bearer ${this.cfg.workerToken}`;
     return h;
   }
@@ -83,9 +86,10 @@ export class ProxyClient {
       return { cancelledJobIds: [] };
     }
     const data = (await res.json().catch(() => undefined)) as
-      | { cancelled_job_ids?: string[] }
-      | undefined;
-    return { cancelledJobIds: Array.isArray(data?.cancelled_job_ids) ? data.cancelled_job_ids : [] };
+      { cancelled_job_ids?: string[] } | undefined;
+    return {
+      cancelledJobIds: Array.isArray(data?.cancelled_job_ids) ? data.cancelled_job_ids : [],
+    };
   }
 
   /** Publish sandbox credentials (kept in memory server-side; never logged). */

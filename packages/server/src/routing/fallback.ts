@@ -1,22 +1,25 @@
 import { sleep } from "../shared/utils.ts";
+import { providerRegistry } from "../providers/registry.ts";
+import {
+  closeRouteBreaker,
+  ROUTE_BREAKER_GONE_SECONDS,
+  ROUTE_BREAKER_TIMEOUT_SECONDS,
+  routeBreakerOpenReason,
+  tripRouteBreaker,
+} from "./route-breaker.ts";
 import type {
   HedgedRoutingConfig,
   ModelRoutingConfig,
   ResolvedRoute,
   RouteConfig,
 } from "@model-proxy/contracts/schemas/index.ts";
-import {
-  Attempt,
-  RoutingError,
-} from "@model-proxy/contracts/schemas/routing.ts";
+import { Attempt, RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
 import { modelConfigLoader } from "../config/model-loader.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { createLogger } from "../observability/logger.ts";
 import { currentRequestId, emit, nowIso } from "../observability/request-context.ts";
 import { canUseLogicalModel, canUseRouteConfig } from "../policy/access-control.ts";
-import {
-  KeyCycleTracker,
-} from "../providers/api-key-manager.ts";
+import { KeyCycleTracker } from "../providers/api-key-manager.ts";
 import {
   ProxyCycleTracker,
   providerHasEgressProxies,
@@ -29,10 +32,7 @@ import type { Principal } from "../storage/identity-store.ts";
 import { getProviderConfigContextWindow } from "./context-window.ts";
 import { describeRequestImages, resolveVisionModel } from "./image-describer.ts";
 import { execute, executeStream } from "./executor.ts";
-import {
-  analyzeRequestForRouting,
-  type RoutingRequestAnalysis,
-} from "./request-analysis.ts";
+import { analyzeRequestForRouting, type RoutingRequestAnalysis } from "./request-analysis.ts";
 import {
   fixMissingToolResponsesOpenAI,
   fixMissingToolResultsAnthropic,
@@ -42,10 +42,13 @@ import {
   extractStatusCode,
   formatErrorForLog,
   isAbortLikeError,
+  isContextLengthError,
   isFallbackWorthy,
+  isProviderTimeout,
   resolveErrorAction,
   shouldCooldownProxyForError,
 } from "./error-classification.ts";
+import { streamErrorFromChunk } from "../providers/stream-error.ts";
 import {
   isMeaningfulStreamChunk,
   requireMeaningfulStream,
@@ -104,12 +107,49 @@ interface HedgedRouteTuple extends RouteTuple {
   routeIndex: number;
 }
 
-type RouteSkipReason = "multimodal_unsupported" | "context_window_exceeded";
+// No pre-flight context-size gate: requests always go to the route and a real
+// upstream context-length error triggers fallback (see isContextLengthError).
+type RouteSkipReason = "multimodal_unsupported";
+
+/** Snapshot of the planned route for one request (used for response headers). */
+export interface ContextRoutingPlan {
+  /** Routes skipped because the request carries images and the route is text-only. */
+  multimodalSkipped: Array<{ provider: string; model: string; sourceModel: string }>;
+  /** First route that will be tried (undefined when none can take the request). */
+  plannedRoute:
+    | { provider: string; model: string; sourceModel: string; contextWindow: number | undefined }
+    | undefined;
+}
+
+function isPaidRoute(routeConfig: RouteConfig): boolean {
+  const cost = (routeConfig as { pricing?: { user_cost?: Record<string, unknown> } }).pricing
+    ?.user_cost;
+  if (cost === undefined) return false;
+  const inp = typeof cost["input_per_1m"] === "number" ? (cost["input_per_1m"] as number) : 0;
+  const out = typeof cost["output_per_1m"] === "number" ? (cost["output_per_1m"] as number) : 0;
+  return inp > 0 || out > 0;
+}
+
+function sawContextLengthError(errors: Array<Record<string, unknown>>): boolean {
+  return errors.some((e) => e["error_code"] === "context_length_exceeded");
+}
+
+function paidContextExclusion(attempt: number, routeConfig: RouteConfig): Record<string, unknown> {
+  return {
+    attempt,
+    provider: routeConfig.provider,
+    model: routeConfig.model,
+    error:
+      "paid_route_excluded: an upstream reported the request exceeds its context window; " +
+      "paid routes are never used as a context fallback. Shorten or compact the conversation.",
+    error_type: "invalid_request_error",
+    status_code: 400,
+    error_code: "context_length_exceeded",
+  };
+}
 
 interface RouteSkip extends RouteTuple {
   reason: RouteSkipReason;
-  estimatedPromptTokens?: number;
-  contextWindow?: number;
 }
 
 interface HedgedResolvedCandidate {
@@ -169,7 +209,6 @@ interface FallbackRouterOptions {
   principal?: Principal;
 }
 
-
 function emitHedgeCancelled(
   candidate: HedgedResolvedCandidate,
   reason: "winner_selected" | "client_abort" | "not_started",
@@ -184,10 +223,7 @@ function emitHedgeCancelled(
   });
 }
 
-function emitHedgeFailed(
-  candidate: HedgedResolvedCandidate,
-  error: unknown,
-): void {
+function emitHedgeFailed(candidate: HedgedResolvedCandidate, error: unknown): void {
   emit({
     type: "route.hedge.candidate_failed",
     at: nowIso(),
@@ -231,6 +267,85 @@ export interface CallWithFallbackArgs {
   extraHeaders?: Record<string, string>;
   /** Internal: skip the image-description fallback (vision description calls). */
   skipImageDescription?: boolean;
+  /**
+   * Called when a route actually starts serving the response (first streamed
+   * chunk, or a successful non-stream result). Lets callers report the
+   * upstream that really answered instead of the planned primary route.
+   */
+  onRouteSelected?: (served: ServedRouteInfo) => void;
+}
+
+/** The upstream route that actually served a request. */
+export interface ServedRouteInfo {
+  sourceModel: string;
+  provider: string;
+  model: string;
+  isFallback: boolean;
+  contextWindow?: number;
+}
+
+interface RateLimitRetryState {
+  retries: number;
+  startMs: number;
+}
+
+/** Sleep-and-retry decision for upstream 429s on routes with `rate_limit_retry`. */
+async function waitForRateLimitRetry(
+  routeConfig: RouteConfig,
+  err: unknown,
+  st: RateLimitRetryState,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const cfg = (
+    routeConfig as {
+      rate_limit_retry?: {
+        max_retries?: number;
+        base_delay_seconds?: number;
+        max_delay_seconds?: number;
+        max_total_seconds?: number;
+      };
+    }
+  ).rate_limit_retry;
+  if (cfg === undefined) return false;
+  if (extractStatusCode(err) !== 429) return false;
+  if (signal?.aborted === true) return false;
+  const maxRetries = cfg.max_retries ?? 4;
+  if (st.retries >= maxRetries) return false;
+  const baseMs = (cfg.base_delay_seconds ?? 2) * 1000;
+  const capMs = (cfg.max_delay_seconds ?? 20) * 1000;
+  const budgetMs = (cfg.max_total_seconds ?? 50) * 1000;
+  const inner = (err as { originalError?: unknown }).originalError ?? err;
+  const retryAfter =
+    inner instanceof ProviderAPIError
+      ? resolveRetryAfterSeconds(inner, routeConfig.provider)
+      : undefined;
+  const backoffMs = Math.min(capMs, baseMs * 2 ** st.retries) + Math.floor(Math.random() * 250);
+  const delayMs = retryAfter !== undefined ? Math.max(retryAfter * 1000, 250) : backoffMs;
+  const elapsedMs = Date.now() - st.startMs;
+  if (elapsedMs + delayMs > budgetMs) {
+    log.warn("429 retry budget exhausted", {
+      provider: routeConfig.provider,
+      model: routeConfig.model,
+      retries: st.retries,
+      elapsedMs,
+    });
+    return false;
+  }
+  st.retries += 1;
+  log.warn("upstream 429; retrying with backoff", {
+    provider: routeConfig.provider,
+    model: routeConfig.model,
+    retry: st.retries,
+    maxRetries,
+    delayMs,
+    ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
+  });
+  try {
+    await sleep(delayMs, signal);
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 export class FallbackRouter {
@@ -311,32 +426,10 @@ export class FallbackRouter {
     tuple: RouteTuple,
     analysis: RoutingRequestAnalysis,
   ): RouteSkip | undefined {
-    const modelConfig = this.getModelConfig(tuple.sourceModel);
-    const contextWindow = this.declaredContextWindow(tuple.routeConfig, modelConfig);
-    if (
-      analysis.hasMultimodalContent &&
-      tuple.routeConfig.capabilities?.multimodal === false
-    ) {
-      return {
-        ...tuple,
-        reason: "multimodal_unsupported",
-        ...(analysis.estimatedPromptTokens !== undefined
-          ? { estimatedPromptTokens: analysis.estimatedPromptTokens }
-          : {}),
-        ...(contextWindow !== undefined ? { contextWindow } : {}),
-      };
-    }
-    if (
-      analysis.estimatedPromptTokens !== undefined &&
-      contextWindow !== undefined &&
-      analysis.estimatedPromptTokens > contextWindow
-    ) {
-      return {
-        ...tuple,
-        reason: "context_window_exceeded",
-        estimatedPromptTokens: analysis.estimatedPromptTokens,
-        contextWindow,
-      };
+    // Image-bearing requests never go to routes declared text-only
+    // (`capabilities.multimodal: false`, e.g. NVIDIA z-ai/glm-5.3).
+    if (analysis.hasMultimodalContent && tuple.routeConfig.capabilities?.multimodal === false) {
+      return { ...tuple, reason: "multimodal_unsupported" };
     }
     return undefined;
   }
@@ -348,10 +441,6 @@ export class FallbackRouter {
       model: routeConfig.model,
       reason: skip.reason,
       sourceLogicalModel: skip.sourceModel,
-      ...(skip.estimatedPromptTokens !== undefined
-        ? { estimatedPromptTokens: skip.estimatedPromptTokens }
-        : {}),
-      ...(skip.contextWindow !== undefined ? { contextWindow: skip.contextWindow } : {}),
     });
     emit({
       type: "route.skipped",
@@ -361,10 +450,6 @@ export class FallbackRouter {
       reason: skip.reason,
       sourceLogicalModel: skip.sourceModel,
       isFallback: skip.isFallback,
-      ...(skip.estimatedPromptTokens !== undefined
-        ? { estimatedPromptTokens: skip.estimatedPromptTokens }
-        : {}),
-      ...(skip.contextWindow !== undefined ? { contextWindow: skip.contextWindow } : {}),
     });
   }
 
@@ -387,16 +472,96 @@ export class FallbackRouter {
     return { eligible, skipped };
   }
 
+  /**
+   * Explain how the context-window filter will route this request without
+   * executing anything. Used to expose the decision in response headers.
+   */
+  planContextRouting(
+    logicalModel: string,
+    requestData: Record<string, unknown>,
+    principal: Principal | undefined = this.principal,
+  ): ContextRoutingPlan {
+    const analysis = analyzeRequestForRouting(requestData);
+    let tuples: RouteTuple[] = [];
+    try {
+      tuples = this.collectRouteConfigs(logicalModel, principal);
+    } catch {
+      tuples = [];
+    }
+    const { eligible, skipped } = this.eligibleRouteTuples(tuples, analysis, { emitSkips: false });
+    const first = eligible[0];
+    return {
+      multimodalSkipped: skipped.map((sk) => ({
+        provider: sk.routeConfig.provider,
+        model: sk.routeConfig.model,
+        sourceModel: sk.sourceModel,
+      })),
+      plannedRoute:
+        first === undefined
+          ? undefined
+          : {
+              provider: first.routeConfig.provider,
+              model: first.routeConfig.model,
+              sourceModel: first.sourceModel,
+              contextWindow: this.declaredContextWindow(
+                first.routeConfig,
+                this.getModelConfig(first.sourceModel),
+              ),
+            },
+    };
+  }
+
+  /** Clear client error when nothing can take the request (400 when only text-only routes remain for an image request). */
+  private noEligibleRoutesError(
+    logicalModel: string,
+    skipped: RouteSkip[],
+    hedged: boolean,
+  ): RoutingError {
+    if (skipped.length > 0 && skipped.every((sk) => sk.reason === "multimodal_unsupported")) {
+      const tried = skipped
+        .map((sk) => `${sk.routeConfig.provider}/${sk.routeConfig.model}`)
+        .join(", ");
+      const message =
+        `Model '${logicalModel}' cannot accept image input: every configured route is text-only ` +
+        `(${tried}). Remove the image content or use a vision-capable model.`;
+      return new RoutingError(
+        logicalModel,
+        [],
+        [
+          {
+            error: message,
+            error_type: "invalid_request_error",
+            status_code: 400,
+            error_code: "image_input_unsupported",
+          },
+        ],
+        message,
+      );
+    }
+    const skippedErrors = this.skippedRouteErrors(skipped);
+    return new RoutingError(
+      logicalModel,
+      [],
+      skippedErrors.length > 0
+        ? skippedErrors
+        : [
+            {
+              error: hedged ? "No hedged routes available" : "No routes available",
+              error_type: "NoRoutesError",
+            },
+          ],
+      skippedErrors.length > 0
+        ? `No eligible ${hedged ? "hedged " : ""}routes available for logical model '${logicalModel}'`
+        : `No ${hedged ? "hedged " : ""}routes available for logical model '${logicalModel}'`,
+    );
+  }
+
   private skippedRouteErrors(skipped: RouteSkip[]): Array<Record<string, unknown>> {
     return skipped.map((skip) => ({
       provider: skip.routeConfig.provider,
       model: skip.routeConfig.model,
       error: skip.reason,
       error_type: "RouteEligibilityError",
-      ...(skip.estimatedPromptTokens !== undefined
-        ? { estimated_prompt_tokens: skip.estimatedPromptTokens }
-        : {}),
-      ...(skip.contextWindow !== undefined ? { context_window: skip.contextWindow } : {}),
     }));
   }
 
@@ -414,8 +579,7 @@ export class FallbackRouter {
       providerCooldown = undefined;
     }
 
-    const routeCooldown =
-      routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds;
+    const routeCooldown = routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds;
 
     const options: ConstructorParameters<typeof KeyCycleTracker>[0] = {
       provider: routeConfig.provider,
@@ -466,8 +630,7 @@ export class FallbackRouter {
       extraHeaders?: Record<string, string>;
     } = {},
   ): ResolvedRoute {
-    const wireProtocol =
-      routeConfig.wire_protocol ?? getProviderWireProtocol(routeConfig.provider);
+    const wireProtocol = routeConfig.wire_protocol ?? getProviderWireProtocol(routeConfig.provider);
     const route: ResolvedRoute = {
       sourceLogicalModel,
       wireProtocol,
@@ -476,16 +639,17 @@ export class FallbackRouter {
       baseUrl: routeConfig.base_url,
       apiKey,
       apiKeyEnvVar,
-      timeoutSeconds:
-        routeConfig.timeout_seconds ?? modelConfig.timeout_seconds ?? 60,
-      cooldownSeconds:
-        routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds ?? 180,
+      timeoutSeconds: routeConfig.timeout_seconds ?? modelConfig.timeout_seconds ?? 60,
+      cooldownSeconds: routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds ?? 180,
     };
     if (options.egressProxyUrl !== undefined) route.egressProxyUrl = options.egressProxyUrl;
     if (options.egressProxyEnvVar !== undefined) {
       route.egressProxyEnvVar = options.egressProxyEnvVar;
     }
     if (options.extraHeaders !== undefined) route.extraHeaders = options.extraHeaders;
+    if (routeConfig.nonstream_timeout_seconds !== undefined) {
+      route.nonstreamTimeoutSeconds = routeConfig.nonstream_timeout_seconds;
+    }
     if (routeConfig.openai_body_defaults !== undefined) {
       route.openaiBodyDefaults = routeConfig.openai_body_defaults;
     }
@@ -530,11 +694,69 @@ export class FallbackRouter {
    * errors" wrapper (the silent-empty symptom after a Prism usage-limit cools
    * the only key).
    */
+  private notifyRouteSelected(
+    args: CallWithFallbackArgs,
+    route: ResolvedRoute,
+    routeConfig: RouteConfig,
+    isFallback: boolean,
+  ): void {
+    const cb = args.onRouteSelected;
+    if (cb === undefined) return;
+    let contextWindow: number | undefined = routeConfig.context_window;
+    if (contextWindow === undefined) {
+      try {
+        contextWindow = this.getModelConfig(route.sourceLogicalModel).context_window;
+      } catch {
+        contextWindow = undefined;
+      }
+    }
+    try {
+      cb({
+        sourceModel: route.sourceLogicalModel,
+        provider: route.provider,
+        model: route.model,
+        isFallback,
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+      });
+    } catch (err) {
+      log.warn("onRouteSelected callback failed", { err: String(err) });
+    }
+  }
+
+  /** Drop routes whose `require_client_user_agent` does not match the inbound client. */
+  private filterClientGatedRoutes<T extends { routeConfig: RouteConfig }>(
+    tuples: T[],
+    extraHeaders: Record<string, string> | undefined,
+  ): T[] {
+    const ua = extraHeaders?.["User-Agent"] ?? extraHeaders?.["user-agent"] ?? "";
+    return tuples.filter((t) => {
+      const pattern = t.routeConfig.require_client_user_agent;
+      if (pattern === undefined) return true;
+      let ok = false;
+      try {
+        ok = new RegExp(pattern, "i").test(ua);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        log.info("skipping route (client gate)", {
+          provider: t.routeConfig.provider,
+          model: t.routeConfig.model,
+          requires: pattern,
+        });
+      }
+      return ok;
+    });
+  }
+
   private routeSkipReason(
     routeConfig: RouteConfig,
     tracker: KeyCycleTracker,
     proxyTracker: ProxyCycleTracker | undefined,
   ): string | undefined {
+    if (providerRegistry.isDisabledLegacyProvider(routeConfig.provider)) {
+      return `Provider '${routeConfig.provider}' uses a legacy subscription/browser transport, which is disabled (MODEL_PROXY_LEGACY_PROVIDERS=off).`;
+    }
     if (
       routeConfig.api_key_env === undefined &&
       routeConfig.auth_mode !== "public" &&
@@ -546,7 +768,11 @@ export class FallbackRouter {
       });
       return `All ${tracker.totalKeys} API key(s) for provider '${routeConfig.provider}' are in cooldown (recent failure/rate-limit); retry after the cooldown elapses.`;
     }
-    if (proxyTracker !== undefined && proxyTracker.totalProxies > 0 && proxyTracker.allProxiesInCooldown()) {
+    if (
+      proxyTracker !== undefined &&
+      proxyTracker.totalProxies > 0 &&
+      proxyTracker.allProxiesInCooldown()
+    ) {
       log.info("skipping provider (all egress proxies in cooldown)", {
         provider: routeConfig.provider,
         total: proxyTracker.totalProxies,
@@ -586,9 +812,7 @@ export class FallbackRouter {
 
   private resolveHedgedConcurrency(config: HedgedRoutingConfig): number {
     const jitter =
-      config.max_parallel_jitter > 0
-        ? this.randomInt(0, config.max_parallel_jitter)
-        : 0;
+      config.max_parallel_jitter > 0 ? this.randomInt(0, config.max_parallel_jitter) : 0;
     const maxWithJitter = Math.min(30, config.max_parallel + jitter);
     const upper = Math.max(config.min_parallel, maxWithJitter);
     return this.randomInt(config.min_parallel, upper);
@@ -620,19 +844,11 @@ export class FallbackRouter {
     const candidates: HedgedResolvedCandidate[] = [];
     let attemptNumber = 1;
     const collectionLimit = Math.max(limit * 4, limit + 4);
-    const perRouteLimit = Math.max(
-      1,
-      Math.ceil(collectionLimit / Math.max(1, routeTuples.length)),
-    );
+    const perRouteLimit = Math.max(1, Math.ceil(collectionLimit / Math.max(1, routeTuples.length)));
 
     for (const { routeConfig, isFallback, sourceModel, routeIndex } of routeTuples) {
       const modelConfig = this.getModelConfig(sourceModel);
-      const tracker = this.createTrackerForRoute(
-        routeConfig,
-        modelConfig,
-        maxKeyCycles,
-        principal,
-      );
+      const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, principal);
       const proxyProbe = this.createProxyTrackerForRoute(routeConfig, 1);
       if (this.shouldSkipRoute(routeConfig, tracker, proxyProbe)) continue;
 
@@ -801,10 +1017,7 @@ export class FallbackRouter {
 
   private hedgedLaunchDelay(index: number, config: HedgedRoutingConfig): number {
     if (index === 0) return 0;
-    const jitter =
-      config.stagger_jitter_ms > 0
-        ? this.randomInt(0, config.stagger_jitter_ms)
-        : 0;
+    const jitter = config.stagger_jitter_ms > 0 ? this.randomInt(0, config.stagger_jitter_ms) : 0;
     return index * (config.stagger_ms + jitter);
   }
 
@@ -919,8 +1132,16 @@ export class FallbackRouter {
     args: CallWithFallbackArgs,
     config: HedgedRoutingConfig,
   ): Promise<Record<string, unknown>> {
-    const { logicalModel, requestData, targetProtocol, maxKeyCycles, signal, validateResponse, extraHeaders, principal } =
-      args;
+    const {
+      logicalModel,
+      requestData,
+      targetProtocol,
+      maxKeyCycles,
+      signal,
+      validateResponse,
+      extraHeaders,
+      principal,
+    } = args;
     const maxParallel = this.resolveHedgedConcurrency(config);
     const resolvedPrincipal = principal ?? this.principal;
     const analysis = analyzeRequestForRouting(requestData);
@@ -942,17 +1163,7 @@ export class FallbackRouter {
     const { candidates, skipped } = collection;
 
     if (candidates.length === 0) {
-      const skippedErrors = this.skippedRouteErrors(skipped);
-      throw new RoutingError(
-        logicalModel,
-        [],
-        skippedErrors.length > 0
-          ? skippedErrors
-          : [{ error: "No hedged routes available", error_type: "NoRoutesError" }],
-        skippedErrors.length > 0
-          ? `No eligible hedged routes available for logical model '${logicalModel}'`
-          : `No hedged routes available for logical model '${logicalModel}'`,
-      );
+      throw this.noEligibleRoutesError(logicalModel, skipped, true);
     }
 
     emit({
@@ -1037,6 +1248,12 @@ export class FallbackRouter {
           model: outcome.candidate.route.model,
           latencyMs: outcome.latencyMs,
         });
+        this.notifyRouteSelected(
+          args,
+          outcome.candidate.route,
+          outcome.candidate.routeConfig,
+          outcome.candidate.attempt.isFallbackRoute,
+        );
         return outcome.result;
       }
 
@@ -1153,6 +1370,10 @@ export class FallbackRouter {
         if (shared.winner !== undefined) {
           continue;
         }
+        // Pre-winner error frame inside a 200 stream: fail this candidate so
+        // the hedge keeps racing / falls back instead of crowning an error.
+        const inStreamError = streamErrorFromChunk(chunk, streamState.candidate.route.provider);
+        if (inStreamError !== undefined) throw inStreamError;
         streamState.buffer.push(chunk);
         streamState.bufferedBytes += chunk.length;
         if (streamState.bufferedBytes > HEDGE_BUFFER_MAX_BYTES) {
@@ -1204,8 +1425,15 @@ export class FallbackRouter {
     args: CallWithFallbackArgs,
     config: HedgedRoutingConfig,
   ): AsyncGenerator<string, void, unknown> {
-    const { logicalModel, requestData, targetProtocol, maxKeyCycles, signal, extraHeaders, principal } =
-      args;
+    const {
+      logicalModel,
+      requestData,
+      targetProtocol,
+      maxKeyCycles,
+      signal,
+      extraHeaders,
+      principal,
+    } = args;
     const maxParallel = this.resolveHedgedConcurrency(config);
     const resolvedPrincipal = principal ?? this.principal;
     const analysis = analyzeRequestForRouting(requestData);
@@ -1227,17 +1455,7 @@ export class FallbackRouter {
     const { candidates, skipped } = collection;
 
     if (candidates.length === 0) {
-      const skippedErrors = this.skippedRouteErrors(skipped);
-      throw new RoutingError(
-        logicalModel,
-        [],
-        skippedErrors.length > 0
-          ? skippedErrors
-          : [{ error: "No hedged routes available", error_type: "NoRoutesError" }],
-        skippedErrors.length > 0
-          ? `No eligible hedged routes available for logical model '${logicalModel}'`
-          : `No hedged routes available for logical model '${logicalModel}'`,
-      );
+      throw this.noEligibleRoutesError(logicalModel, skipped, true);
     }
 
     emit({
@@ -1364,6 +1582,12 @@ export class FallbackRouter {
           model: event.state.candidate.route.model,
           latencyMs: event.latencyMs,
         });
+        this.notifyRouteSelected(
+          args,
+          event.state.candidate.route,
+          event.state.candidate.routeConfig,
+          event.state.candidate.attempt.isFallbackRoute,
+        );
         while (event.state.emittedCount < event.state.buffer.length) {
           const chunk = event.state.buffer[event.state.emittedCount]!;
           event.state.emittedCount += 1;
@@ -1444,6 +1668,61 @@ export class FallbackRouter {
     return cancelled;
   }
 
+  /**
+   * Open the short-lived route circuit when a route is clearly unusable right
+   * now: the upstream says the model is gone (410, or 404 from every key /
+   * a route-level 404), or a streaming attempt hit the first-byte timeout.
+   * Non-streaming timeouts only count when the route sets an explicit
+   * `nonstream_timeout_seconds` (otherwise the timeout may be a long answer).
+   */
+  private maybeTripRouteBreaker(
+    err: unknown,
+    route: ResolvedRoute,
+    errStatus: number | undefined,
+    action: string,
+    tracker: KeyCycleTracker,
+    errors: Array<Record<string, unknown>>,
+    streaming: boolean,
+  ): void {
+    if (errStatus === 410) {
+      tripRouteBreaker(
+        route.provider,
+        route.model,
+        "upstream 410 (model gone)",
+        ROUTE_BREAKER_GONE_SECONDS,
+      );
+      return;
+    }
+    if (errStatus === 404) {
+      const prior = errors.filter(
+        (e) =>
+          e["provider"] === route.provider &&
+          e["model"] === route.model &&
+          e["status_code"] === 404,
+      ).length;
+      if (
+        action === "fallback_no_cooldown" ||
+        prior + 1 >= Math.max(1, Math.min(tracker.totalKeys, 3))
+      ) {
+        tripRouteBreaker(
+          route.provider,
+          route.model,
+          "upstream 404 (model not found)",
+          ROUTE_BREAKER_GONE_SECONDS,
+        );
+      }
+      return;
+    }
+    if (isProviderTimeout(err) && (streaming || route.nonstreamTimeoutSeconds !== undefined)) {
+      tripRouteBreaker(
+        route.provider,
+        route.model,
+        `no response within ${streaming ? route.timeoutSeconds : route.nonstreamTimeoutSeconds}s`,
+        ROUTE_BREAKER_TIMEOUT_SECONDS,
+      );
+    }
+  }
+
   private handleAttemptError(
     err: unknown,
     route: ResolvedRoute,
@@ -1453,24 +1732,32 @@ export class FallbackRouter {
     attemptNumber: number,
     _isFallback: boolean,
     errors: Array<Record<string, unknown>>,
+    streaming = false,
   ): "continue_proxy" | "continue_key" | "continue_route" | "throw" {
     const actionInfo = resolveErrorAction(route.provider, err);
     const action = actionInfo.action;
     const errStatus = extractStatusCode(err);
+    this.maybeTripRouteBreaker(err, route, errStatus, action, tracker, errors, streaming);
     const errMessage = err instanceof Error ? err.message : String(err);
     const errType = err instanceof Error ? err.name : "Unknown";
     // Preserve the provider's machine-readable code (e.g. Prism
     // `prism_session_expired`) so a single-route failure can surface a
     // specific, actionable client error instead of a generic wrapper.
-    const errCode = extractErrorCode(err);
+    const contextOverflow = isContextLengthError(err);
+    const errCode = contextOverflow ? "context_length_exceeded" : extractErrorCode(err);
     const errorInfo = {
       attempt: attemptNumber,
       provider: route.provider,
       model: route.model,
       error: errMessage,
-      error_type: errType,
-      ...(errStatus !== undefined ? { status_code: errStatus } : {}),
+      error_type: contextOverflow ? "invalid_request_error" : errType,
+      ...(contextOverflow
+        ? { status_code: 400 }
+        : errStatus !== undefined
+          ? { status_code: errStatus }
+          : {}),
       ...(errCode !== undefined ? { error_code: errCode } : {}),
+      ...(errStatus === 429 ? retryAfterField(err) : {}),
     };
 
     if (action === "fallback_no_cooldown") {
@@ -1492,9 +1779,11 @@ export class FallbackRouter {
       return "continue_route";
     }
 
-    if (route.egressProxyUrl !== undefined && proxyTracker !== undefined && (
-      errStatus === 429 || shouldCooldownProxyForError(err)
-    )) {
+    if (
+      route.egressProxyUrl !== undefined &&
+      proxyTracker !== undefined &&
+      (errStatus === 429 || shouldCooldownProxyForError(err))
+    ) {
       const cooldown = resolveRetryAfterSeconds(err, route.provider);
       proxyTracker.markFailed(route.egressProxyUrl, {
         ...(cooldown !== undefined ? { cooldownSeconds: cooldown } : {}),
@@ -1555,10 +1844,7 @@ export class FallbackRouter {
       // 4xx client errors (except 429) are not fixed by rotating egress
       // proxies — doing so hung OpenCode FreeTierError 403s for ~90s on dead
       // proxies. Only rotate proxies for transport/5xx and rate-limit cases.
-      const proxyRotatable =
-        errStatus === undefined ||
-        errStatus === 429 ||
-        errStatus >= 500;
+      const proxyRotatable = errStatus === undefined || errStatus === 429 || errStatus >= 500;
       if (
         proxyRotatable &&
         proxyTracker !== undefined &&
@@ -1603,12 +1889,16 @@ export class FallbackRouter {
     if (!analysis.hasMultimodalContent) return args;
     const routeTuples = this.collectRouteConfigs(args.logicalModel, principal);
     if (routeTuples.length === 0) return args;
-    const { eligible, skipped } = this.eligibleRouteTuples(routeTuples, analysis, { emitSkips: false });
+    const { eligible, skipped } = this.eligibleRouteTuples(routeTuples, analysis, {
+      emitSkips: false,
+    });
     if (eligible.length > 0) return args;
     if (!skipped.some((skip) => skip.reason === "multimodal_unsupported")) return args;
     const visionModel = resolveVisionModel(principal, new Set([args.logicalModel]));
     if (visionModel === undefined) {
-      log.info("no vision-capable model available to describe images", { logicalModel: args.logicalModel });
+      log.info("no vision-capable model available to describe images", {
+        logicalModel: args.logicalModel,
+      });
       return args;
     }
     try {
@@ -1654,13 +1944,24 @@ export class FallbackRouter {
 
   async callWithFallback(args: CallWithFallbackArgs): Promise<Record<string, unknown>> {
     args = await this.withImageDescriptions(args);
-    const { logicalModel, requestData, targetProtocol, maxKeyCycles, signal, validateResponse, extraHeaders, principal } =
-      args;
+    const {
+      logicalModel,
+      requestData,
+      targetProtocol,
+      maxKeyCycles,
+      signal,
+      validateResponse,
+      extraHeaders,
+      principal,
+    } = args;
     const hedgedConfig = this.hedgedConfigFor(logicalModel);
     if (hedgedConfig !== undefined) {
       return this.callWithHedgedRouting(args, hedgedConfig);
     }
-    const collectedRouteTuples = this.collectRouteConfigs(logicalModel, principal ?? this.principal);
+    const collectedRouteTuples = this.filterClientGatedRoutes(
+      this.collectRouteConfigs(logicalModel, principal ?? this.principal),
+      extraHeaders,
+    );
     if (collectedRouteTuples.length === 0) {
       throw new RoutingError(
         logicalModel,
@@ -1675,19 +1976,25 @@ export class FallbackRouter {
       analysis,
     );
     if (routeTuples.length === 0) {
-      throw new RoutingError(
-        logicalModel,
-        [],
-        this.skippedRouteErrors(skipped),
-        `No eligible routes available for logical model '${logicalModel}'`,
-      );
+      throw this.noEligibleRoutesError(logicalModel, skipped, false);
     }
 
     const allAttempts: Attempt[] = [];
     const errors: Array<Record<string, unknown>> = [];
     let attemptNumber = 1;
 
+    // Circuit breaker only filters when at least one candidate is still closed;
+    // if every route is open, try them all rather than failing instantly.
+    const breakerActive = routeTuples.some(
+      (t) => routeBreakerOpenReason(t.routeConfig.provider, t.routeConfig.model) === undefined,
+    );
     outer: for (const { routeConfig, isFallback, sourceModel } of routeTuples) {
+      if (isPaidRoute(routeConfig) && sawContextLengthError(errors)) {
+        // A real upstream context-length error never escalates to a paid route.
+        errors.push(paidContextExclusion(attemptNumber, routeConfig));
+        continue;
+      }
+      const rlState: RateLimitRetryState = { retries: 0, startMs: Date.now() };
       const modelConfig = this.getModelConfig(sourceModel);
       const tracker = this.createTrackerForRoute(
         routeConfig,
@@ -1697,6 +2004,24 @@ export class FallbackRouter {
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
+      const breakerReason = breakerActive
+        ? routeBreakerOpenReason(routeConfig.provider, routeConfig.model)
+        : undefined;
+      if (breakerReason !== undefined) {
+        log.info("skipping route (circuit open)", {
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+        });
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: breakerReason,
+          error_type: "RouteCircuitOpen",
+          status_code: 503,
+        });
+        continue;
+      }
       const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
       if (skipReason !== undefined) {
         // Record WHY the only/first route was skipped so a fully-cooled route
@@ -1726,9 +2051,7 @@ export class FallbackRouter {
 
         let directAttemptDone = false;
         proxyLoop: while (true) {
-          let proxyEntry:
-            | { url: string; envVar: string }
-            | undefined;
+          let proxyEntry: { url: string; envVar: string } | undefined;
           if (proxyTracker !== undefined && proxyTracker.totalProxies > 0) {
             proxyEntry = proxyTracker.getNextProxy();
             if (proxyEntry === undefined) break;
@@ -1796,6 +2119,8 @@ export class FallbackRouter {
               ...(validateResponse !== undefined ? { validateResponse } : {}),
               ...(signal !== undefined ? { signal } : {}),
             });
+            closeRouteBreaker(route.provider, route.model);
+            this.notifyRouteSelected(args, route, routeConfig, isFallback);
             log.info("route succeeded", {
               provider: route.provider,
               model: route.model,
@@ -1810,6 +2135,11 @@ export class FallbackRouter {
             });
             return result;
           } catch (err) {
+            if (await waitForRateLimitRetry(routeConfig, err, rlState, signal)) {
+              directAttemptDone = false;
+              attemptNumber += 1;
+              continue proxyLoop;
+            }
             if (signal?.aborted === true) throw err;
             const actionInfo = resolveErrorAction(route.provider, err);
             if (actionInfo.action === "auto_fix_tool_responses") {
@@ -1846,6 +2176,7 @@ export class FallbackRouter {
                   model: route.model,
                   latencyMs: Math.round(performance.now() - fixStartMs),
                 });
+                this.notifyRouteSelected(args, route, routeConfig, isFallback);
                 return result;
               } catch (retryErr) {
                 if (signal?.aborted) throw retryErr;
@@ -1894,27 +2225,31 @@ export class FallbackRouter {
       }
     }
 
-    const message = this.formatRoutingErrorMessage(
-      logicalModel,
-      allAttempts,
-      errors,
-    );
+    const message = this.formatRoutingErrorMessage(logicalModel, allAttempts, errors);
     log.error("all routes failed", { logicalModel, attempts: allAttempts.length });
     throw new RoutingError(logicalModel, allAttempts, errors, message);
   }
 
-  async *streamWithFallback(
-    args: CallWithFallbackArgs,
-  ): AsyncGenerator<string, void, unknown> {
+  async *streamWithFallback(args: CallWithFallbackArgs): AsyncGenerator<string, void, unknown> {
     args = await this.withImageDescriptions(args);
-    const { logicalModel, requestData, targetProtocol, maxKeyCycles, signal, extraHeaders, principal } =
-      args;
+    const {
+      logicalModel,
+      requestData,
+      targetProtocol,
+      maxKeyCycles,
+      signal,
+      extraHeaders,
+      principal,
+    } = args;
     const hedgedConfig = this.hedgedConfigFor(logicalModel);
     if (hedgedConfig !== undefined) {
       yield* this.streamWithHedgedRouting(args, hedgedConfig);
       return;
     }
-    const collectedRouteTuples = this.collectRouteConfigs(logicalModel, principal ?? this.principal);
+    const collectedRouteTuples = this.filterClientGatedRoutes(
+      this.collectRouteConfigs(logicalModel, principal ?? this.principal),
+      extraHeaders,
+    );
     if (collectedRouteTuples.length === 0) {
       throw new RoutingError(
         logicalModel,
@@ -1929,12 +2264,7 @@ export class FallbackRouter {
       analysis,
     );
     if (routeTuples.length === 0) {
-      throw new RoutingError(
-        logicalModel,
-        [],
-        this.skippedRouteErrors(skipped),
-        `No eligible routes available for logical model '${logicalModel}'`,
-      );
+      throw this.noEligibleRoutesError(logicalModel, skipped, false);
     }
 
     const allAttempts: Attempt[] = [];
@@ -1942,7 +2272,18 @@ export class FallbackRouter {
     let attemptNumber = 1;
     const allowEmptyPassthrough = routeTuples.length === 1;
 
+    // Circuit breaker only filters when at least one candidate is still closed;
+    // if every route is open, try them all rather than failing instantly.
+    const breakerActive = routeTuples.some(
+      (t) => routeBreakerOpenReason(t.routeConfig.provider, t.routeConfig.model) === undefined,
+    );
     outer: for (const { routeConfig, isFallback, sourceModel } of routeTuples) {
+      if (isPaidRoute(routeConfig) && sawContextLengthError(errors)) {
+        // A real upstream context-length error never escalates to a paid route.
+        errors.push(paidContextExclusion(attemptNumber, routeConfig));
+        continue;
+      }
+      const rlState: RateLimitRetryState = { retries: 0, startMs: Date.now() };
       const modelConfig = this.getModelConfig(sourceModel);
       const tracker = this.createTrackerForRoute(
         routeConfig,
@@ -1952,6 +2293,24 @@ export class FallbackRouter {
       );
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
+      const breakerReason = breakerActive
+        ? routeBreakerOpenReason(routeConfig.provider, routeConfig.model)
+        : undefined;
+      if (breakerReason !== undefined) {
+        log.info("skipping route (circuit open)", {
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+        });
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: breakerReason,
+          error_type: "RouteCircuitOpen",
+          status_code: 503,
+        });
+        continue;
+      }
       const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
       if (skipReason !== undefined) {
         // Record WHY the only/first route was skipped so a fully-cooled route
@@ -1981,9 +2340,7 @@ export class FallbackRouter {
 
         let directAttemptDone = false;
         proxyLoop: while (true) {
-          let proxyEntry:
-            | { url: string; envVar: string }
-            | undefined;
+          let proxyEntry: { url: string; envVar: string } | undefined;
           if (proxyTracker !== undefined && proxyTracker.totalProxies > 0) {
             proxyEntry = proxyTracker.getNextProxy();
             if (proxyEntry === undefined) break;
@@ -2043,6 +2400,7 @@ export class FallbackRouter {
           recordRouteProgress(route, attemptNumber);
 
           const streamStartMs = performance.now();
+          let rlYielded = false;
           try {
             const stream = executeStream({
               route,
@@ -2057,6 +2415,11 @@ export class FallbackRouter {
               targetProtocol,
               { allowEmptyPassthrough },
             )) {
+              if (!rlYielded) {
+                closeRouteBreaker(route.provider, route.model);
+                this.notifyRouteSelected(args, route, routeConfig, isFallback);
+              }
+              rlYielded = true;
               yield chunk;
             }
             emit({
@@ -2069,6 +2432,11 @@ export class FallbackRouter {
             });
             return;
           } catch (err) {
+            if (!rlYielded && (await waitForRateLimitRetry(routeConfig, err, rlState, signal))) {
+              directAttemptDone = false;
+              attemptNumber += 1;
+              continue proxyLoop;
+            }
             if (signal?.aborted === true) throw err;
             const actionInfo = resolveErrorAction(route.provider, err);
             if (actionInfo.action === "auto_fix_tool_responses") {
@@ -2077,6 +2445,7 @@ export class FallbackRouter {
                 targetProtocol === "anthropic"
                   ? fixMissingToolResultsAnthropic(requestData)
                   : fixMissingToolResponsesOpenAI(requestData);
+              let fixYielded = false;
               try {
                 const retryStream = executeStream({
                   route,
@@ -2091,6 +2460,10 @@ export class FallbackRouter {
                   targetProtocol,
                   { allowEmptyPassthrough },
                 )) {
+                  if (!fixYielded) {
+                    fixYielded = true;
+                    this.notifyRouteSelected(args, route, routeConfig, isFallback);
+                  }
                   yield chunk;
                 }
                 emit({
@@ -2113,6 +2486,7 @@ export class FallbackRouter {
                   attemptNumber,
                   isFallback,
                   errors,
+                  true,
                 );
                 attemptNumber += 1;
                 if (disposition === "continue_proxy") continue proxyLoop;
@@ -2131,6 +2505,7 @@ export class FallbackRouter {
               attemptNumber,
               isFallback,
               errors,
+              true,
             );
             attemptNumber += 1;
             if (disposition === "continue_proxy") continue proxyLoop;
@@ -2184,4 +2559,17 @@ export class FallbackRouter {
     }
     return parts.join("\n");
   }
+}
+
+/** `retry_after_seconds` of a 429 route failure (provider error, possibly wrapped in RouteExecutionError). */
+function retryAfterField(err: unknown): { retry_after_seconds?: number } {
+  let e: unknown = err;
+  for (let i = 0; i < 3 && e !== undefined && !(e instanceof ProviderAPIError); i++) {
+    e = (e as { originalError?: unknown } | null)?.originalError;
+  }
+  if (!(e instanceof ProviderAPIError)) return {};
+  const ra = e.retryAfterSeconds;
+  return typeof ra === "number" && Number.isFinite(ra) && ra > 0
+    ? { retry_after_seconds: Math.ceil(ra) }
+    : {};
 }

@@ -2,16 +2,16 @@ import { envInt as envNumber } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { matchEnvKeys, providerNameToEnvToken } from "./env-matcher.ts";
-import {
-  parseRetryAfterFromErrorBody,
-} from "./upstream-fetch.ts";
+import { parseRetryAfterFromErrorBody } from "./upstream-fetch.ts";
 import { ProviderAPIError } from "./errors.ts";
 
 const log = createLogger("egress-proxy");
 
 const DEFAULT_PROXY_COOLDOWN_SECONDS = 86400;
-const SHARED_EGRESS_PROXY_PATTERNS = ["MODEL_PROXY_EGRESS_PROXY", "MODEL_PROXY_EGRESS_PROXY_{INDEX}"];
-
+const SHARED_EGRESS_PROXY_PATTERNS = [
+  "MODEL_PROXY_EGRESS_PROXY",
+  "MODEL_PROXY_EGRESS_PROXY_{INDEX}",
+];
 
 const MAX_PROXY_RETRY_CYCLES = envNumber("MAX_PROXY_RETRY_CYCLES", 1);
 
@@ -44,13 +44,21 @@ function getEgressProxyPatterns(provider: string): string[] {
     const cfg = providerConfigLoader.loadProvider(provider);
     const block = cfg.egress_proxies;
     if (block === undefined || block.enabled === false) return [];
-    const providerSpecific = block.env_var_patterns.length > 0
-      ? block.env_var_patterns
-      : [`${providerNameToEnvToken(provider)}_EGRESS_PROXY`, `${providerNameToEnvToken(provider)}_EGRESS_PROXY_{INDEX}`];
+    const providerSpecific =
+      block.env_var_patterns.length > 0
+        ? block.env_var_patterns
+        : [
+            `${providerNameToEnvToken(provider)}_EGRESS_PROXY`,
+            `${providerNameToEnvToken(provider)}_EGRESS_PROXY_{INDEX}`,
+          ];
     return [...SHARED_EGRESS_PROXY_PATTERNS, ...providerSpecific];
   } catch {
     const upper = providerNameToEnvToken(provider);
-    return [...SHARED_EGRESS_PROXY_PATTERNS, `${upper}_EGRESS_PROXY`, `${upper}_EGRESS_PROXY_{INDEX}`];
+    return [
+      ...SHARED_EGRESS_PROXY_PATTERNS,
+      `${upper}_EGRESS_PROXY`,
+      `${upper}_EGRESS_PROXY_{INDEX}`,
+    ];
   }
 }
 
@@ -132,9 +140,7 @@ export class ProxyCycleTracker {
     this.defaultCooldownSeconds =
       options.defaultCooldownSeconds ?? getDefaultProxyCooldown(options.provider);
     this.routeKey =
-      options.model !== undefined
-        ? `${options.provider}/${options.model}`
-        : options.provider;
+      options.model !== undefined ? `${options.provider}/${options.model}` : options.provider;
 
     const all = parseEgressProxies(options.provider);
     if (options.pinnedEnvVar !== undefined) {
@@ -197,10 +203,7 @@ export class ProxyCycleTracker {
     return true;
   }
 
-  markFailed(
-    proxyUrl: string,
-    options: { cooldownSeconds?: number } = {},
-  ): void {
+  markFailed(proxyUrl: string, options: { cooldownSeconds?: number } = {}): void {
     const duration =
       options.cooldownSeconds !== undefined
         ? Math.max(0, Math.floor(options.cooldownSeconds))

@@ -43,7 +43,9 @@ async function main(): Promise<void> {
   });
 
   await context.storageState({ path: out });
-  process.stdout.write(`\nSaved storage state to ${out}. Copy it to the host and set PRISM_AGENT_STORAGE_STATE.\n`);
+  process.stdout.write(
+    `\nSaved storage state to ${out}. Copy it to the host and set PRISM_AGENT_STORAGE_STATE.\n`,
+  );
   await browser.close();
   process.exit(0);
 }

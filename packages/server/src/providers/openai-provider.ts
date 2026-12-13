@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { envFlag } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
 import {
   AbstractProvider,
@@ -7,6 +9,7 @@ import {
   type ResponsesCallArgs,
 } from "./base.ts";
 import { ProviderAPIError, ProviderTimeoutError } from "./errors.ts";
+import { streamErrorStatus } from "./stream-error.ts";
 import {
   isSmoothStreamingEnabled,
   pureContentDelta,
@@ -31,9 +34,7 @@ const log = createLogger("provider.openai");
  * out of the passthrough; default is to forward.
  */
 export function isChatTemplateKwargsPassthroughDisabled(): boolean {
-  const raw = process.env["DISABLE_CHAT_TEMPLATE_KWARGS_PASSTHROUGH"];
-  if (raw === undefined) return false;
-  return /^(1|true|yes|on)$/i.test(raw.trim());
+  return envFlag("DISABLE_CHAT_TEMPLATE_KWARGS_PASSTHROUGH") === true;
 }
 
 interface ProviderQuirks {
@@ -51,6 +52,42 @@ function isStreamOptionsRejection(err: unknown): boolean {
 }
 
 /**
+ * Optional reasoning-control fields that some OpenAI-compatible upstreams
+ * reject outright (e.g. NVIDIA NIM z-ai/glm-5.3 answers a nested
+ * `reasoning: {max_tokens}` with 400 "Unsupported parameter(s): `reasoning`").
+ * Dropping them and retrying once is safe: the 400 fires before any output,
+ * and `reasoning_effort` (never dropped) still carries the requested effort.
+ */
+const DROPPABLE_OPTIONAL_PARAMS = ["reasoning", "thinking_budget"] as const;
+
+/** Names of droppable optional params a 400 says the upstream does not accept. */
+export function rejectedOptionalParams(err: unknown, payload: Record<string, unknown>): string[] {
+  if (!(err instanceof ProviderAPIError) || err.status !== 400) return [];
+  const text = `${err.message} ${err.body ?? ""}`;
+  if (
+    !/unsupported|unrecognized|unknown|not supported|not permitted|not allowed|extra (?:inputs|fields)/i.test(
+      text,
+    )
+  ) {
+    return [];
+  }
+  return DROPPABLE_OPTIONAL_PARAMS.filter(
+    (name) =>
+      payload[name] !== undefined &&
+      new RegExp(`(?:^|[\\s\`'"(\\[,:])${name}(?:$|[\\s\`'")\\],.:])`).test(text),
+  );
+}
+
+function omitKeys(
+  payload: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...payload };
+  for (const key of keys) delete out[key];
+  return out;
+}
+
+/**
  * OpenAI Chat Completions-compatible provider. Covers OpenAI itself plus
  * groq/cerebras/nvidia/chutes/longcat/zai/nahcrof/llama/mistral/cloudflare/openrouter.
  *
@@ -65,10 +102,7 @@ export class OpenAIProvider extends AbstractProvider {
     };
   }
 
-  protected openAIRequestHeaders(
-    ctx: ProviderCallContext,
-    accept: string,
-  ): Record<string, string> {
+  protected openAIRequestHeaders(ctx: ProviderCallContext, accept: string): Record<string, string> {
     return {
       ...this.authHeaders(ctx),
       ...(ctx.extraHeaders ?? {}),
@@ -81,22 +115,77 @@ export class OpenAIProvider extends AbstractProvider {
     args: OpenAICallArgs,
     ctx: ProviderCallContext,
   ): Promise<Record<string, unknown>> {
-    const payload = this.buildPayload({ ...args, stream: false });
     const url = this.endpointUrl(ctx);
+    const retryUnusable = this.config.request_config.retry_unusable_output === true;
+    const maxAttempts = retryUnusable
+      ? 1 + Math.max(0, this.config.request_config.max_retries ?? 2)
+      : 1;
     log.debug("upstream request", {
       provider: this.providerName,
       model: args.model,
       messageCount: Array.isArray(args.messages) ? args.messages.length : 0,
     });
-    return await this.fetchJson(
-      url,
-      {
-        method: "POST",
-        headers: this.openAIRequestHeaders(ctx, "application/json"),
-        body: JSON.stringify(payload),
-      },
-      ctx,
-    );
+    const send = async (body: Record<string, unknown>) =>
+      uniquifyPositionalToolCallIds(
+        await this.fetchJson(
+          url,
+          {
+            method: "POST",
+            headers: this.openAIRequestHeaders(ctx, "application/json"),
+            body: JSON.stringify(body),
+          },
+          ctx,
+        ),
+      );
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const payload = this.buildPayload({ ...args, stream: false });
+      try {
+        let result: Record<string, unknown>;
+        try {
+          result = await send(payload);
+        } catch (err) {
+          const dropped = rejectedOptionalParams(err, payload);
+          if (dropped.length === 0) throw err;
+          log.warn("upstream rejected optional params; retrying without them", {
+            provider: this.providerName,
+            model: args.model,
+            dropped,
+          });
+          result = await send(omitKeys(payload, dropped));
+        }
+        if (retryUnusable && attempt + 1 < maxAttempts && isUnusableNonStreamResponse(result)) {
+          log.warn("upstream non-stream response had no actionable output; retrying", {
+            provider: this.providerName,
+            model: args.model,
+            attempt: attempt + 1,
+            maxAttempts,
+          });
+          continue;
+        }
+        return result;
+      } catch (err) {
+        if (
+          retryUnusable &&
+          attempt + 1 < maxAttempts &&
+          !ctx.signal?.aborted &&
+          isRetryableUnusableError(err)
+        ) {
+          log.warn("upstream non-stream request failed with retryable error; retrying", {
+            provider: this.providerName,
+            model: args.model,
+            attempt: attempt + 1,
+            maxAttempts,
+            err: err instanceof Error ? err.message.slice(0, 200) : String(err),
+          });
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new ProviderAPIError(`${this.providerName} exhausted retries`, 502, {
+      provider: this.providerName,
+    });
   }
 
   /** Native Responses API transport for routes configured with responses wire format. */
@@ -159,7 +248,11 @@ export class OpenAIProvider extends AbstractProvider {
         );
       }
       let eventLines: string[] = [];
-      for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs))) {
+      for await (const line of readSSELines(
+        response.body,
+        Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+        timeoutMs,
+      )) {
         if (line.length === 0) {
           if (eventLines.length > 0) {
             yield `${eventLines.join("\n")}\n\n`;
@@ -182,6 +275,10 @@ export class OpenAIProvider extends AbstractProvider {
     args: OpenAICallArgs,
     ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown> {
+    if (this.config.request_config.retry_unusable_output === true) {
+      yield* this.streamOpenAIWithSelfHealing(args, ctx);
+      return;
+    }
     const payload = this.buildPayload({ ...args, stream: true });
     const url = this.endpointUrl(ctx, "streaming");
     const timeoutMs = Math.max(1, ctx.timeoutSeconds * 1000);
@@ -203,7 +300,12 @@ export class OpenAIProvider extends AbstractProvider {
     try {
       let yieldedAny = false;
       try {
-        for await (const chunk of this.streamOpenAIInner(args, ctx, { payload, url, timeoutMs, signal: connController.signal })) {
+        for await (const chunk of this.streamOpenAIInner(args, ctx, {
+          payload,
+          url,
+          timeoutMs,
+          signal: connController.signal,
+        })) {
           yieldedAny = true;
           yield chunk;
         }
@@ -212,10 +314,20 @@ export class OpenAIProvider extends AbstractProvider {
         // emitted, but some openai-compatible upstreams reject the field
         // outright. Retry once without it (safe: the 400 fires before any
         // chunk is yielded).
-        if (yieldedAny || !isStreamOptionsRejection(err) || payload["stream_options"] === undefined) {
-          throw err;
+        // Same for optional reasoning-control params (`reasoning`,
+        // `thinking_budget`) that an upstream rejects with a 400.
+        if (yieldedAny) throw err;
+        const dropped = rejectedOptionalParams(err, payload);
+        if (isStreamOptionsRejection(err) && payload["stream_options"] !== undefined) {
+          dropped.push("stream_options");
         }
-        const { stream_options: _dropped, ...retryPayload } = payload;
+        if (dropped.length === 0) throw err;
+        log.warn("upstream rejected optional params; retrying stream without them", {
+          provider: this.providerName,
+          model: args.model,
+          dropped,
+        });
+        const retryPayload = omitKeys(payload, dropped);
         yield* this.streamOpenAIInner(args, ctx, {
           payload: retryPayload,
           url,
@@ -228,6 +340,131 @@ export class OpenAIProvider extends AbstractProvider {
       // Hard-release the connection. No-op if the response completed and the
       // socket was already returned to the pool.
       connController.abort();
+    }
+  }
+
+  /**
+   * Self-healing stream wrapper for flaky upstreams (e.g. Resin/Inkling2-Mini)
+   * that occasionally emit mid-stream 500 JSON-parser failures or reasoning-only
+   * dead-end turns (`finish_reason: "stop"` with empty content & no tool calls).
+   * - For tool-enabled requests: buffers the turn until `[DONE]` so even a 500
+   *   after lead-in prose ("Let me write the script.") can be retried silently.
+   * - For non-tool requests: buffers only until the first visible content token,
+   *   preserving live streaming TTFT while still catching reasoning-only stops.
+   */
+  private async *streamOpenAIWithSelfHealing(
+    args: OpenAICallArgs,
+    ctx: ProviderCallContext,
+  ): AsyncGenerator<string, void, unknown> {
+    const url = this.endpointUrl(ctx, "streaming");
+    const timeoutMs = Math.max(1, ctx.timeoutSeconds * 1000);
+    const maxAttempts = 1 + Math.max(0, this.config.request_config.max_retries ?? 2);
+    const hasTools = Array.isArray(args.tools) && args.tools.length > 0;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const payload = this.buildPayload({ ...args, stream: true });
+      const connController = new AbortController();
+      const onCallerAbort = () => connController.abort();
+      if (ctx.signal !== undefined) {
+        if (ctx.signal.aborted) connController.abort();
+        else ctx.signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+
+      const buffered: string[] = [];
+      let flushed = false;
+      let sawContent = false;
+      let sawToolCall = false;
+      let sawDone = false;
+      let finishReason: string | undefined = undefined;
+      const toolArgsByIndex = new Map<number, string>();
+
+      try {
+        for await (const chunk of this.streamOpenAIInner(args, ctx, {
+          payload,
+          url,
+          timeoutMs,
+          signal: connController.signal,
+        })) {
+          if (flushed) {
+            yield chunk;
+            continue;
+          }
+          const trimmed = chunk.trim();
+          if (trimmed === "data: [DONE]") {
+            sawDone = true;
+            continue;
+          }
+          buffered.push(chunk);
+          const inspected = inspectNormalizedSseChunk(trimmed, toolArgsByIndex);
+          if (inspected.hasContent) sawContent = true;
+          if (inspected.hasToolCall) sawToolCall = true;
+          if (inspected.finishReason !== undefined) finishReason = inspected.finishReason;
+
+          // For non-tool requests, flush as soon as real content starts so
+          // streaming TTFT remains live. For tool requests, hold until end of
+          // stream so mid-turn 500 tool-parser errors after lead-in prose can
+          // still be silently retried.
+          if (!hasTools && sawContent) {
+            flushed = true;
+            for (const b of buffered) yield b;
+            buffered.length = 0;
+          }
+        }
+
+        if (flushed) return;
+
+        // Validate accumulated tool-call JSON arguments before flushing.
+        let invalidToolJson = false;
+        if (sawToolCall) {
+          for (const rawArgs of toolArgsByIndex.values()) {
+            try {
+              const parsed = JSON.parse(rawArgs.length > 0 ? rawArgs : "{}");
+              if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                invalidToolJson = true;
+              }
+            } catch {
+              invalidToolJson = true;
+            }
+          }
+        }
+
+        const actionable = (sawContent || sawToolCall) && !invalidToolJson;
+        if (!actionable && finishReason !== "length" && attempt + 1 < maxAttempts) {
+          log.warn("upstream stream produced unusable/reasoning-only output; retrying", {
+            provider: this.providerName,
+            model: args.model,
+            attempt: attempt + 1,
+            maxAttempts,
+            finishReason: finishReason ?? null,
+            invalidToolJson,
+            bufferedChunks: buffered.length,
+          });
+          continue;
+        }
+
+        for (const b of buffered) yield b;
+        if (sawDone || buffered.length > 0) yield "data: [DONE]\n\n";
+        return;
+      } catch (err) {
+        if (
+          flushed ||
+          ctx.signal?.aborted ||
+          attempt + 1 >= maxAttempts ||
+          !isRetryableUnusableError(err)
+        ) {
+          throw err;
+        }
+        log.warn("upstream stream failed before flush; retrying silently", {
+          provider: this.providerName,
+          model: args.model,
+          attempt: attempt + 1,
+          maxAttempts,
+          err: err instanceof Error ? err.message.slice(0, 200) : String(err),
+        });
+      } finally {
+        ctx.signal?.removeEventListener("abort", onCallerAbort);
+        connController.abort();
+      }
     }
   }
 
@@ -254,8 +491,7 @@ export class OpenAIProvider extends AbstractProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
         },
       );
     }
@@ -280,11 +516,9 @@ export class OpenAIProvider extends AbstractProvider {
     }
 
     if (response.body === null) {
-      throw new ProviderAPIError(
-        `${this.providerName} streaming response body was empty`,
-        502,
-        { provider: this.providerName },
-      );
+      throw new ProviderAPIError(`${this.providerName} streaming response body was empty`, 502, {
+        provider: this.providerName,
+      });
     }
 
     const streamId = `chatcmpl-${Date.now()}`;
@@ -304,7 +538,11 @@ export class OpenAIProvider extends AbstractProvider {
         yield `data: ${JSON.stringify(withDeltaContent(lastContentChunk, rest))}\n\n`;
       }
     };
-    for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs))) {
+    for await (const line of readSSELines(
+      response.body,
+      Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+      timeoutMs,
+    )) {
       const trimmed = line.trim();
       if (trimmed === "" || trimmed === "data:") continue;
       if (trimmed === "data: [DONE]") {
@@ -334,19 +572,13 @@ export class OpenAIProvider extends AbstractProvider {
       }
       try {
         const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          "error" in parsed
-        ) {
+        if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
           const errInfo = (parsed["error"] ?? {}) as Record<string, unknown>;
           const message =
-            typeof errInfo["message"] === "string"
-              ? errInfo["message"]
-              : JSON.stringify(parsed);
+            typeof errInfo["message"] === "string" ? errInfo["message"] : JSON.stringify(parsed);
           throw new ProviderAPIError(
             `Stream error from ${this.providerName}: ${message}`,
-            (errInfo["code"] as number) ?? 500,
+            streamErrorStatus(parsed, 500),
             { body: jsonStr, provider: this.providerName },
           );
         }
@@ -439,11 +671,7 @@ export class OpenAIProvider extends AbstractProvider {
     } else if (args.max_completion_tokens !== undefined && !isGemini) {
       payload["max_completion_tokens"] = args.max_completion_tokens;
     }
-    if (
-      args.presence_penalty !== undefined &&
-      !isGemini &&
-      !isCerebras
-    ) {
+    if (args.presence_penalty !== undefined && !isGemini && !isCerebras) {
       payload["presence_penalty"] = args.presence_penalty;
     }
     if (args.frequency_penalty !== undefined && !isGemini && !isCerebras) {
@@ -476,14 +704,17 @@ export class OpenAIProvider extends AbstractProvider {
     if (args.reasoning_effort !== undefined) {
       payload["reasoning_effort"] = args.reasoning_effort;
     }
-    if (
-      args.chat_template_kwargs !== undefined &&
-      !isChatTemplateKwargsPassthroughDisabled()
-    ) {
+    if (args["thinking_budget"] !== undefined && !isGemini) {
+      payload["thinking_budget"] = args["thinking_budget"];
+    }
+    if (args.chat_template_kwargs !== undefined && !isChatTemplateKwargsPassthroughDisabled()) {
       payload["chat_template_kwargs"] = args.chat_template_kwargs;
     }
     if (args.stream === true && !isGemini) {
       payload["stream_options"] = args.stream_options ?? { include_usage: true };
+    }
+    if (this.config.request_config.bust_prefix_cache === true) {
+      applyPrefixCacheBust(payload, randomBytes(4).toString("hex"));
     }
 
     return payload;
@@ -565,12 +796,31 @@ const SSE_INACTIVITY_TIMEOUT_MS = 120_000;
 async function* readSSELines(
   stream: ReadableStream<Uint8Array>,
   inactivityTimeoutMs: number = SSE_INACTIVITY_TIMEOUT_MS,
+  /**
+   * Time-to-first-payload budget. Some upstreams (NVIDIA NIM step-5-preview)
+   * send 200 + SSE headers immediately and then sit silent; without this the
+   * route's TTFT budget only covered the headers and the stall lasted the full
+   * inactivity window. Until the first `data:`/`event:` line arrives, reads
+   * are bounded by this deadline (keep-alive comments do not extend it).
+   */
+  firstPayloadTimeoutMs?: number,
 ): AsyncGenerator<string, void, unknown> {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  const firstDeadline =
+    firstPayloadTimeoutMs !== undefined && firstPayloadTimeoutMs < inactivityTimeoutMs
+      ? Date.now() + Math.max(1, firstPayloadTimeoutMs)
+      : undefined;
+  let gotPayload = firstDeadline === undefined;
   const readWithInactivityGuard = async (): Promise<{ value?: Uint8Array; done: boolean }> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const waitMs = gotPayload
+      ? inactivityTimeoutMs
+      : Math.max(1, Math.min(inactivityTimeoutMs, (firstDeadline as number) - Date.now()));
+    const stallMessage = gotPayload
+      ? `SSE stream stalled; no data for ${inactivityTimeoutMs}ms`
+      : `SSE stream sent no first token within ${firstPayloadTimeoutMs}ms`;
     try {
       return await Promise.race([
         reader.read(),
@@ -579,14 +829,9 @@ async function* readSSELines(
             // Reject BEFORE cancelling: cancel() resolves the pending read()
             // as { done: true }, which would win the race and make the stall
             // look like a clean end-of-stream.
-            reject(
-              new ProviderTimeoutError(
-                `SSE stream stalled; no data for ${inactivityTimeoutMs}ms`,
-                inactivityTimeoutMs,
-              ),
-            );
+            reject(new ProviderTimeoutError(stallMessage, waitMs));
             void reader.cancel().catch(() => {});
-          }, inactivityTimeoutMs);
+          }, waitMs);
         }),
       ]);
     } finally {
@@ -603,6 +848,7 @@ async function* readSSELines(
         let line = buffer.slice(0, newlineIdx);
         if (line.endsWith("\r")) line = line.slice(0, -1);
         buffer = buffer.slice(newlineIdx + 1);
+        if (!gotPayload && /^(data|event):\s*\S/.test(line)) gotPayload = true;
         yield line;
         newlineIdx = buffer.indexOf("\n");
       }
@@ -690,11 +936,54 @@ function streamChunkFinishesToolCalls(chunk: Record<string, unknown>): boolean {
   });
 }
 
+const POSITIONAL_TOOL_CALL_ID_RE = /^call_\d+$/;
+
+function mintUniqueToolCallId(uid: string, choiceIndex: number, outIndex: number): string {
+  return choiceIndex === 0 ? `call_${uid}_${outIndex}` : `call_${uid}_${choiceIndex}_${outIndex}`;
+}
+
+function uniquifyPositionalToolCallIds(data: Record<string, unknown>): Record<string, unknown> {
+  const choices = data["choices"];
+  if (!Array.isArray(choices)) return data;
+  const uid = randomBytes(4).toString("hex");
+  let changed = false;
+  const nextChoices = choices.map((choice, cIdx) => {
+    if (typeof choice !== "object" || choice === null || Array.isArray(choice)) return choice;
+    const ch = choice as Record<string, unknown>;
+    const msg = ch["message"];
+    if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return choice;
+    const msgObj = msg as Record<string, unknown>;
+    const tcs = msgObj["tool_calls"];
+    if (!Array.isArray(tcs) || tcs.length === 0) return choice;
+    let tcChanged = false;
+    const nextTcs = tcs.map((tc, tIdx) => {
+      if (typeof tc !== "object" || tc === null || Array.isArray(tc)) return tc;
+      const tcObj = tc as Record<string, unknown>;
+      const rawId = tcObj["id"];
+      if (
+        typeof rawId !== "string" ||
+        rawId.length === 0 ||
+        POSITIONAL_TOOL_CALL_ID_RE.test(rawId)
+      ) {
+        tcChanged = true;
+        return { ...tcObj, id: mintUniqueToolCallId(uid, cIdx, tIdx) };
+      }
+      return tc;
+    });
+    if (!tcChanged) return choice;
+    changed = true;
+    return { ...ch, message: { ...msgObj, tool_calls: nextTcs } };
+  });
+  return changed ? { ...data, choices: nextChoices } : data;
+}
+
 interface ToolCallSlot {
   /** Index emitted downstream for this logical tool call. */
   outIndex: number;
   /** Stable id emitted downstream for this logical tool call. */
   id: string;
+  /** Original upstream id before positional-id uniquification (used for slot matching). */
+  rawId?: string;
 }
 
 interface StreamNormalizeState {
@@ -702,6 +991,8 @@ interface StreamNormalizeState {
   slots: Map<string, ToolCallSlot>;
   /** Next unused downstream tool-call index, per choice. */
   nextOutIndex: Map<number, number>;
+  /** Per-stream random hex suffix so positional `call_0` IDs never collide across turns. */
+  streamUid: string;
   /** Canonical completion id adopted from the first chunk (spec: one id per stream). */
   canonicalId?: string;
   /** Canonical created timestamp adopted from the first chunk. */
@@ -711,7 +1002,12 @@ interface StreamNormalizeState {
 }
 
 function createStreamNormalizeState(): StreamNormalizeState {
-  return { slots: new Map(), nextOutIndex: new Map(), roleEmitted: new Set() };
+  return {
+    slots: new Map(),
+    nextOutIndex: new Map(),
+    streamUid: randomBytes(4).toString("hex"),
+    roleEmitted: new Set(),
+  };
 }
 
 function normalizeStreamChoice(
@@ -797,16 +1093,15 @@ function normalizeStreamToolCalls(
   state: StreamNormalizeState = createStreamNormalizeState(),
 ): Array<Record<string, unknown>> {
   return toolCalls
-    .filter((toolCall): toolCall is Record<string, unknown> =>
-      typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
+    .filter(
+      (toolCall): toolCall is Record<string, unknown> =>
+        typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
     )
     .map((toolCall, fallbackIndex) => {
       const normalized: Record<string, unknown> = { ...toolCall };
       const indexValue = normalized["index"];
       const providerIndex =
-        typeof indexValue === "number" && Number.isFinite(indexValue)
-          ? indexValue
-          : fallbackIndex;
+        typeof indexValue === "number" && Number.isFinite(indexValue) ? indexValue : fallbackIndex;
 
       const incomingId =
         typeof normalized["id"] === "string" && normalized["id"].length > 0
@@ -832,17 +1127,28 @@ function normalizeStreamToolCalls(
       // id still merge into the current call.
       const isNewCall =
         existingSlot === undefined ||
-        (incomingId !== undefined && incomingId !== existingSlot.id && hasName);
+        (incomingId !== undefined &&
+          incomingId !== (existingSlot.rawId ?? existingSlot.id) &&
+          hasName);
 
       let slot: ToolCallSlot;
       if (isNewCall) {
         const reservedNext = state.nextOutIndex.get(choiceIndex) ?? 0;
         const outIndex =
           existingSlot === undefined ? Math.max(providerIndex, reservedNext) : reservedNext;
-        const stableId =
-          incomingId ??
-          (choiceIndex === 0 ? `call_${outIndex}` : `call_${choiceIndex}_${outIndex}`);
-        slot = { outIndex, id: stableId };
+        // Upstreams like ekzhang/resin emit hardcoded positional IDs (`call_0`, `call_1`)
+        // on every turn, which collide in multi-turn client histories (OpenCode / T3 Code).
+        // Uniquify bare positional or missing IDs per stream while preserving real unique IDs.
+        const needsUniqueId =
+          incomingId === undefined || POSITIONAL_TOOL_CALL_ID_RE.test(incomingId);
+        const stableId = needsUniqueId
+          ? mintUniqueToolCallId(state.streamUid, choiceIndex, outIndex)
+          : incomingId;
+        slot = {
+          outIndex,
+          id: stableId,
+          ...(incomingId !== undefined ? { rawId: incomingId } : {}),
+        };
         state.slots.set(slotKey, slot);
         state.nextOutIndex.set(choiceIndex, outIndex + 1);
       } else {
@@ -889,4 +1195,161 @@ function stringifyArguments(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+/**
+ * Work around upstream servers whose prefix/KV cache corrupts multi-turn or
+ * tool-call decoding (e.g. Resin serving Inkling-2-Mini's sconv + looped
+ * layers). Injects a tiny per-request nonce into tools[0] (serialized before
+ * messages in Inkling's chat template) and messages[0] without mutating inputs.
+ */
+function applyPrefixCacheBust(payload: Record<string, unknown>, nonce: string): void {
+  const tag = `[req:${nonce}]`;
+  payload["cache_salt"] = nonce;
+  const tools = payload["tools"];
+  if (Array.isArray(tools) && tools.length > 0) {
+    const first = tools[0];
+    if (typeof first === "object" && first !== null && !Array.isArray(first)) {
+      const firstObj = first as Record<string, unknown>;
+      const fn = firstObj["function"];
+      if (typeof fn === "object" && fn !== null && !Array.isArray(fn)) {
+        const fnObj = fn as Record<string, unknown>;
+        const desc = typeof fnObj["description"] === "string" ? fnObj["description"] : "";
+        const nextTools = tools.slice();
+        nextTools[0] = {
+          ...firstObj,
+          function: {
+            ...fnObj,
+            description: desc.length > 0 ? `${tag} ${desc}` : tag,
+          },
+        };
+        payload["tools"] = nextTools;
+      } else if (typeof firstObj["description"] === "string") {
+        const nextTools = tools.slice();
+        nextTools[0] = { ...firstObj, description: `${tag} ${firstObj["description"]}` };
+        payload["tools"] = nextTools;
+      }
+    }
+  }
+
+  const messages = payload["messages"];
+  if (Array.isArray(messages) && messages.length > 0) {
+    const first = messages[0];
+    if (typeof first === "object" && first !== null && !Array.isArray(first)) {
+      const firstObj = first as Record<string, unknown>;
+      const content = firstObj["content"];
+      if (typeof content === "string") {
+        const nextMessages = messages.slice();
+        nextMessages[0] = { ...firstObj, content: `${tag}\n${content}` };
+        payload["messages"] = nextMessages;
+      } else if (Array.isArray(content)) {
+        const nextMessages = messages.slice();
+        nextMessages[0] = {
+          ...firstObj,
+          content: [{ type: "text", text: tag }, ...content],
+        };
+        payload["messages"] = nextMessages;
+      }
+    }
+  }
+}
+
+function isRetryableUnusableError(err: unknown): boolean {
+  if (err instanceof ProviderAPIError) {
+    return err.status === 500 || err.status === 502 || err.status === 503 || err.status === 504;
+  }
+  return false;
+}
+
+function isUnusableNonStreamResponse(data: Record<string, unknown>): boolean {
+  const choices = data["choices"];
+  if (!Array.isArray(choices) || choices.length === 0) return true;
+  const first = choices[0];
+  if (typeof first !== "object" || first === null || Array.isArray(first)) return true;
+  const c = first as Record<string, unknown>;
+  if (c["finish_reason"] === "length") return false;
+  const msg = c["message"];
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return true;
+  const m = msg as Record<string, unknown>;
+  const content = typeof m["content"] === "string" ? m["content"].trim() : "";
+  const tcs = Array.isArray(m["tool_calls"]) ? m["tool_calls"] : [];
+  if (tcs.length > 0) {
+    for (const tc of tcs) {
+      if (typeof tc !== "object" || tc === null) return true;
+      const fn = (tc as Record<string, unknown>)["function"];
+      if (typeof fn !== "object" || fn === null) return true;
+      const args = (fn as Record<string, unknown>)["arguments"];
+      if (typeof args === "string" && args.length > 0) {
+        try {
+          const parsed = JSON.parse(args);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return true;
+        } catch {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  return content.length === 0;
+}
+
+function inspectNormalizedSseChunk(
+  trimmedLine: string,
+  toolArgsByIndex: Map<number, string>,
+): { hasContent: boolean; hasToolCall: boolean; finishReason: string | undefined } {
+  let hasContent = false;
+  let hasToolCall = false;
+  let finishReason: string | undefined = undefined;
+  if (!trimmedLine.startsWith("data:")) {
+    return { hasContent, hasToolCall, finishReason };
+  }
+  const payload = trimmedLine.slice(5).trim();
+  if (payload.length === 0 || payload === "[DONE]") {
+    return { hasContent, hasToolCall, finishReason };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return { hasContent, hasToolCall, finishReason };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { hasContent, hasToolCall, finishReason };
+  }
+  const choices = (parsed as Record<string, unknown>)["choices"];
+  if (!Array.isArray(choices)) {
+    return { hasContent, hasToolCall, finishReason };
+  }
+  for (const choice of choices) {
+    if (typeof choice !== "object" || choice === null || Array.isArray(choice)) continue;
+    const c = choice as Record<string, unknown>;
+    if (typeof c["finish_reason"] === "string" && c["finish_reason"].length > 0) {
+      finishReason = c["finish_reason"];
+    }
+    const delta = c["delta"];
+    if (typeof delta !== "object" || delta === null || Array.isArray(delta)) continue;
+    const d = delta as Record<string, unknown>;
+    if (typeof d["content"] === "string" && d["content"].trim().length > 0) {
+      hasContent = true;
+    }
+    const tcs = d["tool_calls"];
+    if (Array.isArray(tcs) && tcs.length > 0) {
+      hasToolCall = true;
+      for (const tc of tcs) {
+        if (typeof tc !== "object" || tc === null || Array.isArray(tc)) continue;
+        const tcObj = tc as Record<string, unknown>;
+        const idx = typeof tcObj["index"] === "number" ? tcObj["index"] : 0;
+        const fn = tcObj["function"];
+        if (typeof fn === "object" && fn !== null && !Array.isArray(fn)) {
+          const argDelta = (fn as Record<string, unknown>)["arguments"];
+          if (typeof argDelta === "string") {
+            toolArgsByIndex.set(idx, (toolArgsByIndex.get(idx) ?? "") + argDelta);
+          } else if (!toolArgsByIndex.has(idx)) {
+            toolArgsByIndex.set(idx, "");
+          }
+        }
+      }
+    }
+  }
+  return { hasContent, hasToolCall, finishReason };
 }

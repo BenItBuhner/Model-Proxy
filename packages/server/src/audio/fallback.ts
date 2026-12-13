@@ -8,10 +8,7 @@ import type { AudioTranscriptionRequest } from "@model-proxy/contracts/schemas/a
 import { audioModelConfigLoader } from "../config/audio-model-loader.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { currentRequestId, emit, nowIso } from "../observability/request-context.ts";
-import {
-  KeyCycleTracker,
-  type ErrorAction,
-} from "../providers/api-key-manager.ts";
+import { KeyCycleTracker, type ErrorAction } from "../providers/api-key-manager.ts";
 import { createLogger } from "../observability/logger.ts";
 import { isAbortLikeError } from "../routing/error-classification.ts";
 import {
@@ -217,10 +214,7 @@ export class AudioFallbackRouter {
     return this.collectRouteConfigsRecursive(logicalModel, false);
   }
 
-  private collectRouteConfigsRecursive(
-    logicalModel: string,
-    isFallback: boolean,
-  ): RouteTuple[] {
+  private collectRouteConfigsRecursive(logicalModel: string, isFallback: boolean): RouteTuple[] {
     if (this.visited.has(logicalModel)) return [];
     this.visited.add(logicalModel);
     let config: AudioModelRoutingConfig;
@@ -259,8 +253,7 @@ export class AudioFallbackRouter {
     const options: ConstructorParameters<typeof KeyCycleTracker>[0] = {
       provider: routeConfig.provider,
       model: routeConfig.model,
-      routeCooldownSeconds:
-        routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
+      routeCooldownSeconds: routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
     };
     if (maxKeyCycles !== undefined) options.maxCycles = maxKeyCycles;
     try {
@@ -290,8 +283,7 @@ export class AudioFallbackRouter {
       apiKeyEnvVar,
       functionId: routeConfig.function_id,
       timeoutSeconds: routeConfig.timeout_seconds ?? modelConfig.timeout_seconds,
-      cooldownSeconds:
-        routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
+      cooldownSeconds: routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
       languageDefault: routeConfig.language_default,
       responseFormatDefault: routeConfig.response_format_default,
       capabilities: routeConfig.capabilities ?? {},
@@ -370,4 +362,3 @@ function keyHint(apiKey: string): string {
   if (apiKey.length === 0) return "(none)";
   return apiKey.length >= 4 ? `...${apiKey.slice(-4)}` : "****";
 }
-

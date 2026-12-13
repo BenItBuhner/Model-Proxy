@@ -10,10 +10,8 @@ import { parseJwtClaims } from "./codex-oauth.ts";
 
 export const SUPERGROK_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
 export const SUPERGROK_AUTH_ISSUER = "https://auth.x.ai";
-export const SUPERGROK_SCOPE =
-  "openid profile email offline_access grok-cli:access api:access";
-export const SUPERGROK_DEVICE_GRANT =
-  "urn:ietf:params:oauth:grant-type:device_code";
+export const SUPERGROK_SCOPE = "openid profile email offline_access grok-cli:access api:access";
+export const SUPERGROK_DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 export interface SuperGrokDeviceFlow {
   id: string;
@@ -44,10 +42,12 @@ function clientId(): string {
   return (process.env["SUPERGROK_CLIENT_ID"] ?? SUPERGROK_CLIENT_ID).trim();
 }
 
-export async function beginSuperGrokDeviceFlow(input: {
-  ownerUserId?: string;
-  shared?: boolean;
-} = {}): Promise<SuperGrokDeviceFlow> {
+export async function beginSuperGrokDeviceFlow(
+  input: {
+    ownerUserId?: string;
+    shared?: boolean;
+  } = {},
+): Promise<SuperGrokDeviceFlow> {
   const response = await formRequest(`${issuer()}/oauth2/device/code`, {
     client_id: clientId(),
     scope: SUPERGROK_SCOPE,
@@ -119,9 +119,7 @@ export async function pollSuperGrokDeviceFlow(
   throw new Error("xAI device authorization expired");
 }
 
-export async function refreshSuperGrokAccount(
-  account: ProviderAccount,
-): Promise<ProviderAccount> {
+export async function refreshSuperGrokAccount(account: ProviderAccount): Promise<ProviderAccount> {
   if (account.refreshToken === undefined) throw new Error("SuperGrok account has no refresh token");
   const response = await formRequest(`${issuer()}/oauth2/token`, {
     grant_type: "refresh_token",
@@ -229,4 +227,3 @@ function numberField(value: unknown, fallback: number): number {
         : Number.NaN;
   return Number.isFinite(number) && number > 0 ? number : fallback;
 }
-

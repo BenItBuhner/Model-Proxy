@@ -11,12 +11,25 @@ const fusionConfig: FusionConfig = {
   task_divider: { model_routing: "divider", timeout_seconds: 30, max_subtasks: 4 },
   effort_levels: {
     1: { model_routing: "fast" },
-    2: { subagent_count: { min: 2, max: 4 }, model_routings: ["worker"], tools: ["context_search"] },
-    3: { subagent_count: { min: 4, max: 8 }, model_routings: ["worker"], tools: ["context_search", "web_search"] },
+    2: {
+      subagent_count: { min: 2, max: 4 },
+      model_routings: ["worker"],
+      tools: ["context_search"],
+    },
+    3: {
+      subagent_count: { min: 4, max: 8 },
+      model_routings: ["worker"],
+      tools: ["context_search", "web_search"],
+    },
   },
   fusion: { model_routing: "fuser", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   getMe,
   getHealth,
@@ -85,6 +85,11 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   const [principal, setPrincipal] = useState<PrincipalInfo | undefined>(undefined);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference | undefined>(undefined);
+  const mobileDialogRef = useRef<HTMLElement>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closedByNavigationRef = useRef(false);
+  const backgroundRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +112,9 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   }, []);
 
   useEffect(() => {
+    // Navigation closes the drawer; focus then belongs to the new page, not
+    // the trigger that opened the drawer.
+    closedByNavigationRef.current = true;
     setMobileNavOpen(false);
   }, [pathname]);
 
@@ -114,16 +122,61 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
     if (!mobileNavOpen) return;
 
     const previousOverflow = document.body.style.overflow;
+    closedByNavigationRef.current = false;
+    // React 18 does not forward the `inert` prop, so set the attribute directly.
+    const background = backgroundRef.current;
+    background?.setAttribute("inert", "");
+    const dialog = mobileDialogRef.current;
+    const trigger = mobileTriggerRef.current;
+    const focusableSelector = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      "[tabindex]:not([tabindex='-1'])",
+    ].join(",");
+    const focusableElements = (): HTMLElement[] =>
+      dialog === null ? [] : Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
+    const initialFocus = dialog?.querySelector<HTMLElement>("[data-mobile-nav-initial-focus]");
+    (initialFocus ?? focusableElements()[0] ?? dialog)?.focus();
+
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setMobileNavOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobileNavOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || dialog === null) return;
+
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialog.contains(active))) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
 
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown);
 
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      background?.removeAttribute("inert");
+      const restoreTarget = restoreFocusRef.current ?? trigger;
+      restoreFocusRef.current = null;
+      if (!closedByNavigationRef.current && restoreTarget?.isConnected) restoreTarget.focus();
     };
   }, [mobileNavOpen]);
 
@@ -158,6 +211,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   return (
     <div className="min-h-screen">
       <MobileSiderail
+        dialogRef={mobileDialogRef}
         health={health}
         healthErr={healthErr}
         isOpen={mobileNavOpen}
@@ -168,15 +222,22 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         principal={principal}
         themePreference={themePreference ?? "system"}
       />
-      <div className="mx-auto flex min-h-screen max-w-[1400px] flex-col px-4 py-4 lg:flex-row lg:px-6 lg:py-8">
+      <div
+        className="mx-auto flex min-h-screen max-w-[1400px] flex-col px-4 py-4 lg:flex-row lg:px-6 lg:py-8"
+        ref={backgroundRef}
+      >
         <header className="sticky top-0 z-40 -mx-4 mb-5 flex items-center justify-between border-b border-ink-500 bg-ink-900/95 px-4 py-3 backdrop-blur lg:hidden">
           <BrandMark />
           <button
+            ref={mobileTriggerRef}
             type="button"
             aria-controls="mobile-siderail"
             aria-expanded={mobileNavOpen}
             aria-label="Open navigation"
-            onClick={() => setMobileNavOpen(true)}
+            onClick={() => {
+              restoreFocusRef.current = document.activeElement as HTMLElement | null;
+              setMobileNavOpen(true);
+            }}
             className="group inline-flex h-10 w-10 items-center justify-center border border-ink-300 bg-ink-700 text-bone-900 shadow-edge transition-colors hover:border-phosphor-500 hover:text-phosphor-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
           >
             <span className="sr-only">Open navigation</span>
@@ -199,15 +260,14 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
           />
         </aside>
 
-        <main className="flex-1 min-w-0 animate-flicker-in">
-          {children}
-        </main>
+        <main className="flex-1 min-w-0 animate-flicker-in">{children}</main>
       </div>
     </div>
   );
 }
 
 function MobileSiderail({
+  dialogRef,
   health,
   healthErr,
   isOpen,
@@ -218,6 +278,7 @@ function MobileSiderail({
   principal,
   themePreference,
 }: {
+  dialogRef: React.RefObject<HTMLElement>;
   health: HealthDetailed | undefined;
   healthErr: string | undefined;
   isOpen: boolean;
@@ -247,10 +308,12 @@ function MobileSiderail({
         )}
       />
       <aside
+        ref={dialogRef}
         id="mobile-siderail"
         role="dialog"
         aria-label="Navigation menu"
-        aria-modal="true"
+        aria-modal={isOpen ? true : undefined}
+        tabIndex={-1}
         className={cn(
           "absolute left-0 top-0 flex h-dvh w-[min(20rem,calc(100vw-2rem))] flex-col gap-8 border-r border-ink-300 bg-ink-850 px-6 py-6 shadow-[0_0_40px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-out",
           isOpen ? "translate-x-0" : "-translate-x-full",
@@ -260,6 +323,7 @@ function MobileSiderail({
           action={
             <button
               type="button"
+              data-mobile-nav-initial-focus
               aria-label="Close navigation"
               onClick={onClose}
               className="relative h-9 w-9 shrink-0 border border-ink-300 bg-ink-700 text-bone-900 shadow-edge transition-colors hover:border-phosphor-500 hover:text-phosphor-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
@@ -291,9 +355,7 @@ function ThemeToggle({
 }): React.ReactElement {
   return (
     <div className="space-y-2">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-        theme
-      </div>
+      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">theme</div>
       <div
         className="grid grid-cols-3 gap-1 bg-ink-800 p-1 shadow-edge"
         role="group"
@@ -366,6 +428,7 @@ function SideRailContent({
               key={item.href}
               href={item.href}
               onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "group flex items-center justify-between border-l-2 border-transparent px-3 py-2 font-mono text-[11px] uppercase tracking-[0.2em] transition-colors",
                 active
@@ -375,6 +438,7 @@ function SideRailContent({
             >
               <span className="flex items-center gap-3">
                 <span
+                  aria-hidden="true"
                   className={cn(
                     "text-bone-300 group-hover:text-phosphor-500",
                     active && "text-phosphor-500",
@@ -384,7 +448,11 @@ function SideRailContent({
                 </span>
                 {item.label}
               </span>
-              {active ? <span className="text-phosphor-500">›</span> : null}
+              {active ? (
+                <span aria-hidden="true" className="text-phosphor-500">
+                  ›
+                </span>
+              ) : null}
             </Link>
           );
         })}
@@ -470,4 +538,3 @@ function SystemStatus({
     </div>
   );
 }
-

@@ -86,6 +86,7 @@ class GeminiFakeProvider implements BaseProvider {
     _args: OpenAICallArgs,
     _ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown> {
+    yield* [];
     throw new Error("not implemented");
   }
 
@@ -179,9 +180,7 @@ describe("parseRetryAfterFromErrorBody (Gemini)", () => {
   });
 
   test("reads a bare error.retryDelay duration", () => {
-    expect(
-      parseRetryAfterFromErrorBody(JSON.stringify({ error: { retryDelay: "60s" } })),
-    ).toBe(60);
+    expect(parseRetryAfterFromErrorBody(JSON.stringify({ error: { retryDelay: "60s" } }))).toBe(60);
   });
 
   test("reads 'Please retry in Ns' when RetryInfo is absent", () => {

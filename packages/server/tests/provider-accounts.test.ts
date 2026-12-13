@@ -42,9 +42,7 @@ describe("provider account store", () => {
       shared: true,
     });
     const row = getOperationalDb()
-      .query(
-        "SELECT access_token, refresh_token FROM provider_accounts WHERE id = $id",
-      )
+      .query("SELECT access_token, refresh_token FROM provider_accounts WHERE id = $id")
       .get({ $id: account.id }) as {
       access_token: string;
       refresh_token: string;

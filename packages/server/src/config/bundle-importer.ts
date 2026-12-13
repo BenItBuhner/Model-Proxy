@@ -23,11 +23,7 @@ import {
   listProviderConfigs,
   writeProviderConfig,
 } from "./provider-writer.ts";
-import {
-  getRawModelConfig,
-  listModelConfigs,
-  writeModelConfig,
-} from "./model-writer.ts";
+import { getRawModelConfig, listModelConfigs, writeModelConfig } from "./model-writer.ts";
 import { readConfigValues, upsertConfigValues } from "./config-store.ts";
 import { getWritableConfigDir } from "./paths.ts";
 import { normalizeModel, normalizeProvider } from "./bundle-normalizer.ts";
@@ -179,8 +175,7 @@ function stageBundle(bundle: ConfigBundle, opts: ImportOptions | undefined): Sta
       const config = parsed.data;
       const alreadyExists = existing.has(name);
       const existingRaw = alreadyExists ? readExistingProvider(name) : undefined;
-      const existingIsSame =
-        existingRaw !== undefined && sameJson(existingRaw, config);
+      const existingIsSame = existingRaw !== undefined && sameJson(existingRaw, config);
 
       if (!alreadyExists) providerDiff.add.push(name);
       else if (existingIsSame) providerDiff.unchanged.push(name);
@@ -238,8 +233,7 @@ function stageBundle(bundle: ConfigBundle, opts: ImportOptions | undefined): Sta
       const config = parsed.data;
       const alreadyExists = existing.has(name);
       const existingRaw = alreadyExists ? readExistingModel(name) : undefined;
-      const existingIsSame =
-        existingRaw !== undefined && sameJson(existingRaw, config);
+      const existingIsSame = existingRaw !== undefined && sameJson(existingRaw, config);
 
       if (!alreadyExists) modelDiff.add.push(name);
       else if (existingIsSame) modelDiff.unchanged.push(name);
@@ -262,10 +256,7 @@ function stageBundle(bundle: ConfigBundle, opts: ImportOptions | undefined): Sta
 /**
  * Compute the env diff. Uses the section flag but never actually writes here.
  */
-function computeEnvDiff(
-  bundle: ConfigBundle,
-  sectionEnabled: boolean,
-): BundleDiff["env"] {
+function computeEnvDiff(bundle: ConfigBundle, sectionEnabled: boolean): BundleDiff["env"] {
   const diff: BundleDiff["env"] = {
     add: [],
     overwrite: [],
@@ -292,10 +283,7 @@ function computeEnvDiff(
  * Dry-run: read current on-disk state, run validation + normalization, and
  * return what *would* be written without touching disk.
  */
-export function previewBundle(
-  bundle: ConfigBundle,
-  opts?: ImportOptions,
-): BundleDiff {
+export function previewBundle(bundle: ConfigBundle, opts?: ImportOptions): BundleDiff {
   const sections = defaultSections(opts);
   const staged = stageBundle(bundle, opts);
   return {
@@ -315,10 +303,7 @@ export function previewBundle(
  * Conflicts: `conflict_policy` controls whether an existing provider/model
  * gets overwritten (default) or skipped.
  */
-export function applyBundle(
-  bundle: ConfigBundle,
-  opts?: ImportOptions,
-): ImportReport {
+export function applyBundle(bundle: ConfigBundle, opts?: ImportOptions): ImportReport {
   const sections = defaultSections(opts);
   const conflictPolicy = opts?.conflict_policy ?? "overwrite";
   const staged = stageBundle(bundle, opts);

@@ -2,7 +2,7 @@
 
 import type { RequestLogRecord } from "@model-proxy/contracts/api/log-records.ts";
 
-import { apiFetch } from "./api";
+import { ApiException, apiFetch } from "./api";
 
 export type { RequestLogRecord } from "@model-proxy/contracts/api/log-records.ts";
 
@@ -104,10 +104,7 @@ export interface EnvEntry {
 
 // -------- Health --------
 export function getHealth(signal?: AbortSignal): Promise<HealthDetailed> {
-  return apiFetch<HealthDetailed>(
-    "/health/detailed",
-    signal !== undefined ? { signal } : {},
-  );
+  return apiFetch<HealthDetailed>("/health/detailed", signal !== undefined ? { signal } : {});
 }
 
 // -------- First-run setup --------
@@ -159,7 +156,11 @@ export interface LogsResponse {
   filters_applied?: ObservabilityFilters;
 }
 
-export async function getLogs(limit = 100, offset = 0, filters: ObservabilityFilters = {}): Promise<LogsResponse> {
+export async function getLogs(
+  limit = 100,
+  offset = 0,
+  filters: ObservabilityFilters = {},
+): Promise<LogsResponse> {
   return apiFetch(`/v1/admin/logs?${observabilityQuery({ limit, offset, filters })}`);
 }
 
@@ -191,18 +192,24 @@ export function getAnalyticsTimeseries(
   filters: ObservabilityFilters = {},
   bucket: "hour" | "day" = "hour",
 ): Promise<AnalyticsTimeseriesResponse> {
-  return apiFetch(`/v1/admin/analytics/timeseries?${observabilityQuery({ filters, extra: { bucket } })}`);
+  return apiFetch(
+    `/v1/admin/analytics/timeseries?${observabilityQuery({ filters, extra: { bucket } })}`,
+  );
 }
 
 export function getAnalyticsPricing(): Promise<{ pricing: Record<string, unknown> }> {
   return apiFetch("/v1/admin/analytics/pricing");
 }
 
-export function saveAnalyticsPricing(pricing: Record<string, unknown>): Promise<{ pricing: Record<string, unknown> }> {
+export function saveAnalyticsPricing(
+  pricing: Record<string, unknown>,
+): Promise<{ pricing: Record<string, unknown> }> {
   return apiFetch("/v1/admin/analytics/pricing", { method: "PUT", body: pricing });
 }
 
-export function getStoredCompletion(requestId: string): Promise<{ completion: Record<string, unknown> }> {
+export function getStoredCompletion(
+  requestId: string,
+): Promise<{ completion: Record<string, unknown> }> {
   return apiFetch(`/v1/admin/storage/completions/${encodeURIComponent(requestId)}`);
 }
 
@@ -302,7 +309,9 @@ export async function getEnv(reveal = false): Promise<{ entries: EnvEntry[]; pat
   return apiFetch(`/v1/admin/config/env${reveal ? "?reveal=true" : ""}`);
 }
 
-export async function saveEnv(entries: Array<{ key: string; value: string }>): Promise<{
+export async function saveEnv(
+  entries: Array<{ key: string; value: string } | { key: string; keepFrom: string }>,
+): Promise<{
   applied: number;
   skipped: string[];
   path: string;
@@ -354,7 +363,11 @@ export interface InviteRecord {
   createdAt: string;
 }
 
-export function getMe(): Promise<{ principal: PrincipalInfo; signup: SignupSettings; owner_user_exists: boolean }> {
+export function getMe(): Promise<{
+  principal: PrincipalInfo;
+  signup: SignupSettings;
+  owner_user_exists: boolean;
+}> {
   return apiFetch("/v1/auth/me");
 }
 
@@ -373,10 +386,16 @@ export function getCurrentUserAnalyticsTimeseries(
   filters: ObservabilityFilters = {},
   bucket: "hour" | "day" = "hour",
 ): Promise<AnalyticsTimeseriesResponse> {
-  return apiFetch(`/v1/user/analytics/timeseries?${observabilityQuery({ filters, extra: { bucket } })}`);
+  return apiFetch(
+    `/v1/user/analytics/timeseries?${observabilityQuery({ filters, extra: { bucket } })}`,
+  );
 }
 
-export function getCurrentUserLogs(limit = 100, offset = 0, filters: ObservabilityFilters = {}): Promise<LogsResponse> {
+export function getCurrentUserLogs(
+  limit = 100,
+  offset = 0,
+  filters: ObservabilityFilters = {},
+): Promise<LogsResponse> {
   return apiFetch(`/v1/user/logs?${observabilityQuery({ limit, offset, filters })}`);
 }
 
@@ -384,11 +403,16 @@ export function listUsersAdmin(): Promise<{ users: UserRecord[] }> {
   return apiFetch("/v1/admin/users");
 }
 
-export function getUserEntitlements(userId: string): Promise<{ entitlements: Array<Record<string, unknown>> }> {
+export function getUserEntitlements(
+  userId: string,
+): Promise<{ entitlements: Array<Record<string, unknown>> }> {
   return apiFetch(`/v1/admin/users/${encodeURIComponent(userId)}/entitlements`);
 }
 
-export function saveUserEntitlements(userId: string, entitlements: Array<Record<string, unknown>>): Promise<{ entitlements: Array<Record<string, unknown>> }> {
+export function saveUserEntitlements(
+  userId: string,
+  entitlements: Array<Record<string, unknown>>,
+): Promise<{ entitlements: Array<Record<string, unknown>> }> {
   return apiFetch(`/v1/admin/users/${encodeURIComponent(userId)}/entitlements`, {
     method: "PUT",
     body: { entitlements },
@@ -399,7 +423,10 @@ export function getUserLimits(userId: string): Promise<{ limits: Record<string, 
   return apiFetch(`/v1/admin/users/${encodeURIComponent(userId)}/limits`);
 }
 
-export function saveUserLimits(userId: string, limits: Record<string, unknown>): Promise<{ limits: Record<string, unknown> }> {
+export function saveUserLimits(
+  userId: string,
+  limits: Record<string, unknown>,
+): Promise<{ limits: Record<string, unknown> }> {
   return apiFetch(`/v1/admin/users/${encodeURIComponent(userId)}/limits`, {
     method: "PUT",
     body: limits,
@@ -410,7 +437,9 @@ export function listInvitesAdmin(): Promise<{ invites: InviteRecord[] }> {
   return apiFetch("/v1/admin/invites");
 }
 
-export function createInviteAdmin(input: Record<string, unknown>): Promise<{ invite: InviteRecord; token: string }> {
+export function createInviteAdmin(
+  input: Record<string, unknown>,
+): Promise<{ invite: InviteRecord; token: string }> {
   return apiFetch("/v1/admin/invites", { method: "POST", body: input });
 }
 
@@ -418,11 +447,15 @@ export function getSignupSettingsAdmin(): Promise<{ signup: SignupSettings }> {
   return apiFetch("/v1/admin/signup-settings");
 }
 
-export function saveSignupSettingsAdmin(input: Record<string, unknown>): Promise<{ signup: SignupSettings }> {
+export function saveSignupSettingsAdmin(
+  input: Record<string, unknown>,
+): Promise<{ signup: SignupSettings }> {
   return apiFetch("/v1/admin/signup-settings", { method: "PUT", body: input });
 }
 
-export function createUserApiKey(label: string): Promise<{ api_key: { id: string; key: string; keyPrefix: string; keyLastFour: string } }> {
+export function createUserApiKey(
+  label: string,
+): Promise<{ api_key: { id: string; key: string; keyPrefix: string; keyLastFour: string } }> {
   return apiFetch("/v1/user/api-keys", { method: "POST", body: { label } });
 }
 
@@ -474,6 +507,16 @@ export interface DeviceFlowRecord {
   verification_url: string;
   interval_ms: number;
   expires_at: string;
+}
+
+/** False when the server runs with MODEL_PROXY_LEGACY_PROVIDERS=off (routes not mounted). */
+export async function legacyAccountsAvailable(): Promise<boolean> {
+  try {
+    await apiFetch("/v1/accounts/status");
+    return true;
+  } catch (reason) {
+    return !(reason instanceof ApiException && reason.status === 404);
+  }
 }
 
 export function listProviderAccounts(): Promise<{ accounts: ProviderAccountRecord[] }> {
@@ -554,7 +597,6 @@ export async function removeProviderAccount(accountId: string): Promise<void> {
     method: "DELETE",
   });
 }
-
 
 // -------- Proxies --------
 export interface ProxyProviderStatus {

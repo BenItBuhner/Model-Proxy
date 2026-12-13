@@ -5,7 +5,6 @@ import { isObject } from "../shared/utils.ts";
  * `_fix_missing_tool_responses` / `_fix_missing_tool_results_anthropic`.
  */
 
-
 export function fixMissingToolResponsesOpenAI(
   request: Record<string, unknown>,
 ): Record<string, unknown> {

@@ -7,11 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Badge, StatusDot } from "@/components/ui/badge";
-import {
-  listAudioModels,
-  transcribeAudio,
-  type AudioTranscriptionResult,
-} from "@/lib/audio-api";
+import { listAudioModels, transcribeAudio, type AudioTranscriptionResult } from "@/lib/audio-api";
 import { generateRequestId, openEventStream } from "@/lib/test-dispatch";
 import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 
@@ -19,11 +15,7 @@ const FORMATS = ["json", "text", "verbose_json", "srt", "vtt"] as const;
 const LEVEL_BAR_COUNT = 28;
 const IDLE_LEVELS: number[] = Array.from({ length: LEVEL_BAR_COUNT }, () => 0);
 
-export function AudioBody({
-  embedded = false,
-}: {
-  embedded?: boolean;
-}): React.ReactElement {
+export function AudioBody({ embedded = false }: { embedded?: boolean }): React.ReactElement {
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState("transcribe-1");
   const [responseFormat, setResponseFormat] = useState("json");
@@ -50,9 +42,7 @@ export function AudioBody({
   const audioProcessorRef = useRef<ScriptProcessorNode | undefined>(undefined);
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const recordingSampleRateRef = useRef(16000);
-  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(
-    undefined,
-  );
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const levelsRef = useRef<number[]>(IDLE_LEVELS.slice());
   const levelFrameRef = useRef<number | undefined>(undefined);
   const [levels, setLevels] = useState<number[]>(IDLE_LEVELS);
@@ -95,7 +85,7 @@ export function AudioBody({
         const ids = res.data.map((item) => item.id);
         setModels(ids);
         setModel((current) =>
-          ids.length > 0 && !ids.includes(current) ? ids[0] ?? current : current,
+          ids.length > 0 && !ids.includes(current) ? (ids[0] ?? current) : current,
         );
       })
       .catch((err) => setStatus(`model load failed: ${(err as Error).message}`));
@@ -212,11 +202,9 @@ export function AudioBody({
     } catch (err) {
       cleanupRecorder();
       setRecordingState("error");
-      setRecordingStatus(
-        err instanceof Error ? err.message : "microphone permission failed",
-      );
+      setRecordingStatus(err instanceof Error ? err.message : "microphone permission failed");
     }
-  }, [cleanupRecorder, stopRecordingTimer]);
+  }, [cleanupRecorder]);
 
   const stopRecording = useCallback(() => {
     if (recordingState === "recording") {
@@ -295,8 +283,8 @@ export function AudioBody({
                     Voice recorder
                   </div>
                   <p className="mt-1 text-sm text-bone-500">
-                    Record directly from your microphone, preview it, then send it
-                    through the selected transcription route.
+                    Record directly from your microphone, preview it, then send it through the
+                    selected transcription route.
                   </p>
                 </div>
                 <Badge
@@ -322,9 +310,7 @@ export function AudioBody({
                   {levels.map((level, index) => {
                     const scaled = Math.min(1, Math.sqrt(level) * 2.6);
                     const isActive = recordingState === "recording";
-                    const pixels = isActive
-                      ? Math.max(3, Math.round(scaled * 52))
-                      : 3;
+                    const pixels = isActive ? Math.max(3, Math.round(scaled * 52)) : 3;
                     return (
                       <span
                         key={index}
@@ -345,7 +331,9 @@ export function AudioBody({
                   <Button
                     type="button"
                     onClick={startRecording}
-                    disabled={busy || recordingState === "requesting" || recordingState === "recording"}
+                    disabled={
+                      busy || recordingState === "requesting" || recordingState === "recording"
+                    }
                     variant={recordingState === "ready" ? "outline" : "primary"}
                   >
                     {recordingState === "requesting" ? "Requesting" : "Record voice"}
@@ -372,11 +360,7 @@ export function AudioBody({
                 </div>
 
                 {recordedUrl !== undefined ? (
-                  <audio
-                    controls
-                    src={recordedUrl}
-                    className="w-full accent-phosphor-500"
-                  >
+                  <audio controls src={recordedUrl} className="w-full accent-phosphor-500">
                     <track kind="captions" />
                   </audio>
                 ) : null}
@@ -496,7 +480,9 @@ export function AudioBody({
                 Stop
               </Button>
               <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-bone-300">
-                <StatusDot tone={busy ? "phosphor" : status.startsWith("error") ? "danger" : "muted"} />
+                <StatusDot
+                  tone={busy ? "phosphor" : status.startsWith("error") ? "danger" : "muted"}
+                />
                 {status}
               </span>
             </div>
@@ -524,12 +510,7 @@ export function AudioBody({
           </Panel>
 
           <Panel title="events" className="min-h-0" bodyClassName="h-full p-0">
-            <EventTimeline
-              events={events}
-              live={busy}
-              onClear={() => setEvents([])}
-              compact
-            />
+            <EventTimeline events={events} live={busy} onClear={() => setEvents([])} compact />
           </Panel>
         </div>
       </div>
@@ -545,7 +526,9 @@ function renderResult(body: unknown, streamText: string): string {
 }
 
 function formatSeconds(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+  const minutes = Math.floor(totalSeconds / 60)
+    .toString()
+    .padStart(2, "0");
   const seconds = (totalSeconds % 60).toString().padStart(2, "0");
   return `${minutes}:${seconds}`;
 }
@@ -585,5 +568,3 @@ function writeAscii(view: DataView, offset: number, text: string): void {
     view.setUint8(offset + index, text.charCodeAt(index));
   }
 }
-
-

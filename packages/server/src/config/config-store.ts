@@ -1,9 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 import { openCredential, sealCredential } from "../accounts/secret-box.ts";
 import { createLogger } from "../observability/logger.ts";
+import { isObject } from "../shared/utils.ts";
 import { getWritableConfigDir } from "./paths.ts";
 
 const log = createLogger("config.store");
@@ -13,10 +25,9 @@ const log = createLogger("config.store");
  *
  * Two JSON files under `<dataDir>/config/`:
  *   - settings.json  plain key/value settings (host, ports, tuning knobs)
- *   - secrets.json   secret values (API keys, tokens) sealed with AES-256-GCM
- *                    Optionally the whole file is SOPS-encrypted (age); see
- *                    `docs/secrets-sops.md`. A SOPS file is decrypted with the
- *                    `sops` binary at read time and re-encrypted on write.
+ *   - secrets.json   secret values (API keys, tokens) sealed with AES-256-GCM,
+ *                    optionally SOPS (age) encrypted as a whole; see
+ *                    `docs/secrets-sops.md`.
  *
  * Values are hydrated into `process.env` at boot so every existing consumer
  * keeps working. Real environment variables set by the operator always win —
@@ -50,6 +61,10 @@ interface SecretsFileShape {
   secrets: Record<string, string>;
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
 function settingsPath(): string {
   return join(getWritableConfigDir(), SETTINGS_FILE);
 }
@@ -58,40 +73,65 @@ function secretsPath(): string {
   return join(getWritableConfigDir(), SECRETS_FILE);
 }
 
-function readJson<T>(path: string, fallback: T): T {
+function readJson(path: string, fallback: unknown): unknown {
   if (!existsSync(path)) return fallback;
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as T;
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
   } catch (err) {
-    log.warn("unreadable config store file; treating as empty", {
+    log.error("unreadable config store file; failing closed", {
       path,
       err: String(err),
     });
-    return fallback;
+    throw new Error(`Cannot read config store file ${path}: ${(err as Error).message}`, {
+      cause: err,
+    });
   }
 }
 
-function writeJson(path: string, value: unknown, mode?: number): void {
+function writeJson(path: string, value: unknown, mode = 0o600): void {
+  writeFileAtomic(path, JSON.stringify(value, null, 2) + "\n", mode);
+}
+
+/** Temp file + fsync + rename, so a crash never leaves a torn config file. */
+function writeFileAtomic(path: string, text: string, mode = 0o600): void {
   mkdirSync(dirname(path), { recursive: true });
-  const options: { encoding: "utf8"; mode?: number } = { encoding: "utf8" };
-  if (mode !== undefined) options.mode = mode;
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n", options);
+  const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tempPath, text, {
+      encoding: "utf8",
+      mode,
+      flag: "wx",
+    });
+    const fd = openSync(tempPath, "r+");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tempPath, path);
+  } catch (err) {
+    rmSync(tempPath, { force: true });
+    throw err;
+  }
 }
 
 function readSettingsFile(): Record<string, string> {
-  return readJson<SettingsFileShape>(settingsPath(), { version: 1, settings: {} }).settings;
+  const file = readJson(settingsPath(), { version: 1, settings: {} });
+  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["settings"])) {
+    throw new Error(`Invalid settings config store shape in ${settingsPath()}`);
+  }
+  return { ...file["settings"] };
 }
+
+// ---------- Optional SOPS (age) encryption of secrets.json ----------
+// Values inside secrets.json are always AES-256-GCM sealed; SOPS adds a second,
+// file-level layer whose key never touches the proxy's own data directory.
 
 const SOPS_BIN = (): string => process.env["MODEL_PROXY_SOPS_BIN"]?.trim() || "sops";
 
 /** True when a parsed JSON document carries SOPS metadata. */
 export function isSopsDocument(value: unknown): boolean {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "sops" in value &&
-    typeof (value as { sops?: unknown }).sops === "object"
-  );
+  return isObject(value) && isObject(value["sops"]);
 }
 
 function sopsRequired(): boolean {
@@ -99,7 +139,16 @@ function sopsRequired(): boolean {
   return v === "1" || v === "true" || v === "required";
 }
 
-const SOPS_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "SOPS_AGE_KEY_FILE", "SOPS_AGE_KEY", "SOPS_AGE_KEY_CMD", "SOPS_AGE_SSH_PRIVATE_KEY_FILE"];
+const SOPS_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "XDG_CONFIG_HOME",
+  "SOPS_AGE_KEY_FILE",
+  "SOPS_AGE_KEY",
+  "SOPS_AGE_KEY_CMD",
+  "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+];
 
 function runSops(args: string[]): string {
   // Only the variables sops needs: hydrated provider keys never reach the child.
@@ -120,45 +169,49 @@ function runSops(args: string[]): string {
 function sopsRecipients(existing: unknown): string[] {
   const env = process.env["MODEL_PROXY_SOPS_AGE_RECIPIENTS"]?.trim();
   if (env) return env.split(/[\s,]+/).filter((r) => r.length > 0);
-  const age = (existing as { sops?: { age?: Array<{ recipient?: string }> } } | undefined)?.sops?.age;
+  const age = (existing as { sops?: { age?: Array<{ recipient?: string }> } } | undefined)?.sops
+    ?.age;
   return (age ?? []).map((a) => a.recipient ?? "").filter((r) => r.length > 0);
 }
 
 let sopsManaged = false;
 let sopsKnownRecipients: string[] = [];
 
-function readSecretsDocument(): SecretsFileShape {
+function validSecretsShape(file: unknown, origin: string): Record<string, string> {
+  if (!isObject(file) || file["version"] !== 1 || !isStringRecord(file["secrets"])) {
+    throw new Error(`Invalid secrets config store shape in ${origin}`);
+  }
+  return { ...file["secrets"] };
+}
+
+/** Sealed (still AES-encrypted) secret values. Fails closed on anything unreadable. */
+function readSealedSecrets(): Record<string, string> {
   const path = secretsPath();
   if (!existsSync(path)) {
     sopsManaged = sopsRequired();
-    return { version: 1, secrets: {} };
+    return {};
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
-  } catch (err) {
-    if (sopsRequired()) throw new Error(`secrets.json is unreadable and SOPS is required: ${String(err)}`);
-    log.warn("unreadable config store file; treating as empty", { path, err: String(err) });
-    return { version: 1, secrets: {} };
-  }
+  const raw = readJson(path, undefined);
   if (!isSopsDocument(raw)) {
     if (sopsRequired()) {
       throw new Error("MODEL_PROXY_SECRETS_SOPS is set but secrets.json is not SOPS-encrypted");
     }
     sopsManaged = false;
-    return raw as SecretsFileShape;
+    return validSecretsShape(raw, path);
   }
   sopsManaged = true;
   sopsKnownRecipients = sopsRecipients(raw);
-  // Fail fast: a SOPS file that cannot be decrypted must not boot with zero keys.
+  // A SOPS file that cannot be decrypted must not boot with zero keys.
   let plain: string;
   try {
     plain = runSops(["--decrypt", "--input-type", "json", "--output-type", "json", path]);
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").split("\n")[0];
-    throw new Error(`failed to decrypt SOPS secrets.json (is SOPS_AGE_KEY_FILE mounted?): ${stderr || String(err)}`);
+    throw new Error(
+      `failed to decrypt SOPS secrets.json (is SOPS_AGE_KEY_FILE mounted?): ${stderr || String(err)}`,
+    );
   }
-  return JSON.parse(plain) as SecretsFileShape;
+  return validSecretsShape(JSON.parse(plain) as unknown, `${path} (decrypted)`);
 }
 
 function writeSecretsDocument(doc: SecretsFileShape): void {
@@ -167,31 +220,35 @@ function writeSecretsDocument(doc: SecretsFileShape): void {
     writeJson(path, doc, 0o600);
     return;
   }
-  const recipients = sopsKnownRecipients.length > 0 ? sopsKnownRecipients : sopsRecipients(undefined);
+  const recipients =
+    sopsKnownRecipients.length > 0 ? sopsKnownRecipients : sopsRecipients(undefined);
   if (recipients.length === 0) {
-    throw new Error("secrets.json is SOPS-managed but no age recipients are known (set MODEL_PROXY_SOPS_AGE_RECIPIENTS)");
+    throw new Error(
+      "secrets.json is SOPS-managed but no age recipients are known (set MODEL_PROXY_SOPS_AGE_RECIPIENTS)",
+    );
   }
   mkdirSync(dirname(path), { recursive: true });
-  // Values in the temp file are already AES-256-GCM sealed; it lives for one sops call.
-  const tmp = `${path}.tmp-${process.pid}-${Date.now()}.json`;
-  const next = `${path}.next-${process.pid}`;
+  // Values in the plaintext temp file are already AES-256-GCM sealed; it lives
+  // for one sops call only.
+  const tmp = `${path}.${process.pid}.${randomUUID()}.plain.json`;
   try {
-    writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
     const args = ["--encrypt", "--input-type", "json", "--output-type", "json"];
     for (const r of recipients) args.push("--age", r);
-    const encrypted = runSops([...args, tmp]);
-    writeFileSync(next, encrypted, { encoding: "utf8", mode: 0o600 });
-    renameSync(next, path);
+    writeFileAtomic(path, runSops([...args, tmp]), 0o600);
     sopsManaged = true;
     sopsKnownRecipients = recipients;
   } finally {
     rmSync(tmp, { force: true });
-    rmSync(next, { force: true });
   }
 }
 
 function readSecretsFile(): Record<string, string> {
-  const sealed = (readSecretsDocument().secrets ?? {}) as Record<string, string>;
+  const sealed = readSealedSecrets();
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(sealed)) {
     try {
@@ -271,19 +328,59 @@ export function listConfigEntries(options: { includeValues?: boolean } = {}): Co
 
 const VALID_KEY = /^[A-Z_][A-Z0-9_]*$/;
 
+// Track values written by this module separately from the operator's process
+// environment. A UI write or delete must never overwrite an operator override,
+// including when the override appeared after this module was imported.
+const operatorEnvKeys = new Set(Object.keys(process.env));
+const managedEnvValues = new Map<string, string>();
+
+function refreshOperatorEnv(): void {
+  for (const [key, managedValue] of managedEnvValues) {
+    if (process.env[key] !== managedValue) {
+      operatorEnvKeys.add(key);
+      managedEnvValues.delete(key);
+    }
+  }
+  for (const key of Object.keys(process.env)) {
+    if (!managedEnvValues.has(key)) operatorEnvKeys.add(key);
+  }
+}
+
+function setManagedEnv(key: string, value: string): void {
+  if (operatorEnvKeys.has(key)) return;
+  process.env[key] = value;
+  managedEnvValues.set(key, value);
+}
+
+function deleteManagedEnv(key: string): void {
+  managedEnvValues.delete(key);
+  if (!operatorEnvKeys.has(key)) delete process.env[key];
+}
+
 /**
  * Replace the full stored config with `entries` (the admin editor semantics —
  * same as the old whole-file `.env` write). Empty values delete the key.
  */
-export function replaceConfigValues(entries: Array<{ key: string; value: string }>): {
+/**
+ * One entry of a full replacement. `keepFrom` names a currently stored key
+ * whose value is carried over unchanged: the admin UI only ever sees masked
+ * secret values, so untouched secrets are sent by reference rather than by
+ * their (masked) display text.
+ */
+export type ConfigEntryInput = { key: string; value: string } | { key: string; keepFrom: string };
+
+export function replaceConfigValues(entries: ConfigEntryInput[]): {
   applied: number;
   skipped: string[];
 } {
   const skipped: string[] = [];
   const settings: Record<string, string> = {};
   const secrets: Record<string, string> = {};
-  for (const { key, value } of entries) {
-    if (!VALID_KEY.test(key)) {
+  const before = readConfigValues();
+  for (const entry of entries) {
+    const { key } = entry;
+    const value = "keepFrom" in entry ? before[entry.keepFrom] : entry.value;
+    if (!VALID_KEY.test(key) || value === undefined) {
       skipped.push(key);
       continue;
     }
@@ -292,17 +389,19 @@ export function replaceConfigValues(entries: Array<{ key: string; value: string 
     else settings[key] = value;
   }
 
-  const before = readConfigValues();
   persistSettings(settings);
   persistSecrets(secrets);
 
-  // Apply live so key rotation picks up changes immediately.
+  // Apply live so key rotation picks up changes immediately. Operator-owned
+  // variables remain authoritative even when the same stored key is replaced
+  // or deleted through the UI.
+  refreshOperatorEnv();
   const after = { ...settings, ...secrets };
   for (const key of Object.keys(before)) {
-    if (!(key in after)) delete process.env[key];
+    if (!(key in after)) deleteManagedEnv(key);
   }
   for (const [key, value] of Object.entries(after)) {
-    process.env[key] = value;
+    setManagedEnv(key, value);
   }
 
   log.info("config store persisted", {
@@ -350,12 +449,13 @@ export function upsertConfigValues(
   persistSettings(settings);
   persistSecrets(secrets);
 
+  refreshOperatorEnv();
   for (const [key, value] of Object.entries(updates)) {
-    if (value.length === 0) delete process.env[key];
-    else process.env[key] = value;
+    if (value.length === 0) deleteManagedEnv(key);
+    else setManagedEnv(key, value);
   }
   for (const key of removed) {
-    if (!(key in updates)) delete process.env[key];
+    if (!(key in updates)) deleteManagedEnv(key);
   }
 
   log.info("config store updated in place", {
@@ -372,9 +472,15 @@ export function upsertConfigValues(
  */
 export function hydrateProcessEnv(): number {
   let applied = 0;
-  for (const [key, value] of Object.entries(readConfigValues())) {
-    if (process.env[key] !== undefined) continue;
-    process.env[key] = value;
+  const values = readConfigValues();
+  refreshOperatorEnv();
+  for (const [key, value] of Object.entries(values)) {
+    if (operatorEnvKeys.has(key)) continue;
+    if (process.env[key] !== undefined) {
+      operatorEnvKeys.add(key);
+      continue;
+    }
+    setManagedEnv(key, value);
     applied += 1;
   }
   return applied;

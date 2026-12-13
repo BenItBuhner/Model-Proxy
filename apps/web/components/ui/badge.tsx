@@ -17,7 +17,8 @@ export function Badge({
   const toneClasses: Record<BadgeTone, string> = {
     phosphor: "text-phosphor-500 shadow-[inset_0_0_0_1px_rgba(205,255,0,0.4)] bg-phosphor-50",
     bone: "text-bone-700 shadow-edge bg-ink-700",
-    warning: "text-[#FFB627] shadow-[inset_0_0_0_1px_rgba(255,182,39,0.35)] bg-[rgba(255,182,39,0.08)]",
+    warning:
+      "text-[#FFB627] shadow-[inset_0_0_0_1px_rgba(255,182,39,0.35)] bg-[rgba(255,182,39,0.08)]",
     danger: "text-alert-500 shadow-[inset_0_0_0_1px_rgba(255,59,48,0.4)] bg-[rgba(255,59,48,0.08)]",
     muted: "text-bone-300 shadow-edge bg-ink-800",
   };

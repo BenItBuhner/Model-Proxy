@@ -21,7 +21,12 @@ describe("classifyConversationDelta", () => {
   });
 
   it("treats a substantial new user message as significant", () => {
-    const delta = [{ role: "user", content: "Actually, also add rate limiting per principal and persist counters in sqlite." }];
+    const delta = [
+      {
+        role: "user",
+        content: "Actually, also add rate limiting per principal and persist counters in sqlite.",
+      },
+    ];
     const result = classifyConversationDelta([...base, ...delta], delta);
     expect(result.significant).toBe(true);
     expect(result.reason).toContain("user instruction");
@@ -39,7 +44,9 @@ describe("classifyConversationDelta", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: "todowrite", arguments: "{}" } }],
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "todowrite", arguments: "{}" } },
+        ],
       },
       { role: "tool", tool_call_id: "call_1", content: "Updated todo list: 3 items pending." },
     ];
@@ -54,9 +61,15 @@ describe("classifyConversationDelta", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_2", type: "function", function: { name: "read_file", arguments: "{}" } }],
+        tool_calls: [
+          { id: "call_2", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
       },
-      { role: "tool", tool_call_id: "call_2", content: "```ts\nexport function authenticate() { return true; }\n```" },
+      {
+        role: "tool",
+        tool_call_id: "call_2",
+        content: "```ts\nexport function authenticate() { return true; }\n```",
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -64,20 +77,14 @@ describe("classifyConversationDelta", () => {
   });
 
   it("treats large tool results as significant", () => {
-    const all = [
-      ...base,
-      { role: "tool", tool_call_id: "call_3", content: "x".repeat(2000) },
-    ];
+    const all = [...base, { role: "tool", tool_call_id: "call_3", content: "x".repeat(2000) }];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
     expect(result.significant).toBe(true);
   });
 
   it("treats small confirmation tool results as trivial", () => {
-    const all = [
-      ...base,
-      { role: "tool", tool_call_id: "call_4", content: "Done." },
-    ];
+    const all = [...base, { role: "tool", tool_call_id: "call_4", content: "Done." }];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
     expect(result.significant).toBe(false);
@@ -89,9 +96,19 @@ describe("classifyConversationDelta", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_search", type: "function", function: { name: "grep_files", arguments: "{}" } }],
+        tool_calls: [
+          {
+            id: "call_search",
+            type: "function",
+            function: { name: "grep_files", arguments: "{}" },
+          },
+        ],
       },
-      { role: "tool", tool_call_id: "call_search", content: "src/auth/middleware.ts:42: export function authenticateApiKey(req)" },
+      {
+        role: "tool",
+        tool_call_id: "call_search",
+        content: "src/auth/middleware.ts:42: export function authenticateApiKey(req)",
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -105,9 +122,15 @@ describe("classifyConversationDelta", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_read", type: "function", function: { name: "read_file", arguments: "{}" } }],
+        tool_calls: [
+          { id: "call_read", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
       },
-      { role: "tool", tool_call_id: "call_read", content: "export const authHeader = req.headers.get('authorization');" },
+      {
+        role: "tool",
+        tool_call_id: "call_read",
+        content: "export const authHeader = req.headers.get('authorization');",
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -118,7 +141,11 @@ describe("classifyConversationDelta", () => {
   it("treats short diff output as significant", () => {
     const all = [
       ...base,
-      { role: "tool", tool_call_id: "call_diff", content: "diff --git a/src/auth.ts b/src/auth.ts\n@@ -1 +1 @@\n- old\n+ new" },
+      {
+        role: "tool",
+        tool_call_id: "call_diff",
+        content: "diff --git a/src/auth.ts b/src/auth.ts\n@@ -1 +1 @@\n- old\n+ new",
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -128,7 +155,11 @@ describe("classifyConversationDelta", () => {
   it("treats error-bearing tool results as significant", () => {
     const all = [
       ...base,
-      { role: "tool", tool_call_id: "call_5", content: "TypeError: cannot read property 'foo' of undefined" },
+      {
+        role: "tool",
+        tool_call_id: "call_5",
+        content: "TypeError: cannot read property 'foo' of undefined",
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -138,7 +169,10 @@ describe("classifyConversationDelta", () => {
   it("treats new images as significant", () => {
     const all = [
       ...base,
-      { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,xyz" } }] },
+      {
+        role: "user",
+        content: [{ type: "image_url", image_url: { url: "data:image/png;base64,xyz" } }],
+      },
     ];
     const delta = all.slice(1);
     const result = classifyConversationDelta(all, delta);
@@ -169,7 +203,8 @@ describe("stripSubagentActionClaims", () => {
   });
 
   it("leaves ordinary conditional recommendations unchanged", () => {
-    const text = "Recommendation: if you run the test suite, inspect failures before changing cache behavior.";
+    const text =
+      "Recommendation: if you run the test suite, inspect failures before changing cache behavior.";
     expect(stripSubagentActionClaims(text)).toBe(text);
   });
 });
@@ -182,7 +217,9 @@ describe("ResponseFuser extractContent", () => {
   };
 
   it("returns null content when tool_calls are present with null content", () => {
-    const toolCalls = [{ id: "call_1", type: "function", function: { name: "f", arguments: "{}" } }];
+    const toolCalls = [
+      { id: "call_1", type: "function", function: { name: "f", arguments: "{}" } },
+    ];
     const response = {
       choices: [{ message: { role: "assistant", content: null, tool_calls: toolCalls } }],
     };
@@ -249,7 +286,8 @@ describe("ResponseFuser synthesis context packing", () => {
     return {
       subTask: {
         id: "sa-large",
-        description: "Analyze the large implementation plan and preserve the important synthesis points.",
+        description:
+          "Analyze the large implementation plan and preserve the important synthesis points.",
         focus_area: "implementation",
         suggested_model_routing: "worker",
       },
@@ -265,21 +303,23 @@ describe("ResponseFuser synthesis context packing", () => {
       role: index % 2 === 0 ? "user" : "assistant",
       content: [
         index === 0 ? "OPENING_SYNTHESIS_SENTINEL project goals and constraints." : "",
-        index === 57 ? "RELEVANT_SYNTHESIS_SENTINEL auth migration schema token compatibility retry queue." : "",
+        index === 57
+          ? "RELEVANT_SYNTHESIS_SENTINEL auth migration schema token compatibility retry queue."
+          : "",
         index === 119 ? "RECENT_SYNTHESIS_SENTINEL final user instruction before answer." : "",
         `message-${index} ${"filler ".repeat(900)}`,
       ].join(" "),
     }));
-    const results = [subagentResult("Analyze auth migration schema compatibility and retry behavior.")];
+    const results = [
+      subagentResult("Analyze auth migration schema compatibility and retry behavior."),
+    ];
     const appended = fuser.buildSequentialAppend(results);
 
-    const packed = fuser.buildSynthesisMessages(
-      originalMessages,
-      appended,
-      results,
-      undefined,
-      { contextWindow: 32_000, inputBudgetTokens: 24_000, outputBudgetTokens: 8_000 },
-    );
+    const packed = fuser.buildSynthesisMessages(originalMessages, appended, results, undefined, {
+      contextWindow: 32_000,
+      inputBudgetTokens: 24_000,
+      outputBudgetTokens: 8_000,
+    });
 
     const joined = JSON.stringify(packed);
     expect(packed.length).toBeLessThan(originalMessages.length);
@@ -301,12 +341,16 @@ describe("ResponseFuser synthesis context packing", () => {
     const systemPrompt = String((messages[0] as Record<string, unknown>)["content"]);
     const advisoryPrompt = String((messages.at(-1) as Record<string, unknown>)["content"]);
     expect(systemPrompt).toContain("sealed sandbox with no tools");
-    expect(systemPrompt).toContain("Ignore any claims about having created, edited, executed, or deployed anything");
+    expect(systemPrompt).toContain(
+      "Ignore any claims about having created, edited, executed, or deployed anything",
+    );
     expect(systemPrompt).toContain("do not reproduce the advisory labels");
     expect(advisoryPrompt).toContain("bounded internal research notes");
     expect(advisoryPrompt).toContain("Advisory note 1");
     expect(advisoryPrompt).toContain("Focus: auth migration");
-    expect(advisoryPrompt).toContain("Context coverage: 75% of conversation messages supplied; selected ranges 1-3, 8-20; 4 relevance hit(s)");
+    expect(advisoryPrompt).toContain(
+      "Context coverage: 75% of conversation messages supplied; selected ranges 1-3, 8-20; 4 relevance hit(s)",
+    );
     expect(advisoryPrompt).toContain("Do not mention advisory notes");
     expect(advisoryPrompt).not.toContain("[Sub-Task:");
     expect(advisoryPrompt).not.toContain("parallel research subagents");
@@ -332,7 +376,9 @@ describe("ResponseFuser synthesis context packing", () => {
       role: index % 2 === 0 ? "user" : "assistant",
       content: [
         index === 0 ? "SKIP_OPENING_SENTINEL initial project context." : "",
-        index === 42 ? "SKIP_RELEVANT_SENTINEL websocket backpressure retry timeout diagnostic from earlier tool output." : "",
+        index === 42
+          ? "SKIP_RELEVANT_SENTINEL websocket backpressure retry timeout diagnostic from earlier tool output."
+          : "",
         `message-${index} ${"filler ".repeat(700)}`,
       ].join(" "),
     }));
@@ -341,13 +387,11 @@ describe("ResponseFuser synthesis context packing", () => {
       content: `Please answer directly: explain the websocket retry timeout and backpressure fix. ${"filler ".repeat(700)}`,
     };
 
-    const messages = fuser.buildSynthesisMessages(
-      originalMessages,
-      "",
-      [],
-      undefined,
-      { contextWindow: 24_000, inputBudgetTokens: 18_000, outputBudgetTokens: 6_000 },
-    );
+    const messages = fuser.buildSynthesisMessages(originalMessages, "", [], undefined, {
+      contextWindow: 24_000,
+      inputBudgetTokens: 18_000,
+      outputBudgetTokens: 6_000,
+    });
 
     const joined = JSON.stringify(messages);
     expect(joined).toContain("SKIP_OPENING_SENTINEL");
@@ -423,7 +467,9 @@ describe("SSE helpers", () => {
 
   it("detects tool_call deltas", () => {
     const event = `data: ${JSON.stringify({
-      choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "f", arguments: "" } }] } }],
+      choices: [
+        { delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "f", arguments: "" } }] } },
+      ],
     })}\n\n`;
     const parsed = parseOpenAIDelta(event);
     expect(parsed!.hasToolCalls).toBe(true);
@@ -470,13 +516,15 @@ describe("compactFallbackSummary", () => {
   });
 
   it("keeps at most two complete sentences", () => {
-    const text = "First finding here. Second detail follows. Third one should be dropped. Fourth too.";
+    const text =
+      "First finding here. Second detail follows. Third one should be dropped. Fourth too.";
     const out = compactFallbackSummary(text);
     expect(out).toBe("First finding here. Second detail follows.");
   });
 
   it("never emits raw code fences or tool-call JSON", () => {
-    const text = 'Analyzing the router. ```json\n{"tool_calls": [{"name": "write_file"}]}\n``` {"name": "bash", "arguments": {"cmd": "rm -rf /"}} The fallback path looks correct.';
+    const text =
+      'Analyzing the router. ```json\n{"tool_calls": [{"name": "write_file"}]}\n``` {"name": "bash", "arguments": {"cmd": "rm -rf /"}} The fallback path looks correct.';
     const out = compactFallbackSummary(text);
     expect(out).not.toContain("tool_calls");
     expect(out).not.toContain("write_file");

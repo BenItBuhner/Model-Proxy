@@ -1,28 +1,13 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
-  content: [
-    "./app/**/*.{ts,tsx}",
-    "./components/**/*.{ts,tsx}",
-    "./lib/**/*.{ts,tsx}",
-  ],
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
       fontFamily: {
         sans: ['"Geist Sans"', "-apple-system", "system-ui", "sans-serif"],
-        mono: [
-          '"JetBrains Mono"',
-          '"Geist Mono"',
-          "ui-monospace",
-          "SFMono-Regular",
-          "monospace",
-        ],
-        display: [
-          '"JetBrains Mono"',
-          '"Geist Mono"',
-          "ui-monospace",
-          "monospace",
-        ],
+        mono: ['"JetBrains Mono"', '"Geist Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
+        display: ['"JetBrains Mono"', '"Geist Mono"', "ui-monospace", "monospace"],
       },
       colors: {
         ink: {
@@ -63,8 +48,7 @@ const config: Config = {
         grid:
           "linear-gradient(var(--grid-line-strong) 1px, transparent 1px)," +
           "linear-gradient(90deg, var(--grid-line-strong) 1px, transparent 1px)",
-        "grid-mask":
-          "radial-gradient(ellipse 60% 60% at 50% 0%, #000 0%, transparent 80%)",
+        "grid-mask": "radial-gradient(ellipse 60% 60% at 50% 0%, #000 0%, transparent 80%)",
       },
       keyframes: {
         "flicker-in": {

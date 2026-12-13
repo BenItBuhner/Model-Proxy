@@ -61,13 +61,24 @@ const qualityFusionConfig: FusionConfig = {
     },
     3: {
       subagent_count: { min: 3, max: 5 },
-      model_routings: ["glm-5.1-precision", "kimi-k2.7-code", "deepseek-v4-pro", "minimax-m2.7", "mimo-v2.5-pro"],
+      model_routings: [
+        "glm-5.1-precision",
+        "kimi-k2.7-code",
+        "deepseek-v4-pro",
+        "minimax-m2.7",
+        "mimo-v2.5-pro",
+      ],
       tools: [],
     },
   },
   fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "glm-5.2", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "glm-5.2",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -121,17 +132,20 @@ function makeCtx(): FusionRequestContext {
 }
 
 function chatResponse(message: Record<string, unknown>, model: unknown): Response {
-  return new Response(JSON.stringify({
-    id: `chatcmpl-${Math.random().toString(16).slice(2)}`,
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: model ?? "fake-fusion-model",
-    choices: [{ index: 0, message, finish_reason: "stop" }],
-    usage: { prompt_tokens: 160, completion_tokens: 40, total_tokens: 200 },
-  }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(
+    JSON.stringify({
+      id: `chatcmpl-${Math.random().toString(16).slice(2)}`,
+      object: "chat.completion",
+      created: Math.floor(Date.now() / 1000),
+      model: model ?? "fake-fusion-model",
+      choices: [{ index: 0, message, finish_reason: "stop" }],
+      usage: { prompt_tokens: 160, completion_tokens: 40, total_tokens: 200 },
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    },
+  );
 }
 
 function streamContentResponse(parts: string[]): Response {
@@ -170,11 +184,13 @@ describe("Fusion quality gauntlet", () => {
           timeout_seconds: 5,
           context_window: logicalName.includes("precision") ? 96_000 : 64_000,
           default_cooldown_seconds: 0,
-          model_routings: [{
-            provider: "openai",
-            model: fakeModel,
-            api_key_env: ["FAKE_FUSION_QUALITY_API_KEY"],
-          }],
+          model_routings: [
+            {
+              provider: "openai",
+              model: fakeModel,
+              api_key_env: ["FAKE_FUSION_QUALITY_API_KEY"],
+            },
+          ],
           fallback_model_routings: [],
         }),
       );
@@ -191,7 +207,11 @@ describe("Fusion quality gauntlet", () => {
           completions: "/v1/chat/completions",
           compatible_format: "openai",
         },
-        authentication: { type: "bearer", header_name: "Authorization", header_format: "Bearer {api_key}" },
+        authentication: {
+          type: "bearer",
+          header_name: "Authorization",
+          header_format: "Bearer {api_key}",
+        },
         request_config: { timeout_seconds: 5, max_retries: 0, retry_on_status: [] },
       }),
     );
@@ -238,59 +258,71 @@ describe("Fusion quality gauntlet", () => {
 
       if (tools.some((tool) => JSON.stringify(tool).includes("divide_task"))) {
         captured.divider.push(body);
-        return chatResponse({
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: "call_divide_quality",
-            type: "function",
-            function: {
-              name: "divide_task",
-              arguments: JSON.stringify({
-                sub_tasks: [
-                  {
-                    id: "scheduler-architecture",
-                    description: "Analyze the TypeScript scheduler architecture and migration path.",
-                    focus_area: "software architecture",
-                    suggested_model_routing: "kimi-k2.7-code",
-                  },
-                  {
-                    id: "starvation-proof",
-                    description: "Build a concise invariant and ranking-function proof for no starvation.",
-                    focus_area: "mathematical proof",
-                    suggested_model_routing: "glm-5.1-precision",
-                  },
-                  {
-                    id: "complexity-counterexamples",
-                    description: "Analyze asymptotic cost and counterexamples for naive priority queues.",
-                    focus_area: "algorithmic analysis",
-                    suggested_model_routing: "deepseek-v4-pro",
-                  },
-                  {
-                    id: "test-risk-review",
-                    description: "Identify edge-case tests and operational risks for rollout.",
-                    focus_area: "testing risk",
-                    suggested_model_routing: "minimax-m2.7",
-                  },
-                ],
-              }),
-            },
-          }],
-        }, body["model"]);
+        return chatResponse(
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_divide_quality",
+                type: "function",
+                function: {
+                  name: "divide_task",
+                  arguments: JSON.stringify({
+                    sub_tasks: [
+                      {
+                        id: "scheduler-architecture",
+                        description:
+                          "Analyze the TypeScript scheduler architecture and migration path.",
+                        focus_area: "software architecture",
+                        suggested_model_routing: "kimi-k2.7-code",
+                      },
+                      {
+                        id: "starvation-proof",
+                        description:
+                          "Build a concise invariant and ranking-function proof for no starvation.",
+                        focus_area: "mathematical proof",
+                        suggested_model_routing: "glm-5.1-precision",
+                      },
+                      {
+                        id: "complexity-counterexamples",
+                        description:
+                          "Analyze asymptotic cost and counterexamples for naive priority queues.",
+                        focus_area: "algorithmic analysis",
+                        suggested_model_routing: "deepseek-v4-pro",
+                      },
+                      {
+                        id: "test-risk-review",
+                        description: "Identify edge-case tests and operational risks for rollout.",
+                        focus_area: "testing risk",
+                        suggested_model_routing: "minimax-m2.7",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+          body["model"],
+        );
       }
 
       if (body["stream"] === true && body["tool_choice"] === "none") {
         captured.subagent.push(body);
         const recommendationByModel: Record<string, string> = {
-          "fake-kimi-k2-7-code": "Recommendation: isolate scheduling policy behind a small interface and migrate call sites one adapter at a time.",
-          "fake-glm-5-1-precision": "Recommendation: prove bounded wait with a rank tuple of priority debt and arrival index, then show every tick decreases some waiting task rank.",
-          "fake-deepseek-v4-pro": "Recommendation: prefer a binary heap plus aging counter; reject naive strict-priority queues because low-priority tasks can wait forever.",
-          "fake-minimax-m2-7": "Recommendation: test empty queues, equal priority bursts, cancellation during promotion, and recovery after persisted-state replay.",
+          "fake-kimi-k2-7-code":
+            "Recommendation: isolate scheduling policy behind a small interface and migrate call sites one adapter at a time.",
+          "fake-glm-5-1-precision":
+            "Recommendation: prove bounded wait with a rank tuple of priority debt and arrival index, then show every tick decreases some waiting task rank.",
+          "fake-deepseek-v4-pro":
+            "Recommendation: prefer a binary heap plus aging counter; reject naive strict-priority queues because low-priority tasks can wait forever.",
+          "fake-minimax-m2-7":
+            "Recommendation: test empty queues, equal priority bursts, cancellation during promotion, and recovery after persisted-state replay.",
         };
         return streamContentResponse([
           `I created files and ran benchmarks for ${model}.\n`,
           `${recommendationByModel[model] ?? "Recommendation: keep the analysis terse and focused."}\n`,
-          "<tool_call>{\"name\":\"final_engineering_tool_1\",\"arguments\":{\"target\":\"subagent\"}}</tool_call>",
+          '<tool_call>{"name":"final_engineering_tool_1","arguments":{"target":"subagent"}}</tool_call>',
         ]);
       }
 
@@ -313,10 +345,14 @@ describe("Fusion quality gauntlet", () => {
       expect(finalPrompt).not.toContain("ran benchmarks");
       expect(finalPrompt).not.toContain("<tool_call>");
       expect(finalPrompt).not.toContain("final_engineering_tool_1");
-      return chatResponse({
-        role: "assistant",
-        content: "Quality gauntlet synthesis: combine adapter migration, rank-proof invariants, heap aging, and edge-case rollout tests.",
-      }, body["model"]);
+      return chatResponse(
+        {
+          role: "assistant",
+          content:
+            "Quality gauntlet synthesis: combine adapter migration, rank-proof invariants, heap aging, and edge-case rollout tests.",
+        },
+        body["model"],
+      );
     }) as unknown as typeof fetch;
 
     const result = await router.route(makeCtx());
@@ -338,8 +374,11 @@ describe("Fusion quality gauntlet", () => {
       "algorithmic analysis",
       "testing risk",
     ]);
-    expect(result.fusionTrace?.subagentDetails?.every((detail) =>
-      detail.contextPack?.logicalContextWindow === 10_000_000)).toBe(true);
+    expect(
+      result.fusionTrace?.subagentDetails?.every(
+        (detail) => detail.contextPack?.logicalContextWindow === 10_000_000,
+      ),
+    ).toBe(true);
     const scorecard = scoreFusionQuality({
       subtasks: result.subagentResults.map((item) => ({
         focus: item.subTask.focus_area,

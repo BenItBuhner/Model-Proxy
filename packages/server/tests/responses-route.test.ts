@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app.ts";
 import { providerRegistry } from "../src/providers/registry.ts";
-import type { BaseProvider, OpenAICallArgs, ProviderCallContext, ResponsesCallArgs } from "../src/providers/base.ts";
+import type {
+  BaseProvider,
+  OpenAICallArgs,
+  ProviderCallContext,
+  ResponsesCallArgs,
+} from "../src/providers/base.ts";
 import type { ProviderConfig } from "@model-proxy/contracts/schemas/provider.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
 import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
@@ -26,37 +31,45 @@ class RouteResponsesFake implements BaseProvider {
   async callOpenAI(args: OpenAICallArgs, _ctx: ProviderCallContext) {
     RouteResponsesFake.lastOpenAIArgs = args;
     const tools = Array.isArray(args.tools) ? args.tools : [];
-    const first = typeof tools[0] === "object" && tools[0] !== null
-      ? tools[0] as Record<string, unknown>
-      : {};
-    const fn = typeof first["function"] === "object" && first["function"] !== null
-      ? first["function"] as Record<string, unknown>
-      : {};
+    const first =
+      typeof tools[0] === "object" && tools[0] !== null
+        ? (tools[0] as Record<string, unknown>)
+        : {};
+    const fn =
+      typeof first["function"] === "object" && first["function"] !== null
+        ? (first["function"] as Record<string, unknown>)
+        : {};
     if (typeof fn["name"] === "string") {
       return {
         id: "chatcmpl_route_tool",
         object: "chat.completion",
         model: args.model,
-        choices: [{
-          index: 0,
-          finish_reason: "tool_calls",
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "call_route_namespace",
-              type: "function",
-              function: { name: fn["name"], arguments: "{}" },
-            }],
+        choices: [
+          {
+            index: 0,
+            finish_reason: "tool_calls",
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_route_namespace",
+                  type: "function",
+                  function: { name: fn["name"], arguments: "{}" },
+                },
+              ],
+            },
           },
-        }],
+        ],
       };
     }
     return {
       id: "chatcmpl_route_text",
       object: "chat.completion",
       model: args.model,
-      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "chat route" } }],
+      choices: [
+        { index: 0, finish_reason: "stop", message: { role: "assistant", content: "chat route" } },
+      ],
     };
   }
 
@@ -69,17 +82,40 @@ class RouteResponsesFake implements BaseProvider {
         created_at: Math.floor(Date.now() / 1000),
         status: "completed",
         model: args.model,
-        output: [{ type: "function_call", id: "fc_route", call_id: "call_route", name: "lookup", arguments: "{\"city\":\"Tokyo\"}", status: "completed" }],
+        output: [
+          {
+            type: "function_call",
+            id: "fc_route",
+            call_id: "call_route",
+            name: "lookup",
+            arguments: '{"city":"Tokyo"}',
+            status: "completed",
+          },
+        ],
       };
     }
-    if (Array.isArray(input) && input.some((item) => typeof item === "object" && item !== null && (item as Record<string, unknown>)["type"] === "function_call_output")) {
+    if (
+      Array.isArray(input) &&
+      input.some(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          (item as Record<string, unknown>)["type"] === "function_call_output",
+      )
+    ) {
       return {
         id: "resp_tool_final_route",
         object: "response",
         created_at: Math.floor(Date.now() / 1000),
         status: "completed",
         model: args.model,
-        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "lookup complete" }] }],
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "lookup complete" }],
+          },
+        ],
         output_text: "lookup complete",
       };
     }
@@ -89,13 +125,15 @@ class RouteResponsesFake implements BaseProvider {
       created_at: Math.floor(Date.now() / 1000),
       status: "completed",
       model: args.model,
-      output: [{
-        type: "message",
-        id: "msg_route",
-        status: "completed",
-        role: "assistant",
-        content: [{ type: "output_text", text: "route answer", annotations: [] }],
-      }],
+      output: [
+        {
+          type: "message",
+          id: "msg_route",
+          status: "completed",
+          role: "assistant",
+          content: [{ type: "output_text", text: "route answer", annotations: [] }],
+        },
+      ],
       usage: { input_tokens: 2, output_tokens: 2, total_tokens: 4 },
       output_text: "route answer",
     };
@@ -112,7 +150,13 @@ class RouteResponsesFake implements BaseProvider {
         created_at: Math.floor(Date.now() / 1000),
         status: "completed",
         model: args.model,
-        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "stream route" }] }],
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "stream route" }],
+          },
+        ],
         output_text: "stream route",
         usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
       },
@@ -130,6 +174,7 @@ class FailingResponsesFake implements BaseProvider {
   }
 
   async *streamResponses(): AsyncGenerator<string, void, unknown> {
+    yield* [];
     throw new ProviderTimeoutError("intentional Responses stream timeout", 1);
   }
 }
@@ -143,40 +188,76 @@ describe("Responses HTTP route", () => {
     closeOperationalDbForTests();
     mkdirSync(join(root, "models"), { recursive: true });
     mkdirSync(join(root, "providers"), { recursive: true });
-    writeFileSync(join(root, "providers", "route-responses-fake.json"), JSON.stringify({
-      name: "route-responses-fake",
-      api_keys: { env_var_patterns: [], default_value: "public" },
-      endpoints: {
-        base_url: "http://127.0.0.1:9999",
-        completions: "/responses",
-        streaming: "/responses",
-        compatible_format: "responses",
-      },
-      authentication: { type: "none" },
-    }));
-    writeFileSync(join(root, "providers", "failing-responses-fake.json"), JSON.stringify({
-      name: "failing-responses-fake",
-      api_keys: { env_var_patterns: [], default_value: "public" },
-      endpoints: {
-        base_url: "http://127.0.0.1:9998",
-        completions: "/responses",
-        compatible_format: "responses",
-      },
-      authentication: { type: "none" },
-    }));
-    writeFileSync(join(root, "models", "route-responses.json"), JSON.stringify({
-      logical_name: "route-responses",
-      model_routings: [{ provider: "route-responses-fake", model: "glm-5.2", wire_protocol: "responses", auth_mode: "public" }],
-    }));
-    writeFileSync(join(root, "models", "route-responses-fallback.json"), JSON.stringify({
-      logical_name: "route-responses-fallback",
-      model_routings: [{ provider: "failing-responses-fake", model: "glm-5.2", wire_protocol: "responses", auth_mode: "public" }],
-      fallback_model_routings: ["route-responses"],
-    }));
-    writeFileSync(join(root, "models", "route-responses-chat.json"), JSON.stringify({
-      logical_name: "route-responses-chat",
-      model_routings: [{ provider: "route-responses-fake", model: "glm-5.2", wire_protocol: "openai", auth_mode: "public" }],
-    }));
+    writeFileSync(
+      join(root, "providers", "route-responses-fake.json"),
+      JSON.stringify({
+        name: "route-responses-fake",
+        api_keys: { env_var_patterns: [], default_value: "public" },
+        endpoints: {
+          base_url: "http://127.0.0.1:9999",
+          completions: "/responses",
+          streaming: "/responses",
+          compatible_format: "responses",
+        },
+        authentication: { type: "none" },
+      }),
+    );
+    writeFileSync(
+      join(root, "providers", "failing-responses-fake.json"),
+      JSON.stringify({
+        name: "failing-responses-fake",
+        api_keys: { env_var_patterns: [], default_value: "public" },
+        endpoints: {
+          base_url: "http://127.0.0.1:9998",
+          completions: "/responses",
+          compatible_format: "responses",
+        },
+        authentication: { type: "none" },
+      }),
+    );
+    writeFileSync(
+      join(root, "models", "route-responses.json"),
+      JSON.stringify({
+        logical_name: "route-responses",
+        model_routings: [
+          {
+            provider: "route-responses-fake",
+            model: "glm-5.2",
+            wire_protocol: "responses",
+            auth_mode: "public",
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(root, "models", "route-responses-fallback.json"),
+      JSON.stringify({
+        logical_name: "route-responses-fallback",
+        model_routings: [
+          {
+            provider: "failing-responses-fake",
+            model: "glm-5.2",
+            wire_protocol: "responses",
+            auth_mode: "public",
+          },
+        ],
+        fallback_model_routings: ["route-responses"],
+      }),
+    );
+    writeFileSync(
+      join(root, "models", "route-responses-chat.json"),
+      JSON.stringify({
+        logical_name: "route-responses-chat",
+        model_routings: [
+          {
+            provider: "route-responses-fake",
+            model: "glm-5.2",
+            wire_protocol: "openai",
+            auth_mode: "public",
+          },
+        ],
+      }),
+    );
     setPrimaryConfigDirForTests(root);
     providerRegistry.registerProvider("route-responses-fake", () => new RouteResponsesFake());
     providerRegistry.registerProvider("failing-responses-fake", () => new FailingResponsesFake());
@@ -212,7 +293,7 @@ describe("Responses HTTP route", () => {
       body: JSON.stringify({ model: "route-responses", input: "remember this" }),
     });
     expect(first.status).toBe(200);
-    const firstJson = await first.json() as Record<string, unknown>;
+    const firstJson = (await first.json()) as Record<string, unknown>;
     expect(firstJson.object).toBe("response");
 
     const id = firstJson.id as string;
@@ -220,12 +301,16 @@ describe("Responses HTTP route", () => {
       headers: headers(),
     });
     expect(retrieved.status).toBe(200);
-    expect((await retrieved.json() as Record<string, unknown>).id).toBe(id);
+    expect(((await retrieved.json()) as Record<string, unknown>).id).toBe(id);
 
     const continued = await app.request("http://localhost/v1/responses", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ model: "route-responses", previous_response_id: id, input: "continue" }),
+      body: JSON.stringify({
+        model: "route-responses",
+        previous_response_id: id,
+        input: "continue",
+      }),
     });
     expect(continued.status).toBe(200);
 
@@ -234,8 +319,10 @@ describe("Responses HTTP route", () => {
       headers: headers(),
     });
     expect(deleted.status).toBe(200);
-    expect((await deleted.json() as Record<string, unknown>).deleted).toBe(true);
-    expect((await app.request(`http://localhost/v1/responses/${id}`, { headers: headers() })).status).toBe(404);
+    expect(((await deleted.json()) as Record<string, unknown>).deleted).toBe(true);
+    expect(
+      (await app.request(`http://localhost/v1/responses/${id}`, { headers: headers() })).status,
+    ).toBe(404);
   });
 
   test("streams native Responses events and persists the completed response", async () => {
@@ -254,7 +341,7 @@ describe("Responses HTTP route", () => {
       headers: headers(),
     });
     expect(retrieved.status).toBe(200);
-    expect((await retrieved.json() as Record<string, unknown>).output_text).toBe("stream route");
+    expect(((await retrieved.json()) as Record<string, unknown>).output_text).toBe("stream route");
   });
 
   test("supports an HTTP function-call tool loop with durable input items", async () => {
@@ -268,7 +355,7 @@ describe("Responses HTTP route", () => {
       }),
     });
     expect(first.status).toBe(200);
-    const firstJson = await first.json() as Record<string, unknown>;
+    const firstJson = (await first.json()) as Record<string, unknown>;
     const firstOutput = firstJson.output as Array<Record<string, unknown>>;
     expect(firstOutput[0]?.["type"]).toBe("function_call");
 
@@ -282,7 +369,7 @@ describe("Responses HTTP route", () => {
       }),
     });
     expect(second.status).toBe(200);
-    expect((await second.json() as Record<string, unknown>).output_text).toBe("lookup complete");
+    expect(((await second.json()) as Record<string, unknown>).output_text).toBe("lookup complete");
   });
 
   test("falls back across native Responses routes", async () => {
@@ -292,7 +379,7 @@ describe("Responses HTTP route", () => {
       body: JSON.stringify({ model: "route-responses-fallback", input: "fallback" }),
     });
     expect(response.status).toBe(200);
-    expect((await response.json() as Record<string, unknown>).output_text).toBe("route answer");
+    expect(((await response.json()) as Record<string, unknown>).output_text).toBe("route answer");
   });
 
   test("adapts namespace tools on Chat routes without silently dropping other declarations", async () => {
@@ -307,20 +394,28 @@ describe("Responses HTTP route", () => {
             type: "namespace",
             name: "clock",
             description: "Time tools.",
-            tools: [{ type: "function", name: "curr_time", parameters: { type: "object", properties: {} } }],
+            tools: [
+              {
+                type: "function",
+                name: "curr_time",
+                parameters: { type: "object", properties: {} },
+              },
+            ],
           },
           { type: "web_search_preview" },
         ],
       }),
     });
     expect(response.status).toBe(200);
-    const body = await response.json() as Record<string, unknown>;
-    expect(body["output"]).toContainEqual(expect.objectContaining({
-      type: "function_call",
-      namespace: "clock",
-      name: "curr_time",
-      arguments: "{}",
-    }));
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body["output"]).toContainEqual(
+      expect.objectContaining({
+        type: "function_call",
+        namespace: "clock",
+        name: "curr_time",
+        arguments: "{}",
+      }),
+    );
     expect(RouteResponsesFake.lastOpenAIArgs?.tools).toEqual([
       expect.objectContaining({
         type: "function",
@@ -334,7 +429,11 @@ describe("Responses HTTP route", () => {
     const notFound = await app.request("http://localhost/v1/responses", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ model: "route-responses", previous_response_id: "resp_missing", input: "continue" }),
+      body: JSON.stringify({
+        model: "route-responses",
+        previous_response_id: "resp_missing",
+        input: "continue",
+      }),
     });
     expect(notFound.status).toBe(400);
 
@@ -344,8 +443,11 @@ describe("Responses HTTP route", () => {
       body: JSON.stringify({ model: "route-responses", input: "transient", store: false }),
     });
     expect(transient.status).toBe(200);
-    const transientJson = await transient.json() as Record<string, unknown>;
-    const retrieved = await app.request(`http://localhost/v1/responses/${transientJson.id as string}`, { headers: headers() });
+    const transientJson = (await transient.json()) as Record<string, unknown>;
+    const retrieved = await app.request(
+      `http://localhost/v1/responses/${transientJson.id as string}`,
+      { headers: headers() },
+    );
     expect(retrieved.status).toBe(404);
   });
 });

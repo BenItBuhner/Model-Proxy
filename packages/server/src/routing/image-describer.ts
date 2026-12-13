@@ -18,6 +18,8 @@ const DESCRIPTION_PROMPT = `Describe this image in comprehensive detail. Include
 Be thorough and specific - this description will be used by another AI model that cannot see the image directly.`;
 const MAX_CACHE_ENTRIES = 256;
 export const IMAGE_DESCRIPTION_MODEL_ENV = "MODEL_PROXY_IMAGE_DESCRIPTION_MODEL";
+/** Set to "1" to let the proxy auto-pick any multimodal model to describe images. */
+export const IMAGE_DESCRIPTION_AUTO_ENV = "MODEL_PROXY_IMAGE_DESCRIPTION_AUTO";
 const cache = new Map<string, string>();
 export function clearImageDescriptionCache(): void {
   cache.clear();
@@ -52,11 +54,18 @@ export function resolveVisionModel(
     try {
       modelConfigLoader.loadConfig(envModel);
     } catch (err) {
-      log.warn("configured image description model is unavailable", { model: envModel, error: String(err) });
+      log.warn("configured image description model is unavailable", {
+        model: envModel,
+        error: String(err),
+      });
       return undefined;
     }
     return envModel;
   }
+  // Opt-in only: without an explicitly configured description model the
+  // proxy never ships images to some other (possibly paid) vision model; an
+  // image request with only text-only routes gets a clear 400 instead.
+  if (process.env[IMAGE_DESCRIPTION_AUTO_ENV]?.trim() !== "1") return undefined;
   for (const name of modelConfigLoader.getAvailableModels()) {
     if (excludeModels.has(name) || !canUseLogicalModel(principal, name)) continue;
     let config: ModelRoutingConfig;
@@ -114,7 +123,10 @@ function anthropicImageSource(part: Record<string, unknown>): ImageSource | unde
 function imageSourceOf(value: unknown): ImageSource | undefined {
   if (!isObject(value)) return undefined;
   const type = value["type"];
-  if (type === "image_url" || (type !== "image" && type !== "input_image" && "image_url" in value)) {
+  if (
+    type === "image_url" ||
+    (type !== "image" && type !== "input_image" && "image_url" in value)
+  ) {
     return openAiImageSource(value);
   }
   if (type === "input_image") return responsesInputImageSource(value);
@@ -189,9 +201,10 @@ async function describeImage(
   context: string,
   options: DescribeRequestImagesOptions,
 ): Promise<{ text: string; cacheable: boolean }> {
-  const prompt = context.trim().length > 0
-    ? `Context from the conversation:\n${context}\n\n${DESCRIPTION_PROMPT}`
-    : DESCRIPTION_PROMPT;
+  const prompt =
+    context.trim().length > 0
+      ? `Context from the conversation:\n${context}\n\n${DESCRIPTION_PROMPT}`
+      : DESCRIPTION_PROMPT;
   const visionRequest: Record<string, unknown> = {
     model: options.visionModel,
     messages: [
@@ -216,7 +229,10 @@ async function describeImage(
     log.error("image description call failed", { model: options.visionModel, error: message });
     // Keep the placeholder generic: provider error bodies can carry URLs, key
     // hints, or internal model names that must not leak into the conversation.
-    return { text: "[Image description unavailable - the vision model call failed]", cacheable: false };
+    return {
+      text: "[Image description unavailable - the vision model call failed]",
+      cacheable: false,
+    };
   }
 }
 function wrapDescription(detail: string | undefined, description: string): string {
@@ -250,7 +266,10 @@ export async function describeRequestImages(
         text = described.text;
         if (described.cacheable) cacheSet(key, described.text);
       }
-      occurrence.container[occurrence.index] = { type: "text", text: wrapDescription(occurrence.detail, text) };
+      occurrence.container[occurrence.index] = {
+        type: "text",
+        text: wrapDescription(occurrence.detail, text),
+      };
     }
   }
   log.info("replaced request images with descriptions", {

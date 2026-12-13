@@ -18,12 +18,25 @@ const testFusionConfig: FusionConfig = {
   task_divider: { model_routing: "glm-5.2", timeout_seconds: 120, max_subtasks: 10 },
   effort_levels: {
     1: { model_routing: "glm-5.2" },
-    2: { subagent_count: { min: 2, max: 3 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
-    3: { subagent_count: { min: 3, max: 5 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
+    2: {
+      subagent_count: { min: 2, max: 3 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
+    3: {
+      subagent_count: { min: 3, max: 5 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
   },
   fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: false, scope: "permanent" },
-  summarizer: { enabled: true, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: true,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -50,7 +63,8 @@ function extractReasoningText(sseChunk: string): string {
 
 describe("stripToolCallArtifacts", () => {
   it("removes XML-style tool call blocks", () => {
-    const text = 'Before analysis. <tool_call>{"name": "write_file", "arguments": {"path": "x"}}</tool_call> After analysis.';
+    const text =
+      'Before analysis. <tool_call>{"name": "write_file", "arguments": {"path": "x"}}</tool_call> After analysis.';
     const out = stripToolCallArtifacts(text);
     expect(out).not.toContain("write_file");
     expect(out).toContain("Before analysis.");
@@ -65,21 +79,24 @@ describe("stripToolCallArtifacts", () => {
   });
 
   it("removes bare tool-invocation JSON blobs", () => {
-    const text = 'The fix: {"name": "edit_file", "arguments": {"target": "src/app.ts"}} then re-run tests.';
+    const text =
+      'The fix: {"name": "edit_file", "arguments": {"target": "src/app.ts"}} then re-run tests.';
     const out = stripToolCallArtifacts(text);
     expect(out).not.toContain("edit_file");
     expect(out).toContain("then re-run tests.");
   });
 
   it("removes fenced tool-call JSON code blocks", () => {
-    const text = 'I will call the tool:\n```json\n{"tool_calls": [{"function": {"name": "run_shell"}}]}\n```\nDone reasoning.';
+    const text =
+      'I will call the tool:\n```json\n{"tool_calls": [{"function": {"name": "run_shell"}}]}\n```\nDone reasoning.';
     const out = stripToolCallArtifacts(text);
     expect(out).not.toContain("run_shell");
     expect(out).toContain("Done reasoning.");
   });
 
   it("preserves ordinary prose and code recommendations", () => {
-    const text = "Recommend changing `parseOpenAIDelta` to return tool deltas.\n\nSecond paragraph stays.";
+    const text =
+      "Recommend changing `parseOpenAIDelta` to return tool deltas.\n\nSecond paragraph stays.";
     expect(stripToolCallArtifacts(text)).toBe(text);
   });
 });
@@ -125,7 +142,8 @@ describe("ThinkTagFilter", () => {
 describe("SmoothStreamer", () => {
   it("splits a large blob into multiple small word-bounded pieces", async () => {
     const smoother = new SmoothStreamer();
-    const blob = "This is a long paragraph of summary text that would otherwise appear instantly as one giant chunk in the client reasoning panel.";
+    const blob =
+      "This is a long paragraph of summary text that would otherwise appear instantly as one giant chunk in the client reasoning panel.";
     const pieces: string[] = [];
     for await (const piece of smoother.write(blob)) pieces.push(piece);
     for await (const piece of smoother.drain()) pieces.push(piece);
@@ -152,7 +170,8 @@ describe("SmoothStreamer", () => {
 describe("paceReasoningText", () => {
   it("emits multiple reasoning_content SSE chunks that reassemble the text", async () => {
     const ctx = makeCtx();
-    const text = "Recalling three cached deep-reasoning results and skipping duplicate subagent execution for this conversation turn.\n\n";
+    const text =
+      "Recalling three cached deep-reasoning results and skipping duplicate subagent execution for this conversation turn.\n\n";
     const chunks: string[] = [];
     for await (const chunk of paceReasoningText(ctx, text)) {
       chunks.push(chunk);
@@ -165,11 +184,12 @@ describe("paceReasoningText", () => {
 
 // ── SummaryPump ───────────────────────────────────────────────────────
 
-function makeFakeSummarizer(summaryByLabel: (segment: SummarySegment) => string): ReasoningSummarizer {
+function makeFakeSummarizer(
+  summaryByLabel: (segment: SummarySegment) => string,
+): ReasoningSummarizer {
   return {
     isEnabled: () => true,
     configFor: () => testFusionConfig.summarizer,
-    // eslint-disable-next-line @typescript-eslint/require-await
     summarize: async function* (_ctx: unknown, segment: SummarySegment) {
       yield summaryByLabel(segment);
     },
@@ -178,7 +198,9 @@ function makeFakeSummarizer(summaryByLabel: (segment: SummarySegment) => string)
 
 describe("SummaryPump", () => {
   it("streams summaries without any label prefix and separates paragraphs", async () => {
-    const summarizer = makeFakeSummarizer(() => "Investigating the fallback router; the hedge ignores reasoning-only chunks.");
+    const summarizer = makeFakeSummarizer(
+      () => "Investigating the fallback router; the hedge ignores reasoning-only chunks.",
+    );
     const observed: Array<{ label: string; text: string }> = [];
     const pump = new SummaryPump(summarizer, makeCtx(), {
       onSummary: (label, text) => observed.push({ label, text }),

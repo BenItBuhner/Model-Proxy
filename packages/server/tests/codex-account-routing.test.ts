@@ -32,6 +32,7 @@ afterEach(() => {
   upstream?.stop(true);
   upstream = undefined;
   delete process.env.CLIENT_API_KEY;
+  delete process.env.MODEL_PROXY_LEGACY_PROVIDERS;
   resetKeyState();
   closeOperationalDbForTests();
   setStorageRootForTests(undefined);
@@ -57,10 +58,7 @@ describe("Codex subscription account routing", () => {
           body,
         });
         if (authorization === "Bearer expired-seat") {
-          return Response.json(
-            { error: { message: "seat quota reached" } },
-            { status: 429 },
-          );
+          return Response.json({ error: { message: "seat quota reached" } }, { status: 429 });
         }
         return Response.json({
           id: "resp_codex",
@@ -168,5 +166,67 @@ describe("Codex subscription account routing", () => {
       model: "gpt-5.4",
       store: false,
     });
+  });
+
+  test("MODEL_PROXY_LEGACY_PROVIDERS=off skips the legacy route and hides account endpoints", async () => {
+    let hits = 0;
+    upstream = Bun.serve({
+      port: 0,
+      fetch() {
+        hits += 1;
+        return Response.json({ error: { message: "should not be called" } }, { status: 500 });
+      },
+    });
+    writeFileSync(
+      join(root, "providers", "codex.json"),
+      JSON.stringify({
+        name: "codex",
+        api_keys: { env_var_patterns: [] },
+        endpoints: {
+          base_url: `http://127.0.0.1:${upstream.port}`,
+          completions: "/responses",
+          compatible_format: "responses",
+        },
+        authentication: {
+          type: "bearer",
+          header_name: "Authorization",
+          header_format: "Bearer {api_key}",
+        },
+      }),
+    );
+    writeFileSync(
+      join(root, "models", "codex-test.json"),
+      JSON.stringify({
+        logical_name: "codex-test",
+        timeout_seconds: 5,
+        model_routings: [{ provider: "codex", model: "gpt-5.4", wire_protocol: "responses" }],
+        fallback_model_routings: [],
+      }),
+    );
+    providerConfigLoader.clearCache();
+    modelConfigLoader.clearCache();
+    createAccount({
+      provider: "codex",
+      kind: "token",
+      label: "seat",
+      accessToken: "t",
+      shared: true,
+    });
+
+    process.env.MODEL_PROXY_LEGACY_PROVIDERS = "off";
+    const app = createApp();
+    const response = await app.request("/v1/responses", {
+      method: "POST",
+      headers: { authorization: "Bearer routing-client-key", "content-type": "application/json" },
+      body: JSON.stringify({ model: "codex-test", input: "hello" }),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(await response.json())).toContain("MODEL_PROXY_LEGACY_PROVIDERS=off");
+    expect(hits).toBe(0);
+
+    const accounts = await app.request("/v1/accounts", {
+      headers: { authorization: "Bearer routing-client-key" },
+    });
+    expect(accounts.status).not.toBe(200);
   });
 });

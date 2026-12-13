@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { OpenAIChatCompletionRequest } from "@model-proxy/contracts/schemas/openai-wire.ts";
 
 import {
   anthropicToOpenaiRequest,
@@ -40,6 +41,20 @@ describe("openaiToAnthropicRequest", () => {
     });
     expect(result["system"]).toBe("Be helpful.");
     expect((result["messages"] as unknown[]).length).toBe(1);
+  });
+
+  test("accepts developer messages and converts them to Anthropic system prompts", () => {
+    const request = OpenAIChatCompletionRequest.parse({
+      model: "m",
+      messages: [
+        { role: "system", content: "Be helpful." },
+        { role: "developer", content: "Follow the project conventions." },
+        { role: "user", content: "Hi" },
+      ],
+    });
+    const result = openaiToAnthropicRequest(request);
+    expect(result["system"]).toBe("Be helpful.\n\nFollow the project conventions.");
+    expect(result["messages"]).toEqual([{ role: "user", content: "Hi" }]);
   });
 
   test("converts tool message -> tool_result block on a user turn", () => {
@@ -101,17 +116,21 @@ describe("openaiToAnthropicRequest", () => {
       messages: [{ role: "user", content: "hi" }],
       tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
     };
-    expect(openaiToAnthropicRequest({ ...base, tool_choice: "auto" })["tool_choice"])
-      .toEqual({ type: "auto" });
-    expect(openaiToAnthropicRequest({ ...base, tool_choice: "required" })["tool_choice"])
-      .toEqual({ type: "any" });
+    expect(openaiToAnthropicRequest({ ...base, tool_choice: "auto" })["tool_choice"]).toEqual({
+      type: "auto",
+    });
+    expect(openaiToAnthropicRequest({ ...base, tool_choice: "required" })["tool_choice"]).toEqual({
+      type: "any",
+    });
     const disabled = openaiToAnthropicRequest({ ...base, tool_choice: "none" });
     expect(disabled["tool_choice"]).toBeUndefined();
     expect(disabled["tools"]).toBeUndefined();
-    expect(openaiToAnthropicRequest({
-      ...base,
-      tool_choice: { type: "function", function: { name: "lookup" } },
-    })["tool_choice"]).toEqual({ type: "tool", name: "lookup" });
+    expect(
+      openaiToAnthropicRequest({
+        ...base,
+        tool_choice: { type: "function", function: { name: "lookup" } },
+      })["tool_choice"],
+    ).toEqual({ type: "tool", name: "lookup" });
   });
 });
 

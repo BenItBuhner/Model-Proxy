@@ -15,10 +15,7 @@ const storage = new AsyncLocalStorage<RequestContext>();
  * inside `fn` (including nested awaits) can call `emit(...)` or read
  * `currentRequestId()` without explicit plumbing.
  */
-export function runWithRequestContext<T>(
-  requestId: string,
-  fn: (ctx: RequestContext) => T,
-): T {
+export function runWithRequestContext<T>(requestId: string, fn: (ctx: RequestContext) => T): T {
   const ctx: RequestContext = {
     requestId,
     emitter: eventSink.start(requestId),

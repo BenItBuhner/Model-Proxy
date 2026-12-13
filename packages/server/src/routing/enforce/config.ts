@@ -22,7 +22,7 @@ function parseBool(raw: string | undefined): boolean | undefined {
 function envDefaults(): Required<
   Pick<
     ResolvedEnforceConfig,
-    "enabled"
+    | "enabled"
     | "terminationFlag"
     | "maxRetries"
     | "guidance"
@@ -32,14 +32,11 @@ function envDefaults(): Required<
 > {
   const enabledRaw = process.env.ENFORCE_TOOL_CALL_MODE;
   const enabled = (enabledRaw ?? "false").toLowerCase() === "true";
-  const terminationFlag =
-    process.env.TOOL_CALL_TERMINATION_FLAG ?? DEFAULT_TERMINATION_FLAG;
+  const terminationFlag = process.env.TOOL_CALL_TERMINATION_FLAG ?? DEFAULT_TERMINATION_FLAG;
   const maxRetriesRaw = process.env.TOOL_CALL_MAX_RETRIES;
   const maxRetriesParsed = Number.parseInt(maxRetriesRaw ?? "", 10);
   const maxRetries =
-    Number.isFinite(maxRetriesParsed) && maxRetriesParsed > 0
-      ? Math.min(50, maxRetriesParsed)
-      : 10;
+    Number.isFinite(maxRetriesParsed) && maxRetriesParsed > 0 ? Math.min(50, maxRetriesParsed) : 10;
   const guidance = process.env.TOOL_CALL_INJECTION_GUIDANCE ?? DEFAULT_GUIDANCE;
   const chunkDelayRaw = process.env.STREAM_CHUNK_DELAY;
   const chunkDelayParsed = Number.parseFloat(chunkDelayRaw ?? "0");
@@ -48,8 +45,7 @@ function envDefaults(): Required<
       ? Math.min(10_000, chunkDelayParsed)
       : 0;
   const policy = process.env.EMPTY_RESPONSE_POLICY?.toLowerCase();
-  const emptyResponsePolicy =
-    policy === "lenient" ? "lenient" : "strict";
+  const emptyResponsePolicy = policy === "lenient" ? "lenient" : "strict";
 
   return {
     enabled,
@@ -74,8 +70,7 @@ export function resolveEnforceConfig(
   const headerBool = parseBool(overrides.header);
   const queryBool = parseBool(overrides.query);
 
-  const enabled =
-    headerBool ?? queryBool ?? perModel?.enabled ?? defaults.enabled;
+  const enabled = headerBool ?? queryBool ?? perModel?.enabled ?? defaults.enabled;
 
   const terminationFlag =
     perModel?.termination_flag !== undefined && perModel.termination_flag.length > 0
@@ -97,8 +92,7 @@ export function resolveEnforceConfig(
       ? Math.max(0, Math.min(10_000, perModel.stream_chunk_delay_ms))
       : defaults.streamChunkDelayMs;
 
-  const emptyResponsePolicy =
-    perModel?.empty_response_policy ?? defaults.emptyResponsePolicy;
+  const emptyResponsePolicy = perModel?.empty_response_policy ?? defaults.emptyResponsePolicy;
 
   return {
     enabled,

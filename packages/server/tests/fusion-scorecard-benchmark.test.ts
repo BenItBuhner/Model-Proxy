@@ -51,7 +51,9 @@ describe("fusion scorecard benchmark command", () => {
     expect(report.gate.elapsedHeadroomMs).toBeGreaterThan(0);
     expect(report.gate.rssHeadroomMb).toBeGreaterThan(0);
 
-    const negative = report.cases.find((item) => item.name === "negative-duplicated-low-context-advisories");
+    const negative = report.cases.find(
+      (item) => item.name === "negative-duplicated-low-context-advisories",
+    );
     expect(negative).toBeDefined();
     expect(negative?.expectedStatus).toBe("fail");
     expect(negative?.review.status).toBe("fail");

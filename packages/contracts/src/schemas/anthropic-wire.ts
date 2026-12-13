@@ -72,9 +72,7 @@ export const AnthropicMessagesRequest = z
   .object({
     model: z.string().min(1),
     messages: z.array(AnthropicMessage).min(1),
-    system: z
-      .union([z.string(), z.array(AnthropicContentBlock)])
-      .optional(),
+    system: z.union([z.string(), z.array(AnthropicContentBlock)]).optional(),
     max_tokens: z.number().int().positive(),
     temperature: z.number().optional(),
     top_p: z.number().optional(),
@@ -110,6 +108,4 @@ export const AnthropicMessagesResponse = z
   })
   .passthrough();
 
-export type AnthropicMessagesResponse = z.infer<
-  typeof AnthropicMessagesResponse
->;
+export type AnthropicMessagesResponse = z.infer<typeof AnthropicMessagesResponse>;

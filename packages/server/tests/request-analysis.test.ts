@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  analyzeRequestForRouting,
-  hasMultimodalContent,
-} from "../src/routing/request-analysis.ts";
+import { analyzeRequestForRouting, hasMultimodalContent } from "../src/routing/request-analysis.ts";
 
 describe("routing request analysis", () => {
   test("detects OpenAI image_url message content", () => {
@@ -70,12 +67,12 @@ describe("routing request analysis", () => {
     ).toBe(false);
   });
 
-  test("returns a prompt token estimate", () => {
+  test("computes no prompt token estimate", () => {
     const analysis = analyzeRequestForRouting({
       model: "general",
       messages: [{ role: "user", content: "hello world" }],
     });
     expect(analysis.hasMultimodalContent).toBe(false);
-    expect(analysis.estimatedPromptTokens).toBeGreaterThan(0);
+    expect("estimatedPromptTokens" in analysis).toBe(false);
   });
 });

@@ -12,12 +12,16 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 - **Format conversion** — OpenAI ↔ Anthropic at the proxy boundary
 - **Streaming** — SSE for chat completions
 - **Context window metadata** — `GET /v1/models` exposes `context_window`, `context_length`, and `limit.context` for harness compaction
-- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Gemini 3.5 Transcribe (native API) with Groq Whisper fallbacks
+- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Groq Whisper models with Gemini 3.5 Transcribe (native API) as fallback
 - **Admin UI** — Next.js static app served at `/` (models, providers, keys, test bench, bundle import/export)
+
+## API-first boundary
+
+Official provider HTTP APIs with operator-supplied credentials are the primary upstreams. The legacy consumer transports (OpenCode Zen, ChatGPT/Codex and SuperGrok OAuth accounts, Prism/Astra, Kimi Web) are kept for existing local setups and are on by default; set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server, and always for anything that serves other people. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
 
 ## Requirements
 
-- [Bun](https://bun.sh) ≥ 1.4.4 (runtime and tests; 1.4.4 fixes CVE-2026-111497)
+- [Bun](https://bun.sh) ≥ 1.4.4 (pinned in `.bun-version` for runtime, CI, and tests; 1.4.4 fixes CVE-2026-111497)
 - Docker optional (recommended for production)
 
 ## Quick start (Docker)
@@ -60,15 +64,15 @@ bun run build:web
 
 Bun workspaces monorepo:
 
-| Path | Purpose |
-|------|---------|
-| `packages/server/` | Engine: Hono server, routing, providers, config, storage (+ `tests/`) |
-| `packages/contracts/` | Shared Zod schemas and API wire types (server + web) |
-| `apps/web/` | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker) |
-| `config/providers/` | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo) |
-| `config/models/` | Per logical model routing JSON (gitignored locally) |
-| `config/templates/` | Templates for new provider/model files |
-| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Gemini `gemini_transcribe` primary, Groq `openai_audio` fallbacks) |
+| Path                   | Purpose                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/server/`     | Engine: Hono server, routing, providers, config, storage (+ `tests/`)                                                      |
+| `packages/contracts/`  | Shared Zod schemas and API wire types (server + web)                                                                       |
+| `apps/web/`            | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker)                                            |
+| `config/providers/`    | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo)                                         |
+| `config/models/`       | Per logical model routing JSON (gitignored locally)                                                                        |
+| `config/templates/`    | Templates for new provider/model files                                                                                     |
+| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Groq `openai_audio` primary routes, Gemini `gemini_transcribe` fallback) |
 
 ## Configuration
 
@@ -77,12 +81,12 @@ Bun workspaces monorepo:
 All persistent configuration lives in one data directory — default
 `~/.model-proxy` (override with `--data-dir` or `MODEL_PROXY_DATA_DIR`):
 
-| Path | Purpose |
-|------|---------|
-| `config/settings.json` | Plain runtime settings (managed from the admin UI) |
-| `config/secrets.json` | API keys and other secrets, sealed with AES-256-GCM |
-| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON |
-| `storage/` | SQLite, completions archive, analytics |
+| Path                                                        | Purpose                                             |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `config/settings.json`                                      | Plain runtime settings (managed from the admin UI)  |
+| `config/secrets.json`                                       | API keys and other secrets, sealed with AES-256-GCM |
+| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON                                        |
+| `storage/`                                                  | SQLite, completions archive, analytics              |
 
 On first boot an admin `CLIENT_API_KEY` is generated, persisted to the
 secrets store, and printed once to the console. Legacy `.env` files and
@@ -106,9 +110,7 @@ like `GROQ_API_KEY`. See [.env.example](.env.example) for the full list.
   "timeout_seconds": 20,
   "default_cooldown_seconds": 10,
   "context_window": 131072,
-  "model_routings": [
-    { "provider": "cerebras", "model": "zai-glm-4.7" }
-  ],
+  "model_routings": [{ "provider": "cerebras", "model": "zai-glm-4.7" }],
   "fallback_model_routings": []
 }
 ```
@@ -117,22 +119,22 @@ Optional `context_window` on the model or on a route overrides discovery when up
 
 ## API surface
 
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| GET | `/health` | No | Liveness |
-| GET | `/health/ready` | No | Readiness for blue/green deploys |
-| GET | `/health/detailed` | No | Models/providers counts, readiness, deploy metadata |
-| GET | `/v1/models` | Bearer | OpenAI list + context metadata |
-| POST | `/v1/chat/completions` | Bearer | OpenAI chat |
-| POST | `/v1/chat/completions/stream` | Bearer | Forces `stream: true` |
-| POST | `/v1/responses` | Bearer | OpenAI Responses, native or routed |
-| WS | `/v1/responses` | Bearer | Streaming `response.create` events |
-| GET | `/v1/responses/:responseId` | Bearer | Retrieve a stored response |
-| DELETE | `/v1/responses/:responseId` | Bearer | Delete a stored response |
-| POST | `/v1/messages` | Bearer | Anthropic messages |
-| POST | `/v1/audio/transcriptions` | Bearer | Audio STT |
-| GET | `/*` | Public assets; API calls need auth | Admin UI static assets (root) |
-| `/v1/admin/*` | Session or Bearer | Config CRUD, logs, bundle import |
+| Method        | Path                          | Auth                               | Notes                                               |
+| ------------- | ----------------------------- | ---------------------------------- | --------------------------------------------------- |
+| GET           | `/health`                     | No                                 | Liveness                                            |
+| GET           | `/health/ready`               | No                                 | Readiness for blue/green deploys                    |
+| GET           | `/health/detailed`            | No                                 | Models/providers counts, readiness, deploy metadata |
+| GET           | `/v1/models`                  | Bearer                             | OpenAI list + context metadata                      |
+| POST          | `/v1/chat/completions`        | Bearer                             | OpenAI chat                                         |
+| POST          | `/v1/chat/completions/stream` | Bearer                             | Forces `stream: true`                               |
+| POST          | `/v1/responses`               | Bearer                             | OpenAI Responses, native or routed                  |
+| WS            | `/v1/responses`               | Bearer                             | Streaming `response.create` events                  |
+| GET           | `/v1/responses/:responseId`   | Bearer                             | Retrieve a stored response                          |
+| DELETE        | `/v1/responses/:responseId`   | Bearer                             | Delete a stored response                            |
+| POST          | `/v1/messages`                | Bearer                             | Anthropic messages                                  |
+| POST          | `/v1/audio/transcriptions`    | Bearer                             | Audio STT                                           |
+| GET           | `/*`                          | Public assets; API calls need auth | Admin UI static assets (root)                       |
+| `/v1/admin/*` | Session or Bearer             | Config CRUD, logs, bundle import   |
 
 Chat responses keep the **logical** `model` id the client requested.
 
@@ -201,11 +203,14 @@ installs never download Electron.
 ## Scripts
 
 ```bash
-bun run dev          # API with --hot
-bun run start        # API production mode
-bun test             # test suite
-bun run typecheck    # tsc --noEmit
-bun run build:web    # build admin UI → apps/web/out
+bun run dev             # API with --hot
+bun run start           # API production mode
+bun run test            # contracts + server + migration + UI tests
+bun run test:migration  # synthetic two-phase migration rehearsal
+bun run typecheck       # all workspaces, migration utility, and Playwright
+bun run build:web       # build admin UI → apps/web/out
+bun run demo:api-first  # static build + isolated real-browser demo
+bun run check           # format, lint, typecheck, tests, and all primary builds
 ```
 
 ## Docker
@@ -239,7 +244,7 @@ bun test
 bun run typecheck
 ```
 
-Tests live under `packages/server/tests/` (and `apps/web/tests/` for UI helpers). Config loaders use a temp directory in tests; production config is read from `config/` search paths (cwd, `~/.model-proxy/config`, package `config/`).
+Tests live under `packages/contracts/tests/`, `packages/server/tests/`, `apps/web/tests/`, `scripts/api-first-migration/tests/`, and `tests/e2e/`. Ordinary tests use temporary configuration/storage roots and fake providers; the server suite rejects unmocked non-loopback network access. The browser demo starts its own scrubbed loopback server and fake upstream rather than reusing a running service or default data directory.
 
 ## License
 

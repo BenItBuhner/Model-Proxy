@@ -2,13 +2,9 @@ import { envInt as envNumber, substituteEnvVars } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
 import { providerConfigLoader } from "./provider-loader.ts";
 import { getAvailableKeys } from "../providers/api-key-manager.ts";
-import {
-  buildAuthHeaders,
-  getProviderWireProtocol,
-} from "../providers/provider-helpers.ts";
+import { buildAuthHeaders, getProviderWireProtocol } from "../providers/provider-helpers.ts";
 
 const log = createLogger("config.upstream-models");
-
 
 const CACHE_TTL_MS = envNumber("UPSTREAM_MODELS_CACHE_TTL_SECONDS", 3600) * 1000;
 const FETCH_TIMEOUT_MS = envNumber("UPSTREAM_MODELS_FETCH_TIMEOUT_MS", 2000);
@@ -37,9 +33,7 @@ function asPositiveInt(value: unknown): number | undefined {
 }
 
 /** Parse context tokens from an upstream /v1/models list item (OpenCursor-compatible). */
-export function parseContextFromModelItem(
-  item: Record<string, unknown>,
-): number | undefined {
+export function parseContextFromModelItem(item: Record<string, unknown>): number | undefined {
   const direct = asPositiveInt(item["context_window"]);
   if (direct !== undefined) return direct;
 
@@ -51,7 +45,6 @@ export function parseContextFromModelItem(
 
   return asPositiveInt(item["context_length"]);
 }
-
 
 function resolveBaseUrl(providerName: string): string | undefined {
   try {
@@ -93,11 +86,7 @@ function parseModelsPayload(payload: unknown): Map<string, number> {
     payload !== null && typeof payload === "object"
       ? (payload as Record<string, unknown>)
       : undefined;
-  const data = Array.isArray(root?.["data"])
-    ? root["data"]
-    : Array.isArray(payload)
-      ? payload
-      : [];
+  const data = Array.isArray(root?.["data"]) ? root["data"] : Array.isArray(payload) ? payload : [];
 
   for (const raw of data) {
     if (raw === null || typeof raw !== "object") continue;
@@ -232,9 +221,7 @@ export async function getUpstreamContextWindow(
     // that, a failing upstream refreshes in the background and must never
     // add request latency.
     if (entry.inFlight !== undefined && !hadAttempt) {
-      const timeout = new Promise<void>((resolve) =>
-        setTimeout(resolve, FETCH_TIMEOUT_MS),
-      );
+      const timeout = new Promise<void>((resolve) => setTimeout(resolve, FETCH_TIMEOUT_MS));
       await Promise.race([entry.inFlight, timeout]);
     }
     return entry.modelsById.get(upstreamModelId);

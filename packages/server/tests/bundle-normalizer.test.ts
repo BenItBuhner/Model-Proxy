@@ -48,9 +48,7 @@ describe("bundle-normalizer", () => {
     expect(changes.map((c) => c.path).sort()).toEqual(
       ["authentication.type", "endpoints.compatible_format"].sort(),
     );
-    expect((normalized as { authentication: { type: string } }).authentication.type).toBe(
-      "bearer",
-    );
+    expect((normalized as { authentication: { type: string } }).authentication.type).toBe("bearer");
     expect(
       (normalized as { endpoints: { compatible_format: string } }).endpoints.compatible_format,
     ).toBe("openai");
@@ -69,9 +67,7 @@ describe("bundle-normalizer", () => {
     };
     const { normalized, changes } = normalizeProvider(raw);
     expect(changes).toEqual([]);
-    expect((normalized as { authentication: { type: string } }).authentication.type).toBe(
-      "bearer",
-    );
+    expect((normalized as { authentication: { type: string } }).authentication.type).toBe("bearer");
   });
 
   test("does not mutate the input object", () => {

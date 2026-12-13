@@ -1,9 +1,11 @@
 # Model Fusion (Beta) — Scratchpad
 
 ## Current Focus
+
 Completion audit for Fusion: verify every spec DoD item against implementation and validation evidence, then commit/push the final scoped hardening changes.
 
 ## To-Dos (current hardening order)
+
 - [x] Audit whether cached legacy subagent outputs can reintroduce action/tool-call claims into summaries, traces, or fuser handoff.
 - [x] Normalize deprecated effort-level subagent `tools` config to `[]` at parse time so legacy config cannot carry a tool surface forward.
 - [x] Replace synthetic Anthropic Fusion streaming with the live Fusion streaming pipeline and preserve completed trace events for `/v1/messages`.
@@ -14,6 +16,7 @@ Completion audit for Fusion: verify every spec DoD item against implementation a
 - [x] Perform a requirement-by-requirement completion audit before marking the Fusion goal complete.
 
 ## Completed
+
 - [x] **Step 1:** `shared/schemas/fusion.ts` — FusionConfig schema with all layers (complexity scoring, task divider, effort levels, fusion synthesis, cache)
 - [x] **Step 2:** `src/routing/fusion/fusion-router.ts` — full orchestrator with cache lookup → complexity scoring → task division → subagent execution → response fusion
 - [x] **Step 3:** `src/routing/fusion/complexity-scorer.ts` — 8-dimension heuristic scoring (token count, tools, turns, code, reasoning, context, multi-turn)
@@ -38,19 +41,23 @@ Completion audit for Fusion: verify every spec DoD item against implementation a
 - [x] **Complex tool-heavy backtest:** `tests/fusion-complex-scenarios.test.ts` now covers a 150-tool request, sealed subagent calls with `tool_choice: "none"`, action/tool-call artifact stripping before synthesis, final fuser tool preservation, and cache reuse without re-running divider/subagents.
 
 ## Deferred / Future Work
+
 - [x] **Admin UI tab** (`web/app/fusion/`) — dedicated Next.js UI page added and linked from app navigation
 - [x] **Anthropic wire protocol integration** — handler in `anthropic.ts` supports Fusion dispatch for streaming and non-streaming `/v1/messages`
 - [x] **Goalpost streaming via SSE** — real-time reasoning summaries flowing to client during subagent execution
 - [ ] **Integration tests** for full pipeline (task-divider → subagent-executor → response-fuser with real providers)
 
 ## Blockers (none)
+
 None yet
 
 ## Findings / Decisions
+
 - Subagents are sealed reasoning-only workers; the proxy pre-packs context and the final fusion model performs any real tool calls/actions.
 - All subagent model references point to existing model routings (complete, turbo, glm-5.2, etc.)
 
 ## Test Results
+
 - 2026-07-09: `bun test` passed, 354 tests.
 - 2026-07-09: `bun run typecheck` passed.
 - 2026-07-09: `cd web && bun run typecheck` passed.

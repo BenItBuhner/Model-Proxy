@@ -241,7 +241,8 @@ export function anthropicToOpenaiRequest(
     max_tokens: anthropicRequest["max_tokens"],
   };
 
-  if ("temperature" in anthropicRequest) openaiRequest["temperature"] = anthropicRequest["temperature"];
+  if ("temperature" in anthropicRequest)
+    openaiRequest["temperature"] = anthropicRequest["temperature"];
   if ("top_p" in anthropicRequest) openaiRequest["top_p"] = anthropicRequest["top_p"];
   if ("stream" in anthropicRequest) openaiRequest["stream"] = anthropicRequest["stream"];
 
@@ -298,7 +299,7 @@ export function openaiToAnthropicRequest(
     const role = rawMsg["role"];
     const content = rawMsg["content"];
 
-    if (role === "system") {
+    if (role === "system" || role === "developer") {
       if (Array.isArray(content)) {
         const joined = content
           .filter(isObject)
@@ -313,8 +314,7 @@ export function openaiToAnthropicRequest(
 
     if (role === "tool") {
       const metadata = rawMsg["metadata"];
-      const isError =
-        isObject(metadata) && "is_error" in metadata ? metadata["is_error"] : null;
+      const isError = isObject(metadata) && "is_error" in metadata ? metadata["is_error"] : null;
       const block: Record<string, unknown> = {
         type: TOOL_RESULT_BLOCK,
         tool_use_id: rawMsg["tool_call_id"],
@@ -459,8 +459,7 @@ export function anthropicToOpenaiResponse(
   // prompt_tokens_details for downstream cache accounting.
   const cacheReadTokens = Number(usage["cache_read_input_tokens"] ?? 0);
   const cacheCreationTokens = Number(usage["cache_creation_input_tokens"] ?? 0);
-  const inputTokens =
-    Number(usage["input_tokens"] ?? 0) + cacheReadTokens + cacheCreationTokens;
+  const inputTokens = Number(usage["input_tokens"] ?? 0) + cacheReadTokens + cacheCreationTokens;
   const outputTokens = Number(usage["output_tokens"] ?? 0);
 
   const messageContent = toolCalls !== undefined ? null : textContent;
@@ -490,12 +489,8 @@ export function anthropicToOpenaiResponse(
       prompt_tokens: inputTokens,
       completion_tokens: outputTokens,
       total_tokens: inputTokens + outputTokens,
-      ...(cacheReadTokens > 0
-        ? { prompt_tokens_details: { cached_tokens: cacheReadTokens } }
-        : {}),
-      ...(cacheCreationTokens > 0
-        ? { cache_creation_input_tokens: cacheCreationTokens }
-        : {}),
+      ...(cacheReadTokens > 0 ? { prompt_tokens_details: { cached_tokens: cacheReadTokens } } : {}),
+      ...(cacheCreationTokens > 0 ? { cache_creation_input_tokens: cacheCreationTokens } : {}),
     },
   };
 }
@@ -508,9 +503,7 @@ export function openaiToAnthropicResponse(
     ? (openaiResponse["choices"] as unknown[])
     : [];
   const choice = isObject(choices[0]) ? (choices[0] as Record<string, unknown>) : {};
-  const message = isObject(choice["message"])
-    ? (choice["message"] as Record<string, unknown>)
-    : {};
+  const message = isObject(choice["message"]) ? (choice["message"] as Record<string, unknown>) : {};
 
   const contentBlocks: Array<Record<string, unknown>> = [];
   const reasoningText =
@@ -557,9 +550,7 @@ export function openaiToAnthropicResponse(
     tool_calls: "tool_use",
   };
   const stopReason =
-    typeof finishReason === "string"
-      ? (stopReasonMap[finishReason] ?? "end_turn")
-      : "end_turn";
+    typeof finishReason === "string" ? (stopReasonMap[finishReason] ?? "end_turn") : "end_turn";
 
   const usage = isObject(openaiResponse["usage"]) ? openaiResponse["usage"] : {};
   // OpenAI prompt_tokens includes cached tokens; Anthropic input_tokens

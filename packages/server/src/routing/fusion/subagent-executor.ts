@@ -55,7 +55,10 @@ const MIN_PARAGRAPH_FLUSH_CHARS = 500;
 
 const GOALPOST_PATTERNS = [
   { type: "tool_call", pattern: /function|tool_use|tool_call/i },
-  { type: "assistant_response", pattern: /therefore|in conclusion|to summarize|here('s| is) (the|my)/i },
+  {
+    type: "assistant_response",
+    pattern: /therefore|in conclusion|to summarize|here('s| is) (the|my)/i,
+  },
   { type: "reasoning_step", pattern: /step \d|firstly|secondly|finally|next,|now, |let me/i },
   { type: "decision", pattern: /i (will|should|recommend|choose|decide)/i },
   { type: "finding", pattern: /found|identified|discovered|determined|analyzed/i },
@@ -156,7 +159,10 @@ export class SubagentExecutor {
   ): Promise<SubagentResult[]> {
     const tasks = this.resolveExecutableTasks(ctx, subTasks);
     if (ctx.execution !== undefined) {
-      ctx.execution.remainingLeafCalls = Math.max(0, ctx.execution.remainingLeafCalls - tasks.length);
+      ctx.execution.remainingLeafCalls = Math.max(
+        0,
+        ctx.execution.remainingLeafCalls - tasks.length,
+      );
     }
 
     if (tasks.length === 0) {
@@ -247,7 +253,14 @@ export class SubagentExecutor {
       attempts = attempt;
       try {
         const budget = this.subagentContextBudget(ctx, modelRouting);
-        const messagePack = this.buildSubagentMessages(ctx, subTask, modelRouting, budget, attempt, nudgeNoTools);
+        const messagePack = this.buildSubagentMessages(
+          ctx,
+          subTask,
+          modelRouting,
+          budget,
+          attempt,
+          nudgeNoTools,
+        );
         lastBudget = budget;
         lastMessagePack = messagePack;
         emitFusion(ctx, {
@@ -284,11 +297,15 @@ export class SubagentExecutor {
             signal: attemptSignal.signal,
             onSegment: options.onSegment,
           });
-          const content = stripSubagentActionClaims(stripToolCallArtifacts(streamed.content)).trim();
+          const content = stripSubagentActionClaims(
+            stripToolCallArtifacts(streamed.content),
+          ).trim();
 
           if (streamed.toolCalls.length > 0 && content.length === 0) {
             nudgeNoTools = true;
-            throw new Error("subagent attempted tool calls despite receiving no tools; retrying with plain-text-only nudge");
+            throw new Error(
+              "subagent attempted tool calls despite receiving no tools; retrying with plain-text-only nudge",
+            );
           }
           if (content.length === 0) {
             nudgeNoTools = false;
@@ -314,7 +331,15 @@ export class SubagentExecutor {
             packedContextTokens: messagePack.packedContextTokens,
             durationMs,
           });
-          this.finishRun(subagentRunId, "completed", attempts, durationMs, content, undefined, messagePack.contextPack);
+          this.finishRun(
+            subagentRunId,
+            "completed",
+            attempts,
+            durationMs,
+            content,
+            undefined,
+            messagePack.contextPack,
+          );
           emitFusion(ctx, {
             type: "fusion.subagent",
             at: nowIso(),
@@ -462,7 +487,11 @@ export class SubagentExecutor {
       signal: AbortSignal | undefined;
       onSegment?: (segment: SummarySegment) => void;
     },
-  ): Promise<{ content: string; toolCalls: AccumulatedToolCall[]; finishReason: string | undefined }> {
+  ): Promise<{
+    content: string;
+    toolCalls: AccumulatedToolCall[];
+    finishReason: string | undefined;
+  }> {
     const segmentChars = ctx.fusionConfig.summarizer.segment_chars;
     const label = `${subTask.id} · ${subTask.focus_area}`;
     let content = "";
@@ -559,27 +588,40 @@ export class SubagentExecutor {
 
   private resolveExecutableTasks(ctx: FusionRequestContext, subTasks: SubTask[]): SubTask[] {
     const runtimeEffort = ctx.runtimeEffort ?? 2;
-    const effortConfig = runtimeEffort === 3
-      ? ctx.fusionConfig.effort_levels[3]
-      : ctx.fusionConfig.effort_levels[2];
-    const allowedModels = effortConfig?.model_routings ?? [ctx.fusionConfig.task_divider.model_routing];
+    const effortConfig =
+      runtimeEffort === 3 ? ctx.fusionConfig.effort_levels[3] : ctx.fusionConfig.effort_levels[2];
+    const allowedModels = effortConfig?.model_routings ?? [
+      ctx.fusionConfig.task_divider.model_routing,
+    ];
     const minCount = effortConfig?.subagent_count.min ?? 1;
-    const maxCount = Math.min(effortConfig?.subagent_count.max ?? 8, ctx.execution?.remainingLeafCalls ?? 8, 8);
-    const normalized = subTasks.map((task, index) => {
-      const candidate = allowedModels.includes(task.suggested_model_routing)
-        ? task.suggested_model_routing
-        : allowedModels[index % allowedModels.length]!;
-      return {
-        ...task,
-        suggested_model_routing: this.resolveNestedSafeModel(ctx, candidate, allowedModels, index),
-      };
-    }).slice(0, maxCount);
+    const maxCount = Math.min(
+      effortConfig?.subagent_count.max ?? 8,
+      ctx.execution?.remainingLeafCalls ?? 8,
+      8,
+    );
+    const normalized = subTasks
+      .map((task, index) => {
+        const candidate = allowedModels.includes(task.suggested_model_routing)
+          ? task.suggested_model_routing
+          : allowedModels[index % allowedModels.length]!;
+        return {
+          ...task,
+          suggested_model_routing: this.resolveNestedSafeModel(
+            ctx,
+            candidate,
+            allowedModels,
+            index,
+          ),
+        };
+      })
+      .slice(0, maxCount);
 
     while (normalized.length < Math.min(minCount, maxCount)) {
       const index = normalized.length + 1;
       normalized.push({
         id: `policy-fill-${index}`,
-        description: "Review the full request and provide any important analysis not covered by the other Fusion subtasks.",
+        description:
+          "Review the full request and provide any important analysis not covered by the other Fusion subtasks.",
         focus_area: "general",
         suggested_model_routing: allowedModels[(index - 1) % allowedModels.length]!,
       });
@@ -601,12 +643,17 @@ export class SubagentExecutor {
       execution.depth < execution.maxDepth &&
       execution.remainingLeafCalls > 1;
     if (nestedAllowed) return candidate;
-    const replacement = allowedModels.find((model) => model !== candidate && !this.isFusionModel(model));
+    const replacement = allowedModels.find(
+      (model) => model !== candidate && !this.isFusionModel(model),
+    );
     if (replacement !== undefined) {
       log.info("downgrading nested fusion subagent route", { candidate, replacement, index });
       return replacement;
     }
-    log.warn("nested fusion subagent route blocked without non-fusion replacement", { candidate, index });
+    log.warn("nested fusion subagent route blocked without non-fusion replacement", {
+      candidate,
+      index,
+    });
     return ctx.fusionConfig.task_divider.model_routing;
   }
 
@@ -687,10 +734,12 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     };
 
     const systemTokens = estimateTokens(JSON.stringify(systemPrompt));
-    const taskPromptTokens = estimateTokens(JSON.stringify({
-      role: "user",
-      content: `Please complete the following sub-task: ${subTask.description}\n\nFocus area: ${subTask.focus_area}`,
-    }));
+    const taskPromptTokens = estimateTokens(
+      JSON.stringify({
+        role: "user",
+        content: `Please complete the following sub-task: ${subTask.description}\n\nFocus area: ${subTask.focus_area}`,
+      }),
+    );
     const contextBudget = Math.max(
       MIN_SUBAGENT_CONTEXT_PACKET_TOKENS,
       budget.inputBudgetTokens - systemTokens - taskPromptTokens,
@@ -710,9 +759,10 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       ...contextMessages,
       {
         role: "user",
-        content: attempt > 1
-          ? `[Retry ${attempt}] Focus specifically on: ${subTask.description} in the area of ${subTask.focus_area}. Provide a complete and thorough research/reasoning response as plain text.${nudge}`
-          : `Please analyze the following sub-task and produce your research/reasoning output: ${subTask.description}\n\nFocus area: ${subTask.focus_area}${nudge}`,
+        content:
+          attempt > 1
+            ? `[Retry ${attempt}] Focus specifically on: ${subTask.description} in the area of ${subTask.focus_area}. Provide a complete and thorough research/reasoning response as plain text.${nudge}`
+            : `Please analyze the following sub-task and produce your research/reasoning output: ${subTask.description}\n\nFocus area: ${subTask.focus_area}${nudge}`,
       },
     ];
 
@@ -737,7 +787,10 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     };
   }
 
-  private subagentContextBudget(ctx: FusionRequestContext, modelRouting: string): SubagentContextBudget {
+  private subagentContextBudget(
+    ctx: FusionRequestContext,
+    modelRouting: string,
+  ): SubagentContextBudget {
     const contextWindow = Math.max(
       4096,
       Math.min(ctx.fusionConfig.context_window, resolveDeclaredContextWindow(modelRouting)),
@@ -747,14 +800,16 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       Math.max(1024, Math.floor(contextWindow * MAX_OUTPUT_RESERVE_RATIO)),
       Math.max(512, contextWindow - 1024),
     );
-    const inputBudgetTokens = Math.max(MIN_SUBAGENT_CONTEXT_PACKET_TOKENS, contextWindow - outputReserve);
+    const inputBudgetTokens = Math.max(
+      MIN_SUBAGENT_CONTEXT_PACKET_TOKENS,
+      contextWindow - outputReserve,
+    );
     return {
       contextWindow,
       inputBudgetTokens,
       outputBudgetTokens: outputReserve,
     };
   }
-
 
   private buildAdaptiveContextPack(
     ctx: FusionRequestContext,
@@ -773,7 +828,11 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     const recentTarget = Math.min(80, Math.max(20, Math.floor(tokenBudget / 1600)));
     const relevantTarget = Math.min(24, Math.max(6, Math.floor(tokenBudget / 6000)));
     const anchorTarget = Math.min(24, Math.max(4, Math.floor(tokenBudget / 8000)));
-    const relevantHits = this.selectRelevantHits(this.scoreMessages(sanitized, taskTerms), relevantTarget, sanitized.length);
+    const relevantHits = this.selectRelevantHits(
+      this.scoreMessages(sanitized, taskTerms),
+      relevantTarget,
+      sanitized.length,
+    );
     const selected = new Map<number, SelectedContextMessage>();
     const addSelected = (index: number, priority: number, source: ContextPackSource) => {
       const message = sanitized[index];
@@ -789,14 +848,19 @@ Be thorough and complete — do not truncate or trim your analysis.`,
 
     for (let i = 0; i < firstCount; i++) addSelected(i, 100, "first");
     for (const hit of relevantHits) addSelected(hit.index, 80 + hit.score, "relevant");
-    for (const index of this.sampleMiddleIndexes(sanitized.length, firstCount, recentTarget, anchorTarget)) {
+    for (const index of this.sampleMiddleIndexes(
+      sanitized.length,
+      firstCount,
+      recentTarget,
+      anchorTarget,
+    )) {
       addSelected(index, 20, "anchor");
     }
     for (let i = Math.max(firstCount, sanitized.length - recentTarget); i < sanitized.length; i++) {
       addSelected(i, 60, "recent");
     }
 
-    let selectedMessages = [...selected.values()].sort((a, b) => a.index - b.index);
+    const selectedMessages = [...selected.values()].sort((a, b) => a.index - b.index);
     while (selectedMessages.length > MAX_CONTEXT_MESSAGES) {
       selectedMessages.splice(this.lowestPriorityRemovalIndex(selectedMessages), 1);
     }
@@ -858,7 +922,10 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     }
 
     if (estimatedTokens > tokenBudget && contextMessages.length > 0) {
-      contextMessages = this.truncateOversizedContextMessages(contextMessages, Math.max(0, tokenBudget - estimateTokens(briefing)));
+      contextMessages = this.truncateOversizedContextMessages(
+        contextMessages,
+        Math.max(0, tokenBudget - estimateTokens(briefing)),
+      );
       estimatedTokens = this.estimateContextPacketTokens(contextMessages, briefing);
     }
 
@@ -874,9 +941,10 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     relevantHitCount: number;
   }): NonNullable<SubagentResult["contextPack"]> {
     const suppliedMessages = args.selectedMessages.length;
-    const coveragePercent = args.totalMessages === 0
-      ? 100
-      : Number(((suppliedMessages / args.totalMessages) * 100).toFixed(1));
+    const coveragePercent =
+      args.totalMessages === 0
+        ? 100
+        : Number(((suppliedMessages / args.totalMessages) * 100).toFixed(1));
     const countSource = (source: ContextPackSource) =>
       args.selectedMessages.filter((message) => message.sources.has(source)).length;
     return {
@@ -886,7 +954,9 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       suppliedMessages,
       droppedMessages: args.droppedMessages,
       coveragePercent,
-      selectedRanges: this.formatSelectedRanges(args.selectedMessages.map((message) => message.index)),
+      selectedRanges: this.formatSelectedRanges(
+        args.selectedMessages.map((message) => message.index),
+      ),
       relevantHitCount: args.relevantHitCount,
       mix: {
         first: countSource("first"),
@@ -969,10 +1039,7 @@ Be thorough and complete — do not truncate or trim your analysis.`,
   }
 
   private estimateContextPacketTokens(contextMessages: unknown[], briefing: string): number {
-    return estimateMessageTokens([
-      { role: "user", content: briefing },
-      ...contextMessages,
-    ]);
+    return estimateMessageTokens([{ role: "user", content: briefing }, ...contextMessages]);
   }
 
   private truncateOversizedContextMessages(messages: unknown[], tokenBudget: number): unknown[] {
@@ -989,14 +1056,22 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       if (content.length <= maxContentChars) return message;
       return {
         ...msg,
-        content: this.truncateMiddleText(content, maxContentChars, "context message truncated to fit subagent route budget"),
+        content: this.truncateMiddleText(
+          content,
+          maxContentChars,
+          "context message truncated to fit subagent route budget",
+        ),
       };
     }
     const serialized = JSON.stringify(content ?? "");
     if (serialized.length <= maxContentChars) return message;
     return {
       ...msg,
-      content: this.truncateMiddleText(serialized, maxContentChars, "context message truncated to fit subagent route budget"),
+      content: this.truncateMiddleText(
+        serialized,
+        maxContentChars,
+        "context message truncated to fit subagent route budget",
+      ),
     };
   }
 
@@ -1006,12 +1081,21 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     if (available <= 0) return marker.trim();
     const headChars = Math.max(1, Math.floor(available * 0.65));
     const tailChars = Math.max(1, available - headChars);
-    const head = text.slice(0, headChars).replace(/\s+\S*$/, "").trimEnd();
-    const tail = text.slice(text.length - tailChars).replace(/^\S*\s+/, "").trimStart();
+    const head = text
+      .slice(0, headChars)
+      .replace(/\s+\S*$/, "")
+      .trimEnd();
+    const tail = text
+      .slice(text.length - tailChars)
+      .replace(/^\S*\s+/, "")
+      .trimStart();
     return `${head}${marker}${tail}`;
   }
 
-  private scoreMessages(messages: unknown[], query: string): Array<{ index: number; role: string; text: string; score: number }> {
+  private scoreMessages(
+    messages: unknown[],
+    query: string,
+  ): Array<{ index: number; role: string; text: string; score: number }> {
     const terms = query
       .toLowerCase()
       .split(/\W+/)
@@ -1038,7 +1122,10 @@ Be thorough and complete — do not truncate or trim your analysis.`,
   ): Array<{ index: number; role: string; text: string; score: number }> {
     if (target <= 0 || hits.length <= target) return hits.slice(0, target);
 
-    const selected = new Map<number, { index: number; role: string; text: string; score: number }>();
+    const selected = new Map<
+      number,
+      { index: number; role: string; text: string; score: number }
+    >();
     const bucketCount = Math.min(target, Math.max(1, Math.ceil(Math.sqrt(messageCount))));
     const bucketSize = Math.max(1, Math.ceil(messageCount / bucketCount));
 
@@ -1048,10 +1135,11 @@ Be thorough and complete — do not truncate or trim your analysis.`,
       const center = (start + end - 1) / 2;
       const best = hits
         .filter((hit) => hit.index >= start && hit.index < end)
-        .sort((a, b) =>
-          b.score - a.score ||
-          Math.abs(a.index - center) - Math.abs(b.index - center) ||
-          a.index - b.index
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            Math.abs(a.index - center) - Math.abs(b.index - center) ||
+            a.index - b.index,
         )[0];
       if (best !== undefined) selected.set(best.index, best);
     }
@@ -1082,13 +1170,16 @@ Be thorough and complete — do not truncate or trim your analysis.`,
     return indexes;
   }
 
-  private keywordContextBrief(hits: Array<{ index: number; role: string; text: string; score: number }>): string {
+  private keywordContextBrief(
+    hits: Array<{ index: number; role: string; text: string; score: number }>,
+  ): string {
     if (hits.length === 0) return "No context slices directly matched the sub-task focus keywords.";
 
     return hits
       .slice(0, 8)
       .map((hit) => {
-        const excerpt = hit.text.length > 800 ? `${hit.text.slice(0, 800)}\n[excerpt truncated]` : hit.text;
+        const excerpt =
+          hit.text.length > 800 ? `${hit.text.slice(0, 800)}\n[excerpt truncated]` : hit.text;
         return `[message ${hit.index + 1}, role=${hit.role}, score=${hit.score}]\n${excerpt}`;
       })
       .join("\n\n");

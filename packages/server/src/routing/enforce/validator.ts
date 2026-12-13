@@ -1,7 +1,6 @@
 import { isObject } from "../../shared/utils.ts";
 import type { EnforceProtocol, ValidationResult } from "./types.ts";
 
-
 function ok(reason: string, kind: "tool_calls" | "termination"): ValidationResult {
   return { valid: true, reason, responseType: kind };
 }
@@ -37,9 +36,7 @@ function hasValidArgumentString(argumentsValue: unknown): boolean {
   }
 }
 
-function openaiTextualContent(
-  message: Record<string, unknown>,
-): string {
+function openaiTextualContent(message: Record<string, unknown>): string {
   const raw = message["content"];
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw)) {

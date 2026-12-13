@@ -74,9 +74,7 @@ export function EventTimeline(props: EventTimelineProps): React.ReactElement {
               key={index}
               event={event}
               isExpanded={expanded === index}
-              onToggle={() =>
-                setExpanded((curr) => (curr === index ? undefined : index))
-              }
+              onToggle={() => setExpanded((curr) => (curr === index ? undefined : index))}
             />
           ))}
         </ol>
@@ -105,9 +103,7 @@ function EventRow({
           <Badge tone={meta.tone}>{meta.label}</Badge>
         </span>
         <span className="min-w-0 flex-1">
-          <span className="text-[11px] text-bone-900 block truncate">
-            {summarize(event)}
-          </span>
+          <span className="text-[11px] text-bone-900 block truncate">{summarize(event)}</span>
           <span className="text-[10px] text-bone-300">
             {new Date(event.at).toLocaleTimeString()}
           </span>

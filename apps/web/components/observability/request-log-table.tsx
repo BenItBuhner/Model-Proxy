@@ -22,11 +22,21 @@ export function RequestLogTable({
           <Th width="13ch">When</Th>
           <Th>Request</Th>
           <Th>Route</Th>
-          <Th align="right" width="10ch">Duration</Th>
-          <Th align="right" width="10ch">Tokens</Th>
-          <Th align="right" width="11ch">Saved</Th>
-          <Th align="center" width="11ch">Cache</Th>
-          <Th align="center" width="13ch">Status</Th>
+          <Th align="right" width="10ch">
+            Duration
+          </Th>
+          <Th align="right" width="10ch">
+            Tokens
+          </Th>
+          <Th align="right" width="11ch">
+            Saved
+          </Th>
+          <Th align="center" width="11ch">
+            Cache
+          </Th>
+          <Th align="center" width="13ch">
+            Status
+          </Th>
         </Tr>
       </Thead>
       <tbody>
@@ -47,7 +57,21 @@ export function RequestLogTable({
                 {formatRelativeTime(record.timestamp)}
               </Td>
               <Td>
-                <div className="text-bone-900">{truncate(record.requestedModel, 34)}</div>
+                {onSelect !== undefined ? (
+                  <button
+                    type="button"
+                    aria-label={`Inspect request ${record.requestId}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(record.requestId);
+                    }}
+                    className="block max-w-full text-left text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                  >
+                    {truncate(record.requestedModel, 34)}
+                  </button>
+                ) : (
+                  <div className="text-bone-900">{truncate(record.requestedModel, 34)}</div>
+                )}
                 <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-bone-300">
                   {record.method} {record.endpoint.replace(/^\/v1\//, "")}
                 </div>
@@ -62,11 +86,21 @@ export function RequestLogTable({
                   {record.apiKeyEnvVar ?? "-"}
                 </div>
               </Td>
-              <Td align="right" className="text-bone-500">{formatDurationMs(record.elapsedMs)}</Td>
-              <Td align="right" className="text-bone-500">{formatCount(record.totalTokens)}</Td>
-              <Td align="right" className="text-bone-500">{formatUsd(record.savedCostUsd)}</Td>
+              <Td align="right" className="text-bone-500">
+                {formatDurationMs(record.elapsedMs)}
+              </Td>
+              <Td align="right" className="text-bone-500">
+                {formatCount(record.totalTokens)}
+              </Td>
+              <Td align="right" className="text-bone-500">
+                {formatUsd(record.savedCostUsd)}
+              </Td>
               <Td align="center">
-                {record.isCacheHit === true ? <Badge tone="phosphor">hit</Badge> : <Badge tone="muted">miss</Badge>}
+                {record.isCacheHit === true ? (
+                  <Badge tone="phosphor">hit</Badge>
+                ) : (
+                  <Badge tone="muted">miss</Badge>
+                )}
               </Td>
               <Td align="center">
                 <StatusChip record={record} />
@@ -87,5 +121,9 @@ function StatusChip({ record }: { record: RequestLogRecord }): React.ReactElemen
   if (status >= 400) return <Badge tone="warning">{status}</Badge>;
   if (record.errorType !== undefined) return <Badge tone="warning">{status}</Badge>;
   if (record.retryCount > 0) return <Badge tone="warning">{status} retry</Badge>;
-  return record.enforceMode ? <Badge tone="phosphor">{status} enforce</Badge> : <Badge tone="bone">{status}</Badge>;
+  return record.enforceMode ? (
+    <Badge tone="phosphor">{status} enforce</Badge>
+  ) : (
+    <Badge tone="bone">{status}</Badge>
+  );
 }

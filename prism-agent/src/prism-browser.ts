@@ -11,7 +11,7 @@
  * (see proxy-client.ts); only Prism-origin calls run here with credentials.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, chmodSync, copyFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -36,10 +36,14 @@ type ServerActionName = "createProjectConversation" | "deleteConversation";
 const SERVER_ACTION_NAMES: ServerActionName[] = ["createProjectConversation", "deleteConversation"];
 
 /** Extract `createServerReference("<id>", …, "<name>")` ids from bundle text. */
-export function extractServerActionIds(bundleText: string): Partial<Record<ServerActionName, string>> {
+export function extractServerActionIds(
+  bundleText: string,
+): Partial<Record<ServerActionName, string>> {
   const out: Partial<Record<ServerActionName, string>> = {};
   for (const name of SERVER_ACTION_NAMES) {
-    const re = new RegExp(String.raw`createServerReference\)\("([0-9a-f]{20,})",[^)]{0,200}?"${name}"\)`);
+    const re = new RegExp(
+      String.raw`createServerReference\)\("([0-9a-f]{20,})",[^)]{0,200}?"${name}"\)`,
+    );
     const match = re.exec(bundleText);
     if (match?.[1]) out[name] = match[1];
   }
@@ -61,7 +65,8 @@ export function parseFlightReturnValue(text: string): unknown {
   return undefined;
 }
 
-export const CODEX_CONVERSATION_ID_RE = /^cdx\d+_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const CODEX_CONVERSATION_ID_RE =
+  /^cdx\d+_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * True when Prism's inner error points at the sandbox rather than the model or
@@ -136,7 +141,8 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   let sentinelSdkLoad: Promise<any> | undefined;
   const loadSentinelSdk = (): Promise<any> => {
     const w: any = window as any;
-    if (w.SentinelSDK && typeof w.SentinelSDK.token === "function") return Promise.resolve(w.SentinelSDK);
+    if (w.SentinelSDK && typeof w.SentinelSDK.token === "function")
+      return Promise.resolve(w.SentinelSDK);
     if (sentinelSdkLoad) return sentinelSdkLoad;
     sentinelSdkLoad = new Promise<any>((resolve, reject) => {
       const s = document.createElement("script");
@@ -173,12 +179,25 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       if (!tok) throw new Error("Sentinel SDK returned no token");
       const value = typeof tok === "string" ? tok : JSON.stringify(tok);
       let flow: unknown = null;
-      try { flow = JSON.parse(value).flow; } catch {}
-      try { console.log("[prism-agent] sentinel minted", JSON.stringify({ len: value.length, flow, ms: Date.now() - t0 })); } catch {}
+      try {
+        flow = JSON.parse(value).flow;
+      } catch {}
+      try {
+        console.log(
+          "[prism-agent] sentinel minted",
+          JSON.stringify({ len: value.length, flow, ms: Date.now() - t0 }),
+        );
+      } catch {}
       return value;
     } catch (err) {
       try {
-        console.log("[prism-agent] sentinel fallback", JSON.stringify({ err: String((err as any)?.message || err).slice(0, 120), ms: Date.now() - t0 }));
+        console.log(
+          "[prism-agent] sentinel fallback",
+          JSON.stringify({
+            err: String((err as any)?.message || err).slice(0, 120),
+            ms: Date.now() - t0,
+          }),
+        );
       } catch {}
       return JSON.stringify({ e: "prism_sdk_unavailable", flow: SENTINEL_FLOW });
     } finally {
@@ -217,7 +236,10 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       return { ok: res.ok, status: res.status, json };
     });
     const timeoutP = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(Object.assign(new Error("prismPost timeout"), { name: "AbortError" })), ms);
+      setTimeout(
+        () => reject(Object.assign(new Error("prismPost timeout"), { name: "AbortError" })),
+        ms,
+      );
     });
     return await Promise.race([fetchP, timeoutP]);
   };
@@ -243,7 +265,10 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       if (!bodyText) return null;
       try {
         const parsed = JSON.parse(bodyText);
-        const msg = parsed && parsed.error && typeof parsed.error.message === "string" ? parsed.error.message : null;
+        const msg =
+          parsed && parsed.error && typeof parsed.error.message === "string"
+            ? parsed.error.message
+            : null;
         if (msg) return msg.slice(0, 300);
       } catch {}
       return bodyText.slice(0, 200);
@@ -253,7 +278,8 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   };
   const classifyInnerError = (payload: any, backendMsg: string | null): string | null => {
     const http = payload && typeof payload.httpStatus === "number" ? payload.httpStatus : 0;
-    if (backendMsg && /unsupported assistant model/i.test(backendMsg)) return "prism_unsupported_model";
+    if (backendMsg && /unsupported assistant model/i.test(backendMsg))
+      return "prism_unsupported_model";
     // An inner 403 on response_with_tools_start while the session JWT is valid
     // and the sandbox is synced is Prism's account-level usage cap ("We've had
     // to limit AI use, temporarily"), NOT an expired session — surface it as a
@@ -280,14 +306,18 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
         const backendMsg = backendErrorMessage(payload);
         const classified = classifyInnerError(payload, backendMsg);
         const base = String(payload.message || env.message || "Prism completed with error");
-        const detail = backendMsg ? " [backend: " + backendMsg + "]" : payload.rootCause ? " [rootCause: " + String(payload.rootCause).slice(0, 200) + "]" : "";
+        const detail = backendMsg
+          ? " [backend: " + backendMsg + "]"
+          : payload.rootCause
+            ? " [rootCause: " + String(payload.rootCause).slice(0, 200) + "]"
+            : "";
         let message = base + detail;
         const http = typeof payload.httpStatus === "number" ? payload.httpStatus : 0;
         if (http === 403 || http === 401) {
           message =
             "Prism Codex rejected the turn (" +
             http +
-            "). If Prism UI shows \"We've had to limit AI use, temporarily\", wait and retry; " +
+            '). If Prism UI shows "We\'ve had to limit AI use, temporarily", wait and retry; ' +
             "otherwise re-auth / re-provision sandbox. " +
             message;
         }
@@ -321,12 +351,16 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       return "ok:unparsed";
     }
   };
-  const isAbort = (e: any): boolean => !!(e && (e.name === "AbortError" || /abort/i.test(String(e.message || e))));
+  const isAbort = (e: any): boolean =>
+    !!(e && (e.name === "AbortError" || /abort/i.test(String(e.message || e))));
   /** Redact anything token/JWT/URL-credential shaped before it reaches logs. */
   const scrub = (s: string): string =>
     s
       .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "<jwt>")
-      .replace(/("?(?:sandbox_token|token|access_token|authorization)"?\s*[:=]\s*"?)[^",}\s]{12,}/gi, "$1<redacted>")
+      .replace(
+        /("?(?:sandbox_token|token|access_token|authorization)"?\s*[:=]\s*"?)[^",}\s]{12,}/gi,
+        "$1<redacted>",
+      )
       .replace(/https?:\/\/[^\s"']*(?:token|key)=[^\s"'&]+/gi, "<url-with-credential>");
   const workerError = (message: string, code: string, status: number): WorkerResult => ({
     ok: false,
@@ -346,13 +380,22 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     if (!a || typeof a !== "object") return false;
     if (typeof a.cmd === "string" && a.cmd.trim().indexOf(clientToolPrefix) === 0) return true;
     // Recovered exec JS input: only a COMPLETE preview can be a trusted carrier.
-    return typeof a.exec_input === "string" && a.truncated === false && a.exec_input.indexOf(clientToolPrefix) !== -1;
+    return (
+      typeof a.exec_input === "string" &&
+      a.truncated === false &&
+      a.exec_input.indexOf(clientToolPrefix) !== -1
+    );
   };
   /** Arguments text of a native item, including `custom_tool_call.input` from completed output. */
   const nativeArgsOf = (item: any): any => {
     if (item.arguments != null) return item.arguments;
     if (item.arguments_preview != null) return item.arguments_preview;
-    if (typeof item.input === "string") return JSON.stringify({ exec_input: item.input, truncated: false, exec_name: item.name || "exec" });
+    if (typeof item.input === "string")
+      return JSON.stringify({
+        exec_input: item.input,
+        truncated: false,
+        exec_name: item.name || "exec",
+      });
     return undefined;
   };
   const outputItems = (env: any): any[] => {
@@ -375,25 +418,38 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
    * truncates to ~360 chars with a trailing `...`. Recover what is there and
    * flag truncation so the proxy never trusts a partial carrier.
    */
-  const execInputFor = (env: any, lineIndex: unknown): { input: string; truncated: boolean } | undefined => {
+  const execInputFor = (
+    env: any,
+    lineIndex: unknown,
+  ): { input: string; truncated: boolean } | undefined => {
     const progress = liveProgress(env);
-    const previews: any[] = progress && Array.isArray(progress.eventPreviews) ? progress.eventPreviews : [];
+    const previews: any[] =
+      progress && Array.isArray(progress.eventPreviews) ? progress.eventPreviews : [];
     for (const ev of previews) {
       if (!ev || typeof ev !== "object" || ev.line_index !== lineIndex) continue;
       if (!/custom_tool_call$|function_call$/.test(String(ev.payload_type || ""))) continue;
-      const raw = typeof ev.raw === "string" ? ev.raw : ev.raw != null ? JSON.stringify(ev.raw) : "";
+      const raw =
+        typeof ev.raw === "string" ? ev.raw : ev.raw != null ? JSON.stringify(ev.raw) : "";
       if (!raw) continue;
       try {
         const parsed = JSON.parse(raw);
         const payload = parsed && parsed.payload ? parsed.payload : parsed;
-        const input = payload && (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : undefined);
+        const input =
+          payload &&
+          (typeof payload.input === "string"
+            ? payload.input
+            : typeof payload.arguments === "string"
+              ? payload.arguments
+              : undefined);
         if (typeof input === "string") return { input, truncated: false };
       } catch {}
       // Truncated raw: pull the tail of "input":"…" and undo JSON escapes best-effort.
       const m = raw.match(/"(?:input|arguments)":"([\s\S]*)$/);
       if (m) {
         let tail = m[1].replace(/\.\.\.\s*$/, "");
-        try { tail = JSON.parse('"' + tail.replace(/(?<!\\)"$/, "") + '"'); } catch {
+        try {
+          tail = JSON.parse('"' + tail.replace(/(?<!\\)"$/, "") + '"');
+        } catch {
           tail = tail.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
         }
         return { input: tail, truncated: true };
@@ -410,19 +466,28 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
    */
   const enrichedArgsOf = (env: any, it: any): string => {
     const direct = it.arguments != null ? it.arguments : it.arguments_preview;
-    const directText = typeof direct === "string" ? direct : direct != null ? JSON.stringify(direct) : "";
+    const directText =
+      typeof direct === "string" ? direct : direct != null ? JSON.stringify(direct) : "";
     const trimmed = directText.trim();
     if (trimmed && trimmed !== "{}") return directText;
     const exec = execInputFor(env, it.line_index);
     if (exec === undefined) return trimmed || "{}";
-    return JSON.stringify({ exec_input: exec.input, truncated: exec.truncated, exec_name: it.name || "exec" });
+    return JSON.stringify({
+      exec_input: exec.input,
+      truncated: exec.truncated,
+      exec_name: it.name || "exec",
+    });
   };
   const progressToolCalls = (env: any): any[] => {
     const progress = liveProgress(env);
     if (!progress) return [];
     const raw = progress.toolCalls || progress.tool_calls || [];
     if (!Array.isArray(raw)) return [];
-    return raw.map((it: any) => (it && typeof it === "object" ? Object.assign({}, it, { arguments: enrichedArgsOf(env, it) }) : it));
+    return raw.map((it: any) =>
+      it && typeof it === "object"
+        ? Object.assign({}, it, { arguments: enrichedArgsOf(env, it) })
+        : it,
+    );
   };
   const carrierCalls = (env: any): any[] => {
     const out: any[] = [];
@@ -483,7 +548,8 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
         arguments: typeof a === "string" ? a : JSON.stringify(a || {}),
       });
     };
-    for (const it of outputItems(env)) if (it && (it.type === "function_call" || it.type === "custom_tool_call")) consider(it);
+    for (const it of outputItems(env))
+      if (it && (it.type === "function_call" || it.type === "custom_tool_call")) consider(it);
     for (const it of progressToolCalls(env)) consider(it);
     return out;
   };
@@ -508,23 +574,35 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     const roles: Record<string, number> = {};
     let inputChars = 0;
     for (const it of input) {
-      const role = it && typeof it.role === "string" ? it.role : it && it.type ? String(it.type) : "?";
+      const role =
+        it && typeof it.role === "string" ? it.role : it && it.type ? String(it.type) : "?";
       roles[role] = (roles[role] || 0) + 1;
-      try { inputChars += JSON.stringify(it).length; } catch {}
+      try {
+        inputChars += JSON.stringify(it).length;
+      } catch {}
     }
     return {
       model: m.model,
       reasoning_effort: m.reasoning_effort,
       projectIdPrefix: typeof m.projectId === "string" ? m.projectId.slice(0, 8) : null,
-      userId: typeof m.userId === "string" && m.userId.length > 0 ? "set" : m.userId === null ? "null" : "absent",
+      userId:
+        typeof m.userId === "string" && m.userId.length > 0
+          ? "set"
+          : m.userId === null
+            ? "null"
+            : "absent",
       frontend_origin: m.frontend_origin,
       sandbox_url_len: typeof m.sandbox_url === "string" ? m.sandbox_url.length : 0,
       sandbox_token_len: typeof m.sandbox_token === "string" ? m.sandbox_token.length : 0,
       // Prism returns the listen snapshot as an OBJECT (user_id, project_id,
       // conversation_id, codex_session_id, transcript_cursor …); log presence
       // for either shape.
-      has_listen_snapshot: m.codex_listen_snapshot !== undefined && m.codex_listen_snapshot !== null,
-      listen_snapshot_type: m.codex_listen_snapshot === undefined || m.codex_listen_snapshot === null ? null : typeof m.codex_listen_snapshot,
+      has_listen_snapshot:
+        m.codex_listen_snapshot !== undefined && m.codex_listen_snapshot !== null,
+      listen_snapshot_type:
+        m.codex_listen_snapshot === undefined || m.codex_listen_snapshot === null
+          ? null
+          : typeof m.codex_listen_snapshot,
       metaKeys: Object.keys(m).sort(),
       inputItems: input.length,
       inputRoles: roles,
@@ -561,12 +639,18 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       inner_status: r && r.status,
       inner_keys: r && typeof r === "object" ? Object.keys(r).sort().slice(0, 30) : [],
       error_reason: (payload && payload.reason) || (env && env.error_reason) || null,
-      error_message: typeof payload.message === "string" ? payload.message.slice(0, 300) : (env && typeof env.message === "string" ? env.message.slice(0, 300) : null),
+      error_message:
+        typeof payload.message === "string"
+          ? payload.message.slice(0, 300)
+          : env && typeof env.message === "string"
+            ? env.message.slice(0, 300)
+            : null,
       // Upstream detail (no tokens/headers): backend HTTP status, rootCause URL, parsed backend message.
       backend_http: typeof payload.httpStatus === "number" ? payload.httpStatus : null,
       root_cause: typeof payload.rootCause === "string" ? payload.rootCause.slice(0, 200) : null,
       backend_message: backendErrorMessage(payload),
-      payload_keys: payload && typeof payload === "object" ? Object.keys(payload).sort().slice(0, 30) : [],
+      payload_keys:
+        payload && typeof payload === "object" ? Object.keys(payload).sort().slice(0, 30) : [],
       outputItems: items.length,
       outputItemTypes: itemTypes,
       elapsedMs: Date.now() - turnT0,
@@ -590,8 +674,12 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     if (!snap || typeof snap !== "object") return null;
     return {
       conversation_id: snap.conversation_id ?? null,
-      codex_session_id: typeof snap.codex_session_id === "string" ? snap.codex_session_id.slice(0, 8) + "…" : null,
-      workspace_session_id: typeof snap.workspace_session_id === "string" ? snap.workspace_session_id.slice(0, 8) + "…" : null,
+      codex_session_id:
+        typeof snap.codex_session_id === "string" ? snap.codex_session_id.slice(0, 8) + "…" : null,
+      workspace_session_id:
+        typeof snap.workspace_session_id === "string"
+          ? snap.workspace_session_id.slice(0, 8) + "…"
+          : null,
       last_turn_id: snap.last_turn_id ?? null,
       transcript_cursor: snap.transcript_cursor ?? null,
       updated_at: snap.updated_at ?? null,
@@ -605,13 +693,17 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       if (payload.codexListenSnapshot && typeof payload.codexListenSnapshot === "object") {
         listenSnapshot = payload.codexListenSnapshot;
       }
-      if (typeof payload.conversationId === "string" && payload.conversationId) conversationId = payload.conversationId;
+      if (typeof payload.conversationId === "string" && payload.conversationId)
+        conversationId = payload.conversationId;
       if (typeof payload.id === "string" && payload.id) previousResponseId = payload.id;
       jlog("completed-continuity", {
         phase,
         payload_id: typeof payload.id === "string" ? payload.id : null,
-        payload_conversation_id: typeof payload.conversationId === "string" ? payload.conversationId : null,
-        has_completed_snapshot: !!(payload.codexListenSnapshot && typeof payload.codexListenSnapshot === "object"),
+        payload_conversation_id:
+          typeof payload.conversationId === "string" ? payload.conversationId : null,
+        has_completed_snapshot: !!(
+          payload.codexListenSnapshot && typeof payload.codexListenSnapshot === "object"
+        ),
         snapshot: snapshotSummary(listenSnapshot),
       });
     } catch {}
@@ -653,20 +745,38 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
         })),
         // Where the real command text lives is unknown; dump bounded previews.
         previewCount: previews.length,
-        previewLineRange: previews.length ? [previews[0] && previews[0].line_index, previews[previews.length - 1] && previews[previews.length - 1].line_index] : null,
+        previewLineRange: previews.length
+          ? [
+              previews[0] && previews[0].line_index,
+              previews[previews.length - 1] && previews[previews.length - 1].line_index,
+            ]
+          : null,
         previewTypes: previews.map((ev: any) => ev && ev.payload_type).slice(0, 40),
         toolEvents: previews
-          .filter((ev: any) => ev && /custom_tool_call|function_call/.test(String(ev.payload_type || "")))
+          .filter(
+            (ev: any) => ev && /custom_tool_call|function_call/.test(String(ev.payload_type || "")),
+          )
           .slice(-3)
           .map((ev: any) => {
             const raw = typeof ev.raw === "string" ? ev.raw : JSON.stringify(ev.raw || null);
-            return { line_index: ev.line_index, payload_type: ev.payload_type, rawLen: raw.length, rawEndsWithEllipsis: /\.\.\.\s*"?\}?\s*$/.test(raw), raw: scrub(raw).slice(0, 3500) };
+            return {
+              line_index: ev.line_index,
+              payload_type: ev.payload_type,
+              rawLen: raw.length,
+              rawEndsWithEllipsis: /\.\.\.\s*"?\}?\s*$/.test(raw),
+              raw: scrub(raw).slice(0, 3500),
+            };
           }),
       });
     }
     for (const it of calls) {
       if (!it || typeof it !== "object") continue;
-      const key = String(it.call_id || it.id || (it.line_index !== undefined ? "line:" + it.line_index : "") || JSON.stringify(it).slice(0, 200));
+      const key = String(
+        it.call_id ||
+          it.id ||
+          (it.line_index !== undefined ? "line:" + it.line_index : "") ||
+          JSON.stringify(it).slice(0, 200),
+      );
       const args = argsOf(it);
       const idx = seenNativeIndex[key];
       if (idx !== undefined) {
@@ -713,9 +823,15 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   };
   /** What the proxy reads: top-level progress wins over `response.codex_live_progress`. */
   const proxyVisibleProgress = (env: any): any => {
-    if (env && env.codex_live_progress && typeof env.codex_live_progress === "object") return env.codex_live_progress;
+    if (env && env.codex_live_progress && typeof env.codex_live_progress === "object")
+      return env.codex_live_progress;
     const response = env && env.response;
-    if (response && response.codex_live_progress && typeof response.codex_live_progress === "object") return response.codex_live_progress;
+    if (
+      response &&
+      response.codex_live_progress &&
+      typeof response.codex_live_progress === "object"
+    )
+      return response.codex_live_progress;
     return undefined;
   };
   const textsOfProgress = (progress: any): string[] => {
@@ -734,8 +850,8 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     if (next.length === 0) return;
     // Polls are snapshots. Keep the most complete text, like streamed tool args.
     // An empty or shorter poll must not wipe a fuller mid-poll summary.
-    const nextJoined = next.join('\n\n');
-    const prevJoined = seenReasoningTexts.join('\n\n');
+    const nextJoined = next.join("\n\n");
+    const prevJoined = seenReasoningTexts.join("\n\n");
     if (nextJoined.length < prevJoined.length) return;
     seenReasoningTexts.length = 0;
     for (const text of next) seenReasoningTexts.push(text);
@@ -746,27 +862,46 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   const MAX_START_ATTEMPTS = 5;
   const withContinuity = (env: any): Record<string, unknown> => {
     const out: any = Object.assign({}, env || {});
-    if ((out.request_id === undefined || out.request_id === null) && requestId) out.request_id = requestId;
-    if ((out.conversation_id === undefined || out.conversation_id === null) && conversationId) out.conversation_id = conversationId;
+    if ((out.request_id === undefined || out.request_id === null) && requestId)
+      out.request_id = requestId;
+    if ((out.conversation_id === undefined || out.conversation_id === null) && conversationId)
+      out.conversation_id = conversationId;
     // Always surface the FRESHEST snapshot (the completed payload's, when we
     // have it) — the top-level snake_case one on the envelope is pre-turn.
-    if (listenSnapshot !== null && listenSnapshot !== undefined) out.codex_listen_snapshot = listenSnapshot;
+    if (listenSnapshot !== null && listenSnapshot !== undefined)
+      out.codex_listen_snapshot = listenSnapshot;
     if (previousResponseId) out.previous_response_id = previousResponseId;
-    if ((out.turn_state === undefined || out.turn_state === null) && turnState !== null && turnState !== undefined) out.turn_state = turnState;
+    if (
+      (out.turn_state === undefined || out.turn_state === null) &&
+      turnState !== null &&
+      turnState !== undefined
+    )
+      out.turn_state = turnState;
     // Capture this envelope before tool-call retention replaces top-level progress.
     rememberReasoningSummaries(out);
     if (seenNativeCalls.length > 0 && progressToolCalls(out).length === 0) {
-      out.codex_live_progress = Object.assign({}, out.codex_live_progress || {}, { toolCalls: seenNativeCalls.slice() });
+      out.codex_live_progress = Object.assign({}, out.codex_live_progress || {}, {
+        toolCalls: seenNativeCalls.slice(),
+      });
     }
     const visibleProgress = proxyVisibleProgress(out);
     const visibleTexts = textsOfProgress(visibleProgress);
-    const visibleJoined = visibleTexts.join('\n\n');
-    const rememberedJoined = seenReasoningTexts.join('\n\n');
-    const best = rememberedJoined.length >= visibleJoined.length ? seenReasoningTexts : visibleTexts;
-    const bestJoined = best.join('\n\n');
-    const visibleRaw = visibleProgress && (visibleProgress.reasoningSummaries || visibleProgress.reasoning_summaries);
-    const visibleHasEncrypted = Array.isArray(visibleRaw) && visibleRaw.some((entry: any) =>
-      !!entry && typeof entry === "object" && (typeof entry.encrypted_content === "string" || entry.type === "encrypted_content"));
+    const visibleJoined = visibleTexts.join("\n\n");
+    const rememberedJoined = seenReasoningTexts.join("\n\n");
+    const best =
+      rememberedJoined.length >= visibleJoined.length ? seenReasoningTexts : visibleTexts;
+    const bestJoined = best.join("\n\n");
+    const visibleRaw =
+      visibleProgress &&
+      (visibleProgress.reasoningSummaries || visibleProgress.reasoning_summaries);
+    const visibleHasEncrypted =
+      Array.isArray(visibleRaw) &&
+      visibleRaw.some(
+        (entry: any) =>
+          !!entry &&
+          typeof entry === "object" &&
+          (typeof entry.encrypted_content === "string" || entry.type === "encrypted_content"),
+      );
     let attachedSummaries = false;
     // Publish text-only summaries where the proxy looks first. A toolCalls-only
     // top-level progress object would hide response.codex_live_progress.
@@ -793,12 +928,18 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
   while (!pastDeadline()) {
     n++;
     if (n > MAX_START_ATTEMPTS) {
-      return workerError("Prism start failed after " + MAX_START_ATTEMPTS + " attempts", "prism_start_exhausted", 502);
+      return workerError(
+        "Prism start failed after " + MAX_START_ATTEMPTS + " attempts",
+        "prism_start_exhausted",
+        502,
+      );
     }
     let sr: { ok: boolean; status: number; json: any };
     const attemptT0 = Date.now();
     try {
-      try { console.log("[prism-agent] posting start", endpoints.start, "attempt", n); } catch {}
+      try {
+        console.log("[prism-agent] posting start", endpoints.start, "attempt", n);
+      } catch {}
       sr = await prismPost(endpoints.start, body, Math.min(START_HANG_MS, remaining()), true);
     } catch (err) {
       jlog("start-threw", {
@@ -808,7 +949,12 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
         elapsedMs: Date.now() - turnT0,
         hang: isAbort(err),
       });
-      if (pastDeadline()) return workerError("Worker job deadline exceeded (start aborted)", "deadline_exceeded", 504);
+      if (pastDeadline())
+        return workerError(
+          "Worker job deadline exceeded (start aborted)",
+          "deadline_exceeded",
+          504,
+        );
       if (isAbort(err)) {
         await sleep(Math.min(1000, remaining()));
         continue;
@@ -817,11 +963,26 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       continue;
     }
     const start = sr.json || {};
-    try { console.log("[prism-agent] start", sr.status, start && start.status, start && start.error_reason); } catch {}
-    jlog("start-resp", { attempt: n, attemptMs: Date.now() - attemptT0, ...describeEnvelope(sr.status, start) });
+    try {
+      console.log(
+        "[prism-agent] start",
+        sr.status,
+        start && start.status,
+        start && start.error_reason,
+      );
+    } catch {}
+    jlog("start-resp", {
+      attempt: n,
+      attemptMs: Date.now() - attemptT0,
+      ...describeEnvelope(sr.status, start),
+    });
     if (!sr.ok) {
       if (sr.status === 401 || sr.status === 403) {
-        return workerError("Prism start HTTP " + sr.status + " (session expired or unauthorized)", "prism_session_expired", sr.status);
+        return workerError(
+          "Prism start HTTP " + sr.status + " (session expired or unauthorized)",
+          "prism_session_expired",
+          sr.status,
+        );
       }
       if (sr.status === 503 || looksReconnecting(start)) {
         reconnectTries++;
@@ -836,7 +997,8 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
     requestId = start.request_id || null;
     conversationId = start.conversation_id || null;
     turnState = start.turn_state;
-    if (start.codex_listen_snapshot !== undefined && start.codex_listen_snapshot !== null) listenSnapshot = start.codex_listen_snapshot;
+    if (start.codex_listen_snapshot !== undefined && start.codex_listen_snapshot !== null)
+      listenSnapshot = start.codex_listen_snapshot;
     rememberNativeCalls(start);
     rememberReasoningSummaries(start);
     if (looksReconnecting(start)) {
@@ -855,25 +1017,36 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       const natives = allNativeFunctionCalls(start);
       if (natives.length) {
         try {
-          void prismPost(endpoints.stop, { request_id: requestId, conversation_id: conversationId, turn_state: turnState });
+          void prismPost(endpoints.stop, {
+            request_id: requestId,
+            conversation_id: conversationId,
+            turn_state: turnState,
+          });
         } catch {}
         const carriers = natives.filter((c) => argsHaveCarrier(c.arguments));
-        const envOut = carriers.length === natives.length
-          ? earlyCarrierEnvelope(start, carriers)
-          : earlyNativeEnvelope(start, natives);
+        const envOut =
+          carriers.length === natives.length
+            ? earlyCarrierEnvelope(start, carriers)
+            : earlyNativeEnvelope(start, natives);
         return { ok: true, envelope: withContinuity(envOut) };
       }
     } else {
       const early = carrierCalls(start);
       if (early.length) {
         try {
-          void prismPost(endpoints.stop, { request_id: requestId, conversation_id: conversationId, turn_state: turnState });
+          void prismPost(endpoints.stop, {
+            request_id: requestId,
+            conversation_id: conversationId,
+            turn_state: turnState,
+          });
         } catch {}
         return { ok: true, envelope: withContinuity(earlyCarrierEnvelope(start, early)) };
       }
     }
     if (start.status === "completed") {
-      try { console.log("[prism-agent] completed", summarizeCompleted(start)); } catch {}
+      try {
+        console.log("[prism-agent] completed", summarizeCompleted(start));
+      } catch {}
       absorbCompletedPayload(start, "start");
       if (looksReconnecting(start)) {
         reconnectTries++;
@@ -902,12 +1075,20 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
           );
         }
         if (launchFail && n < 2) {
-          jlog("launch-codex-retry", { attempt: n, bodyBytes, message: String(inner.message).slice(0, 160) });
+          jlog("launch-codex-retry", {
+            attempt: n,
+            bodyBytes,
+            message: String(inner.message).slice(0, 160),
+          });
           await sleep(Math.min(5000, remaining()));
           continue;
         }
         var _ih = typeof inner.http === "number" ? inner.http : 0;
-        return workerError(inner.message, inner.reason || "prism_error", (_ih === 401 || _ih === 403) ? _ih : 502);
+        return workerError(
+          inner.message,
+          inner.reason || "prism_error",
+          _ih === 401 || _ih === 403 ? _ih : 502,
+        );
       }
       return { ok: true, envelope: withContinuity(start) };
     }
@@ -922,11 +1103,18 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
       if (pastDeadline()) break;
       let s: any;
       try {
-        const pr = await prismPost(endpoints.status, { request_id: requestId, turn_state: turnState });
+        const pr = await prismPost(endpoints.status, {
+          request_id: requestId,
+          turn_state: turnState,
+        });
         s = pr.json || {};
         if (!pr.ok) {
           if (pr.status === 401 || pr.status === 403) {
-            return workerError("Prism status HTTP " + pr.status, "prism_session_expired", pr.status);
+            return workerError(
+              "Prism status HTTP " + pr.status,
+              "prism_session_expired",
+              pr.status,
+            );
           }
           if (pr.status === 503 || looksReconnecting(s)) {
             return workerError("sandbox_reconnecting", "sandbox_reconnecting", 503);
@@ -934,64 +1122,109 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
           continue;
         }
       } catch (err) {
-        if (pastDeadline()) return workerError("Worker job deadline exceeded (status aborted)", "deadline_exceeded", 504);
+        if (pastDeadline())
+          return workerError(
+            "Worker job deadline exceeded (status aborted)",
+            "deadline_exceeded",
+            504,
+          );
         continue;
       }
-      if (looksReconnecting(s)) return workerError("sandbox_reconnecting", "sandbox_reconnecting", 503);
+      if (looksReconnecting(s))
+        return workerError("sandbox_reconnecting", "sandbox_reconnecting", 503);
       if (s.turn_state !== undefined && s.turn_state !== null) turnState = s.turn_state;
-      if (s.codex_listen_snapshot !== undefined && s.codex_listen_snapshot !== null) listenSnapshot = s.codex_listen_snapshot;
-      if (typeof s.conversation_id === "string" && s.conversation_id) conversationId = s.conversation_id;
+      if (s.codex_listen_snapshot !== undefined && s.codex_listen_snapshot !== null)
+        listenSnapshot = s.codex_listen_snapshot;
+      if (typeof s.conversation_id === "string" && s.conversation_id)
+        conversationId = s.conversation_id;
       rememberNativeCalls(s);
       rememberReasoningSummaries(s);
       if (clientToolsMode) {
         const natives = allNativeFunctionCalls(s);
         if (natives.length) {
           try {
-            void prismPost(endpoints.stop, { request_id: requestId, conversation_id: conversationId, turn_state: turnState });
+            void prismPost(endpoints.stop, {
+              request_id: requestId,
+              conversation_id: conversationId,
+              turn_state: turnState,
+            });
           } catch {}
           const carriers = natives.filter((c) => argsHaveCarrier(c.arguments));
-          const envOut = carriers.length === natives.length
-            ? earlyCarrierEnvelope(s, carriers)
-            : earlyNativeEnvelope(s, natives);
+          const envOut =
+            carriers.length === natives.length
+              ? earlyCarrierEnvelope(s, carriers)
+              : earlyNativeEnvelope(s, natives);
           return { ok: true, envelope: withContinuity(envOut) };
         }
       } else {
         const carriers = carrierCalls(s);
         if (carriers.length) {
           try {
-            void prismPost(endpoints.stop, { request_id: requestId, conversation_id: conversationId, turn_state: turnState });
+            void prismPost(endpoints.stop, {
+              request_id: requestId,
+              conversation_id: conversationId,
+              turn_state: turnState,
+            });
           } catch {}
           return { ok: true, envelope: withContinuity(earlyCarrierEnvelope(s, carriers)) };
         }
       }
       if (s.status === "completed") {
-        try { console.log("[prism-agent] completed", summarizeCompleted(s)); } catch {}
+        try {
+          console.log("[prism-agent] completed", summarizeCompleted(s));
+        } catch {}
         absorbCompletedPayload(s, "status");
         if (clientToolsMode) {
           try {
-            const fc = outputItems(s).filter((it: any) => it && (it.type === "function_call" || it.type === "function_call_output" || it.type === "custom_tool_call"));
+            const fc = outputItems(s).filter(
+              (it: any) =>
+                it &&
+                (it.type === "function_call" ||
+                  it.type === "function_call_output" ||
+                  it.type === "custom_tool_call"),
+            );
             const payload = (s && s.response && s.response.payload) || {};
             const dump = (v: any, n: number): string | null => {
               if (v === undefined || v === null) return null;
-              try { return scrub(JSON.stringify(v)).slice(0, n); } catch { return String(v).slice(0, n); }
+              try {
+                return scrub(JSON.stringify(v)).slice(0, n);
+              } catch {
+                return String(v).slice(0, n);
+              }
             };
             jlog("completed-shape", {
               ...describeEnvelope(200, s),
               execMeta: dump(payload.codexExecMeta, 1500),
-              codexDebugKeys: payload.codexDebug && typeof payload.codexDebug === "object" ? Object.keys(payload.codexDebug).sort().slice(0, 30) : null,
+              codexDebugKeys:
+                payload.codexDebug && typeof payload.codexDebug === "object"
+                  ? Object.keys(payload.codexDebug).sort().slice(0, 30)
+                  : null,
               codexDebug: dump(payload.codexDebug, 1500),
               outputItemTypesFull: outputItems(s).map((it: any) => it && it.type),
               progressCalls: progressToolCalls(s).length,
-              rememberedCalls: seenNativeCalls.map((c) => ({ name: c.name, args: String(c.arguments).slice(0, 200) })).slice(0, 6),
-              functionItems: fc.slice(0, 6).map((it: any) => ({ type: it.type, name: it.name, args: argsOf(it).slice(0, 200), outputLen: typeof it.output === "string" ? it.output.length : null })),
+              rememberedCalls: seenNativeCalls
+                .map((c) => ({ name: c.name, args: String(c.arguments).slice(0, 200) }))
+                .slice(0, 6),
+              functionItems: fc.slice(0, 6).map((it: any) => ({
+                type: it.type,
+                name: it.name,
+                args: argsOf(it).slice(0, 200),
+                outputLen: typeof it.output === "string" ? it.output.length : null,
+              })),
             });
           } catch {}
         }
-        if (looksReconnecting(s)) return workerError("sandbox_reconnecting", "sandbox_reconnecting", 503);
+        if (looksReconnecting(s))
+          return workerError("sandbox_reconnecting", "sandbox_reconnecting", 503);
         const inner = prismInnerError(s);
         if (inner) {
           if (oversized && /Failed to launch Codex in sandbox/i.test(inner.message || "")) {
-            jlog("launch-codex-oversized", { attempt: n, bodyBytes, payloadLimitBytes, phase: "status" });
+            jlog("launch-codex-oversized", {
+              attempt: n,
+              bodyBytes,
+              payloadLimitBytes,
+              phase: "status",
+            });
             return workerError(
               inner.message + " [bodyBytes=" + bodyBytes + " limit=" + payloadLimitBytes + "]",
               "prism_request_too_large",
@@ -999,7 +1232,11 @@ async function pageTurn(args: PageTurnArgs): Promise<WorkerResult> {
             );
           }
           var _ih = typeof inner.http === "number" ? inner.http : 0;
-        return workerError(inner.message, inner.reason || "prism_error", (_ih === 401 || _ih === 403) ? _ih : 502);
+          return workerError(
+            inner.message,
+            inner.reason || "prism_error",
+            _ih === 401 || _ih === 403 ? _ih : 502,
+          );
         }
         return { ok: true, envelope: withContinuity(s) };
       }
@@ -1021,6 +1258,80 @@ export class PrismBrowserExecutor implements TurnExecutor {
   private apiPage: Page | undefined;
   private roundRobin = 0;
   private cachedSandbox: SandboxPublish | undefined;
+  // Login persistence (2026-10-29): the in-memory context renews Prism cookies, but
+  // they were never written back, so every restart reloaded a stale storageState.
+  private persistTimer: ReturnType<typeof setInterval> | undefined;
+  private persistPath: string | undefined;
+
+  private static sessionExp(cookies: { name: string; value: string; domain?: string }[]): number {
+    const c = cookies.find(
+      (x) => x.name === "prism_session_token" && (x.domain ?? "").includes("prism.openai.com"),
+    );
+    if (c === undefined) return 0;
+    try {
+      const part = c.value.split(".")[1] ?? "";
+      const json = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as { exp?: number };
+      return typeof json.exp === "number" ? json.exp : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private startStoragePersist(path: string): void {
+    if (process.env["PRISM_AGENT_PERSIST_STORAGE"] === "false") return;
+    this.persistPath = path;
+    const every = Math.max(
+      60_000,
+      Number(process.env["PRISM_AGENT_PERSIST_MS"] ?? 900_000) || 900_000,
+    );
+    setTimeout(() => void this.persistStorageNow("initial"), 90_000);
+    this.persistTimer = setInterval(() => void this.persistStorageNow("periodic"), every);
+    log.info("storage persist enabled", { everyMs: every });
+  }
+
+  /** Write the live login back to disk; never regress to an older/expired session. */
+  private async persistStorageNow(reason: string): Promise<void> {
+    const path = this.persistPath;
+    const ctx = this.context;
+    if (path === undefined || ctx === undefined) return;
+    try {
+      const state = await ctx.storageState();
+      const nowS = Date.now() / 1000;
+      const newExp = PrismBrowserExecutor.sessionExp(state.cookies as never);
+      if (newExp <= nowS + 300) {
+        log.warn("storage persist skipped: live session not fresh", { reason });
+        return;
+      }
+      let oldExp = 0;
+      try {
+        const old = JSON.parse(readFileSync(path, "utf8")) as { cookies?: never[] };
+        oldExp = PrismBrowserExecutor.sessionExp(old.cookies ?? []);
+      } catch {
+        /* missing/corrupt old file: allow write */
+      }
+      if (newExp < oldExp) {
+        log.info("storage persist skipped: disk session newer", { reason });
+        return;
+      }
+      if (newExp === oldExp && reason === "periodic") return;
+      const tmp = `${path}.tmp`;
+      writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      try {
+        copyFileSync(path, `${path}.bak-last-good`);
+        chmodSync(`${path}.bak-last-good`, 0o600);
+      } catch {
+        /* first write */
+      }
+      renameSync(tmp, path);
+      log.info("persisted storage state", {
+        reason,
+        sessionTtlH: Math.round(((newExp - nowS) / 3600) * 10) / 10,
+      });
+    } catch (err) {
+      log.warn("storage persist failed", { reason, message: (err as Error).message });
+    }
+  }
   /** Serialize ensureSandbox so idle refresh and dead-sandbox retry cannot interleave. */
   private provisionLock: Promise<void> = Promise.resolve();
   private lastProvisionAt = 0;
@@ -1037,7 +1348,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
 
   async start(): Promise<void> {
     if (!existsSync(this.cfg.chromePath)) {
-      throw new Error(`Chrome executable not found at ${this.cfg.chromePath} (set PRISM_AGENT_CHROME_PATH)`);
+      throw new Error(
+        `Chrome executable not found at ${this.cfg.chromePath} (set PRISM_AGENT_CHROME_PATH)`,
+      );
     }
     const cdpUrl = process.env["PRISM_AGENT_CDP_URL"]?.trim();
     const storagePath = process.env["PRISM_AGENT_STORAGE_STATE"];
@@ -1046,8 +1359,13 @@ export class PrismBrowserExecutor implements TurnExecutor {
     const launchArgs = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
     if (this.cfg.debugCdpPort > 0) {
       // Loopback-only operator debugging: connectOverCDP into THIS context.
-      launchArgs.push(`--remote-debugging-port=${this.cfg.debugCdpPort}`, "--remote-debugging-address=127.0.0.1");
-      log.info("chromium remote debugging enabled (loopback only)", { port: this.cfg.debugCdpPort });
+      launchArgs.push(
+        `--remote-debugging-port=${this.cfg.debugCdpPort}`,
+        "--remote-debugging-address=127.0.0.1",
+      );
+      log.info("chromium remote debugging enabled (loopback only)", {
+        port: this.cfg.debugCdpPort,
+      });
     }
     if (cdpUrl) {
       log.info("attaching to Chromium via CDP", { cdpUrl });
@@ -1070,6 +1388,7 @@ export class PrismBrowserExecutor implements TurnExecutor {
         storageState: storagePath,
         viewport: { width: 1280, height: 900 },
       });
+      this.startStoragePersist(storagePath as string);
     } else {
       log.info("launching persistent Chromium", {
         profileDir: this.cfg.profileDir,
@@ -1116,7 +1435,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
     this.apiPage = this.pages[0];
     log.info("browser ready", { pages: this.pages.length, dedicatedApiPage: true });
     await this.discoverServerActions().catch((err) =>
-      log.warn("server action discovery threw; using fallback ids", { message: (err as Error).message }),
+      log.warn("server action discovery threw; using fallback ids", {
+        message: (err as Error).message,
+      }),
     );
   }
 
@@ -1126,30 +1447,35 @@ export class PrismBrowserExecutor implements TurnExecutor {
    */
   private async discoverServerActions(): Promise<void> {
     const page = await this.ensureApiPage();
-    const found = await page.evaluate(async (names: string[]): Promise<{ scripts: number; found: Record<string, string> }> => {
-      const out: Record<string, string> = {};
-      const srcs = Array.from(document.scripts)
-        .map((s) => s.src)
-        .filter((s) => typeof s === "string" && s.length > 0);
-      for (const src of srcs) {
-        if (Object.keys(out).length === names.length) break;
-        let text = "";
-        try {
-          const r = await fetch(src, { credentials: "same-origin" });
-          if (!r.ok) continue;
-          text = await r.text();
-        } catch {
-          continue;
+    const found = await page.evaluate(
+      async (names: string[]): Promise<{ scripts: number; found: Record<string, string> }> => {
+        const out: Record<string, string> = {};
+        const srcs = Array.from(document.scripts)
+          .map((s) => s.src)
+          .filter((s) => typeof s === "string" && s.length > 0);
+        for (const src of srcs) {
+          if (Object.keys(out).length === names.length) break;
+          let text = "";
+          try {
+            const r = await fetch(src, { credentials: "same-origin" });
+            if (!r.ok) continue;
+            text = await r.text();
+          } catch {
+            continue;
+          }
+          for (const name of names) {
+            if (out[name]) continue;
+            const re = new RegExp(
+              'createServerReference\\)\\("([0-9a-f]{20,})",[^)]{0,200}?"' + name + '"\\)',
+            );
+            const m = re.exec(text);
+            if (m && m[1]) out[name] = m[1];
+          }
         }
-        for (const name of names) {
-          if (out[name]) continue;
-          const re = new RegExp('createServerReference\\)\\("([0-9a-f]{20,})",[^)]{0,200}?"' + name + '"\\)');
-          const m = re.exec(text);
-          if (m && m[1]) out[name] = m[1];
-        }
-      }
-      return { scripts: srcs.length, found: out };
-    }, SERVER_ACTION_NAMES);
+        return { scripts: srcs.length, found: out };
+      },
+      SERVER_ACTION_NAMES,
+    );
     const changed: string[] = [];
     for (const name of SERVER_ACTION_NAMES) {
       const id = found.found[name];
@@ -1168,12 +1494,19 @@ export class PrismBrowserExecutor implements TurnExecutor {
   }
 
   /** Invoke a Prism Next.js server action from the signed-in page. */
-  private async callServerAction(name: ServerActionName, args: unknown[]): Promise<{ status: number; value: unknown; raw: string }> {
+  private async callServerAction(
+    name: ServerActionName,
+    args: unknown[],
+  ): Promise<{ status: number; value: unknown; raw: string }> {
     const page = await this.ensureApiPage();
     const actionId = this.serverActions[name];
     const projectId = this.cfg.projectId;
     const res = await page.evaluate(
-      async (input: { actionId: string; args: unknown[]; projectId: string }): Promise<{ status: number; text: string }> => {
+      async (input: {
+        actionId: string;
+        args: unknown[];
+        projectId: string;
+      }): Promise<{ status: number; text: string }> => {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 30000);
         try {
@@ -1211,7 +1544,11 @@ export class PrismBrowserExecutor implements TurnExecutor {
     }
     try {
       const res = await this.callServerAction("createProjectConversation", [this.cfg.projectId]);
-      if (res.status === 200 && typeof res.value === "string" && CODEX_CONVERSATION_ID_RE.test(res.value)) {
+      if (
+        res.status === 200 &&
+        typeof res.value === "string" &&
+        CODEX_CONVERSATION_ID_RE.test(res.value)
+      ) {
         log.info("prism conversation registered", { conversationId: res.value });
         return res.value;
       }
@@ -1235,7 +1572,10 @@ export class PrismBrowserExecutor implements TurnExecutor {
         const res = await this.callServerAction("deleteConversation", [id]);
         log.info("prism conversation deleted", { conversationId: id, status: res.status });
       } catch (err) {
-        log.warn("deleteConversation threw", { conversationId: id, message: (err as Error).message });
+        log.warn("deleteConversation threw", {
+          conversationId: id,
+          message: (err as Error).message,
+        });
       }
     }
   }
@@ -1342,7 +1682,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
         return "";
       }
     })();
-    const onProject = pid ? cur.includes("u=" + pid) || cur.includes("u%3D" + pid) : cur.startsWith(this.cfg.prismOrigin);
+    const onProject = pid
+      ? cur.includes("u=" + pid) || cur.includes("u%3D" + pid)
+      : cur.startsWith(this.cfg.prismOrigin);
     if (!onProject) {
       log.info("SentinelSDK missing; navigating to Prism project before inject", {
         hasProjectId: !!pid,
@@ -1360,7 +1702,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
       return true;
     }
     log.info("injecting Sentinel SDK scripts", {
-      urls: SENTINEL_SCRIPT_URLS.map((u) => u.replace(/https:\/\/sentinel\.openai\.com/, "sentinel:")),
+      urls: SENTINEL_SCRIPT_URLS.map((u) =>
+        u.replace(/https:\/\/sentinel\.openai\.com/, "sentinel:"),
+      ),
       before: await pageDiag(),
     });
     for (const url of SENTINEL_SCRIPT_URLS) {
@@ -1406,12 +1750,18 @@ export class PrismBrowserExecutor implements TurnExecutor {
             }
           });
         } catch {}
-        log.info("SentinelSDK ready after inject", { waitedMs: Date.now() - t0, ...(await pageDiag()) });
+        log.info("SentinelSDK ready after inject", {
+          waitedMs: Date.now() - t0,
+          ...(await pageDiag()),
+        });
         return true;
       }
       await page.waitForTimeout(250);
     }
-    log.warn("SentinelSDK still missing after inject", { waitedMs: Date.now() - t0, ...(await pageDiag()) });
+    log.warn("SentinelSDK still missing after inject", {
+      waitedMs: Date.now() - t0,
+      ...(await pageDiag()),
+    });
     return false;
   }
 
@@ -1516,9 +1866,15 @@ export class PrismBrowserExecutor implements TurnExecutor {
           await this.navigateApi(extra);
           this.pages.push(extra);
         }
-        log.info("recycled api page (frees renderer /tmp shm)", { closed: old.length, pages: this.pages.length, ok: !page.isClosed() });
+        log.info("recycled api page (frees renderer /tmp shm)", {
+          closed: old.length,
+          pages: this.pages.length,
+          ok: !page.isClosed(),
+        });
       } catch (err) {
-        log.warn("api page recycle failed; will recreate on demand", { message: (err as Error).message });
+        log.warn("api page recycle failed; will recreate on demand", {
+          message: (err as Error).message,
+        });
         this.apiPage = undefined;
       } finally {
         this.lastRecycleAt = Date.now();
@@ -1533,6 +1889,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
   }
 
   async stop(): Promise<void> {
+    if (this.persistTimer !== undefined) clearInterval(this.persistTimer);
+    this.persistTimer = undefined;
+    await this.persistStorageNow("shutdown");
     try {
       await this.context?.close();
       await this.browser?.close();
@@ -1561,7 +1920,8 @@ export class PrismBrowserExecutor implements TurnExecutor {
     const projectId = this.cfg.projectId;
     try {
       const result = await page.evaluate(async (pid: string): Promise<{ status: number }> => {
-        const probe = pid && pid.length > 0 ? `/api/projects/${encodeURIComponent(pid)}` : "/api/projects";
+        const probe =
+          pid && pid.length > 0 ? `/api/projects/${encodeURIComponent(pid)}` : "/api/projects";
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 30000);
         try {
@@ -1618,7 +1978,10 @@ export class PrismBrowserExecutor implements TurnExecutor {
       await this.ensureSentinelReady(page).catch(() => false);
       const healthzTimeoutMs = this.cfg.codexHealthzTimeoutMs;
       const result = await page.evaluate(
-        async (args: { pid: string; healthzTimeoutMs: number }): Promise<{
+        async (args: {
+          pid: string;
+          healthzTimeoutMs: number;
+        }): Promise<{
           ok: boolean;
           status: number;
           json: unknown;
@@ -1727,14 +2090,20 @@ export class PrismBrowserExecutor implements TurnExecutor {
                   sandbox_token: tok,
                   sandbox_session_id: sessionId,
                 };
-                const rtHeaders: Record<string, string> = { "content-type": "application/json", ...sentinelHdr };
-                const rt = await fetch(`/api/projects/${encodeURIComponent(pid)}/sandbox/resources-token`, {
-                  method: "POST",
-                  credentials: "include",
-                  headers: rtHeaders,
-                  body: JSON.stringify(rtBody),
-                  signal: ctrl.signal,
-                });
+                const rtHeaders: Record<string, string> = {
+                  "content-type": "application/json",
+                  ...sentinelHdr,
+                };
+                const rt = await fetch(
+                  `/api/projects/${encodeURIComponent(pid)}/sandbox/resources-token`,
+                  {
+                    method: "POST",
+                    credentials: "include",
+                    headers: rtHeaders,
+                    body: JSON.stringify(rtBody),
+                    signal: ctrl.signal,
+                  },
+                );
                 resourcesStatus = rt.status;
                 const rtText = await rt.text();
                 try {
@@ -1878,7 +2247,12 @@ export class PrismBrowserExecutor implements TurnExecutor {
                         : true);
                     if (status === "syncing") {
                       /* keep polling */
-                    } else if (status === "synced" && hasCurrent && (hasProvider || tokens?.hasSyncedYSweetProvider === undefined) && capsOk) {
+                    } else if (
+                      status === "synced" &&
+                      hasCurrent &&
+                      (hasProvider || tokens?.hasSyncedYSweetProvider === undefined) &&
+                      capsOk
+                    ) {
                       syncReady = true;
                       break;
                     } else if (status === "failed" || sr.status === 409) {
@@ -2136,7 +2510,8 @@ export class PrismBrowserExecutor implements TurnExecutor {
                   const k = sessionStorage.key(i) || "";
                   if (!k.startsWith("prism:codex:snapshot:")) continue;
                   const snap = JSON.parse(sessionStorage.getItem(k) || "{}");
-                  if (typeof snap.user_id === "string" && snap.user_id) return snap.user_id as string;
+                  if (typeof snap.user_id === "string" && snap.user_id)
+                    return snap.user_id as string;
                 }
               } catch {}
               try {
@@ -2221,7 +2596,8 @@ export class PrismBrowserExecutor implements TurnExecutor {
       if (typeof rawSnapshot === "string") {
         try {
           const parsed = JSON.parse(rawSnapshot) as unknown;
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) snapObj = parsed as Record<string, unknown>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+            snapObj = parsed as Record<string, unknown>;
         } catch {
           /* keep the string as-is below */
         }
@@ -2230,10 +2606,16 @@ export class PrismBrowserExecutor implements TurnExecutor {
       }
       if (snapObj !== undefined) {
         const wire: Record<string, unknown> = { ...snapObj };
-        const snapUrl = typeof wire["sandbox_url"] === "string" ? (wire["sandbox_url"] as string) : undefined;
-        const hadToken = typeof wire["sandbox_token"] === "string" && (wire["sandbox_token"] as string).length > 0;
+        const snapUrl =
+          typeof wire["sandbox_url"] === "string" ? (wire["sandbox_url"] as string) : undefined;
+        const hadToken =
+          typeof wire["sandbox_token"] === "string" && (wire["sandbox_token"] as string).length > 0;
         let tokenSource: "snapshot" | "cached" | "none" = hadToken ? "snapshot" : "none";
-        if (!hadToken && this.cachedSandbox !== undefined && (snapUrl === undefined || snapUrl === this.cachedSandbox.sandbox_url)) {
+        if (
+          !hadToken &&
+          this.cachedSandbox !== undefined &&
+          (snapUrl === undefined || snapUrl === this.cachedSandbox.sandbox_url)
+        ) {
           wire["sandbox_token"] = this.cachedSandbox.sandbox_token;
           if (snapUrl === undefined) wire["sandbox_url"] = this.cachedSandbox.sandbox_url;
           tokenSource = "cached";
@@ -2242,11 +2624,14 @@ export class PrismBrowserExecutor implements TurnExecutor {
         snapshotSummary = {
           conversation_id: snapObj["conversation_id"] ?? null,
           codex_session_id:
-            typeof snapObj["codex_session_id"] === "string" ? `${(snapObj["codex_session_id"] as string).slice(0, 8)}…` : null,
+            typeof snapObj["codex_session_id"] === "string"
+              ? `${(snapObj["codex_session_id"] as string).slice(0, 8)}…`
+              : null,
           last_turn_id: snapObj["last_turn_id"] ?? null,
           transcript_cursor: snapObj["transcript_cursor"] ?? null,
           keys: Object.keys(snapObj).sort(),
-          sandbox_url_matches_cached: snapUrl === undefined ? null : snapUrl === this.cachedSandbox?.sandbox_url,
+          sandbox_url_matches_cached:
+            snapUrl === undefined ? null : snapUrl === this.cachedSandbox?.sandbox_url,
           token_source: tokenSource,
         };
       } else if (typeof rawSnapshot === "string") {
@@ -2315,15 +2700,21 @@ export class PrismBrowserExecutor implements TurnExecutor {
       registeredConversation,
       previousResponseId: q.previous_response_id ?? null,
       hasListenSnapshot: typeof metadata["codex_listen_snapshot"] === "string",
-      listenSnapshotBytes: typeof metadata["codex_listen_snapshot"] === "string" ? (metadata["codex_listen_snapshot"] as string).length : 0,
+      listenSnapshotBytes:
+        typeof metadata["codex_listen_snapshot"] === "string"
+          ? (metadata["codex_listen_snapshot"] as string).length
+          : 0,
       snapshot: snapshotSummary,
     });
     const runOnce = async (turnDeadline: number): Promise<WorkerResult> => {
       const sentinelOk = await this.ensureSentinelReady(page);
       if (!sentinelOk) {
-        log.warn("SentinelSDK unavailable; refusing turn (would 403 without openai-sentinel-token)", {
-          jobId: job.id,
-        });
+        log.warn(
+          "SentinelSDK unavailable; refusing turn (would 403 without openai-sentinel-token)",
+          {
+            jobId: job.id,
+          },
+        );
         return {
           ok: false,
           error: {
@@ -2384,7 +2775,9 @@ export class PrismBrowserExecutor implements TurnExecutor {
         const reprovisionT0 = Date.now();
         const fresh = await Promise.race([
           this.ensureSandbox(true),
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), REPROVISION_CAP_MS)),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), REPROVISION_CAP_MS),
+          ),
         ]);
         if (fresh === undefined) {
           log.warn("sandbox re-provision did not complete in time", {
@@ -2416,10 +2809,17 @@ export class PrismBrowserExecutor implements TurnExecutor {
       log.warn("runTurn evaluate threw; recreating api page", { message });
       this.apiPage = undefined;
       await this.ensureApiPage().catch(() => {});
-      return { ok: false, error: { message: `headless turn failed: ${message}`, type: "worker_error", code: "worker_error", status: 502 } };
+      return {
+        ok: false,
+        error: {
+          message: `headless turn failed: ${message}`,
+          type: "worker_error",
+          code: "worker_error",
+          status: 502,
+        },
+      };
     } finally {
       this.turnInFlight = false;
     }
   }
 }
-

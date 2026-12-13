@@ -61,7 +61,9 @@ export function reasoningEffortFromThinking(thinking: unknown): ReasoningEffort 
   if (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0) return undefined;
   return budgetToReasoningEffort(budget);
 }
-export function reasoningEffortFromReasoningObject(reasoning: unknown): ReasoningEffort | undefined {
+export function reasoningEffortFromReasoningObject(
+  reasoning: unknown,
+): ReasoningEffort | undefined {
   if (typeof reasoning !== "object" || reasoning === null) return undefined;
   return asReasoningEffort((reasoning as Record<string, unknown>)["effort"]);
 }

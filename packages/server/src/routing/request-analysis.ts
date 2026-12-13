@@ -1,11 +1,8 @@
 import { isObject } from "../shared/utils.ts";
-import { estimateRequestTokens } from "../server/request-log.ts";
 
 export interface RoutingRequestAnalysis {
   hasMultimodalContent: boolean;
-  estimatedPromptTokens: number | undefined;
 }
-
 
 function isImageLikeBlock(value: Record<string, unknown>): boolean {
   const type = value["type"];
@@ -44,6 +41,5 @@ export function analyzeRequestForRouting(
 ): RoutingRequestAnalysis {
   return {
     hasMultimodalContent: hasMultimodalContent(requestData),
-    estimatedPromptTokens: estimateRequestTokens(requestData),
   };
 }

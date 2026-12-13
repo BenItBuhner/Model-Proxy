@@ -58,12 +58,15 @@ export function useUsageRange(scope?: string): UsageRangeState {
     [scope],
   );
 
-  const setCustomRange = useCallback((since: string | undefined, until: string | undefined): void => {
-    setCustomSince(since);
-    setCustomUntil(until);
-    setPresetState("custom");
-    setBucketOverride(undefined);
-  }, []);
+  const setCustomRange = useCallback(
+    (since: string | undefined, until: string | undefined): void => {
+      setCustomSince(since);
+      setCustomUntil(until);
+      setPresetState("custom");
+      setBucketOverride(undefined);
+    },
+    [],
+  );
 
   const setPreset = useCallback((next: UsagePreset): void => {
     setPresetState(next);

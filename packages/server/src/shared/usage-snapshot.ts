@@ -1,4 +1,4 @@
-/** Build a usage snapshot from raw token counts, flagged as estimated. */
+/** Build a usage snapshot from real upstream token counts (never estimated). */
 export function usageSnapshotFromCounts(counts: {
   promptTokens: number;
   completionTokens: number;
@@ -15,8 +15,8 @@ export function usageSnapshotFromCounts(counts: {
 } {
   return {
     ...counts,
-    promptTokensEstimated: true,
-    completionTokensEstimated: true,
+    promptTokensEstimated: false,
+    completionTokensEstimated: false,
     cacheReadTokens: undefined,
     cacheCreationTokens: undefined,
     cachedTokens: undefined,

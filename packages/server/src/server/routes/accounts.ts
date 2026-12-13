@@ -58,8 +58,7 @@ export function createAccountRoutes(): Hono {
       accounts: listAccounts()
         .filter(
           (account) =>
-            principalCanUseAccount(actor, account) ||
-            principalCanManageAccount(actor, account),
+            principalCanUseAccount(actor, account) || principalCanManageAccount(actor, account),
         )
         .map((account) => publicAccount(account, actor)),
     });
@@ -112,9 +111,7 @@ export function createAccountRoutes(): Hono {
       label: optionalString(body["label"]),
       shared: typeof body["shared"] === "boolean" ? body["shared"] : undefined,
       status:
-        body["status"] === "active" ||
-        body["status"] === "disabled" ||
-        body["status"] === "error"
+        body["status"] === "active" || body["status"] === "disabled" || body["status"] === "error"
           ? body["status"]
           : undefined,
     });
@@ -283,7 +280,10 @@ export function createAccountRoutes(): Hono {
   return app;
 }
 
-function publicAccount(account: ProviderAccount, actor: Principal | undefined): Record<string, unknown> {
+function publicAccount(
+  account: ProviderAccount,
+  actor: Principal | undefined,
+): Record<string, unknown> {
   return {
     id: account.id,
     provider: account.provider,
@@ -319,8 +319,6 @@ function audit(actor: Principal, type: string, account: ProviderAccount): void {
   });
 }
 
-
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
-

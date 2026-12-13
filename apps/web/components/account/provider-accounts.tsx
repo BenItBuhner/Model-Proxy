@@ -57,9 +57,7 @@ export function ProviderAccountsSection(): React.ReactElement {
   }, [reload]);
 
   const isAdmin =
-    principal?.isOwner === true ||
-    principal?.role === "owner" ||
-    principal?.role === "admin";
+    principal?.isOwner === true || principal?.role === "owner" || principal?.role === "admin";
 
   const run = async (key: string, action: () => Promise<void>): Promise<void> => {
     setBusy(key);
@@ -140,15 +138,11 @@ export function ProviderAccountsSection(): React.ReactElement {
         <Panel title="ChatGPT / Codex" badge={<Badge tone="phosphor">primary</Badge>} accent>
           <PanelBody className="space-y-5">
             <p className="text-sm leading-6 text-bone-500">
-              Connect ChatGPT Plus, Pro, Team, or Enterprise through the same OAuth PKCE
-              flow as the official Codex CLI. Start this flow repeatedly to attach
-              multiple accounts.
+              Connect ChatGPT Plus, Pro, Team, or Enterprise through the same OAuth PKCE flow as the
+              official Codex CLI. Start this flow repeatedly to attach multiple accounts.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button
-                onClick={browserLogin}
-                disabled={busy !== undefined}
-              >
+              <Button onClick={browserLogin} disabled={busy !== undefined}>
                 {busy === "codex-browser" ? "starting…" : "connect in browser"}
               </Button>
               <Button
@@ -200,13 +194,10 @@ export function ProviderAccountsSection(): React.ReactElement {
         <Panel title="SuperGrok / X Premium+" badge={<Badge tone="warning">OAuth</Badge>}>
           <PanelBody className="space-y-5">
             <p className="text-sm leading-6 text-bone-500">
-              Device-code OAuth for the Grok CLI subscription surface. xAI controls
-              account entitlement and may reject unsupported subscription tiers with 403.
+              Device-code OAuth for the Grok CLI subscription surface. xAI controls account
+              entitlement and may reject unsupported subscription tiers with 403.
             </p>
-            <Button
-              onClick={() => startDevice("supergrok")}
-              disabled={busy !== undefined}
-            >
+            <Button onClick={() => startDevice("supergrok")} disabled={busy !== undefined}>
               {busy === "supergrok-device" ? "starting…" : "connect SuperGrok"}
             </Button>
           </PanelBody>
@@ -295,12 +286,7 @@ export function ProviderAccountsSection(): React.ReactElement {
         bodyClassName="divide-y divide-ink-500"
       >
         {accounts.map((account) => (
-          <AccountRow
-            key={account.id}
-            account={account}
-            busy={busy}
-            onRun={run}
-          />
+          <AccountRow key={account.id} account={account} busy={busy} onRun={run} />
         ))}
         {accounts.length === 0 ? (
           <PanelBody className="text-sm text-bone-500">
@@ -330,7 +316,11 @@ function AccountRow({
           <span className="font-mono text-sm text-bone-900">{account.label}</span>
           <Badge tone={tone}>{account.status}</Badge>
           <Badge tone="muted">{account.provider}</Badge>
-          {account.shared ? <Badge tone="bone">shared</Badge> : <Badge tone="muted">personal</Badge>}
+          {account.shared ? (
+            <Badge tone="bone">shared</Badge>
+          ) : (
+            <Badge tone="muted">personal</Badge>
+          )}
         </div>
         <div className="mt-2 font-mono text-[11px] text-bone-300">
           {account.email ?? account.account_id ?? account.id}

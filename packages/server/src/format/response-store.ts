@@ -55,10 +55,12 @@ export class ResponseStore {
     this.evictExpired();
     let entry = this.map.get(id);
     if (entry === undefined) {
-      const row = getOperationalDb().query(
-        `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json
+      const row = getOperationalDb()
+        .query(
+          `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json
          FROM responses WHERE id = $id AND expires_at > $now`,
-      ).get({ $id: id, $now: new Date().toISOString() }) as ResponseRow | null;
+        )
+        .get({ $id: id, $now: new Date().toISOString() }) as ResponseRow | null;
       if (row !== null) {
         const loaded = rowToEntry(row);
         if (loaded !== undefined) {
@@ -86,8 +88,9 @@ export class ResponseStore {
     if (this.map.has(entry.id)) this.map.delete(entry.id);
     this.map.set(entry.id, entry);
     const expiresAt = new Date(entry.createdAt * 1000 + this.ttlMs).toISOString();
-    getOperationalDb().query(
-      `INSERT INTO responses (
+    getOperationalDb()
+      .query(
+        `INSERT INTO responses (
          id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, expires_at
        ) VALUES (
          $id, $owner_id, $model, $created_at, $status, $messages_json, $response_json, $store_enabled, $input_json, $expires_at
@@ -101,18 +104,19 @@ export class ResponseStore {
          store_enabled = excluded.store_enabled,
          input_json = excluded.input_json,
          expires_at = excluded.expires_at`,
-    ).run({
-      $id: entry.id,
-      $owner_id: entry.ownerId ?? null,
-      $model: entry.model,
-      $created_at: entry.createdAt,
-      $status: entry.status,
-      $messages_json: JSON.stringify(entry.messages),
-      $response_json: JSON.stringify(entry.response),
-      $store_enabled: entry.store ? 1 : 0,
-      $input_json: JSON.stringify(entry.inputItems ?? []),
-      $expires_at: expiresAt,
-    });
+      )
+      .run({
+        $id: entry.id,
+        $owner_id: entry.ownerId ?? null,
+        $model: entry.model,
+        $created_at: entry.createdAt,
+        $status: entry.status,
+        $messages_json: JSON.stringify(entry.messages),
+        $response_json: JSON.stringify(entry.response),
+        $store_enabled: entry.store ? 1 : 0,
+        $input_json: JSON.stringify(entry.inputItems ?? []),
+        $expires_at: expiresAt,
+      });
     while (this.map.size > this.maxEntries) {
       const oldest = this.map.keys().next().value;
       if (oldest === undefined) break;
@@ -139,9 +143,11 @@ export class ResponseStore {
         this.map.delete(id);
       }
     }
-    getOperationalDb().query("DELETE FROM responses WHERE expires_at <= $now").run({
-      $now: new Date(now).toISOString(),
-    });
+    getOperationalDb()
+      .query("DELETE FROM responses WHERE expires_at <= $now")
+      .run({
+        $now: new Date(now).toISOString(),
+      });
   }
 }
 
@@ -162,7 +168,13 @@ function rowToEntry(row: ResponseRow): StoredResponseEntry | undefined {
     const messages = JSON.parse(row.messages_json) as unknown;
     const response = JSON.parse(row.response_json) as unknown;
     const inputItems = JSON.parse(row.input_json) as unknown;
-    if (!Array.isArray(messages) || !Array.isArray(inputItems) || typeof response !== "object" || response === null || Array.isArray(response)) {
+    if (
+      !Array.isArray(messages) ||
+      !Array.isArray(inputItems) ||
+      typeof response !== "object" ||
+      response === null ||
+      Array.isArray(response)
+    ) {
       return undefined;
     }
     return {
@@ -198,7 +210,6 @@ export function resetGlobalResponseStoreForTests(options?: ResponseStoreOptions)
   globalStore = new ResponseStore(options ?? {});
   return globalStore;
 }
-
 
 export function previousResponseNotFoundError(id: string): Record<string, unknown> {
   return {

@@ -183,12 +183,16 @@ export class RoutingError extends Error {
    * carry no specific status.
    */
   dominantError():
-    | { message: string; status: number; code: string | undefined; type: string | undefined; retryAfterSeconds?: number }
+    | {
+        message: string;
+        status: number;
+        code: string | undefined;
+        type: string | undefined;
+        retryAfterSeconds?: number;
+      }
     | undefined {
     if (this.errors.length === 0) return undefined;
-    const withStatus = this.errors.filter(
-      (e) => typeof e["status_code"] === "number",
-    );
+    const withStatus = this.errors.filter((e) => typeof e["status_code"] === "number");
     if (withStatus.length !== this.errors.length) return undefined;
     const statuses = new Set(withStatus.map((e) => e["status_code"] as number));
     if (statuses.size !== 1) return undefined;
@@ -206,12 +210,20 @@ export class RoutingError extends Error {
     const code = codes.size === 1 ? [...codes][0] : undefined;
     const last = withStatus[withStatus.length - 1]!;
     const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
-    const type = typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    const type =
+      typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    // Every route was throttled: hint the longest retry-after any route asked for.
     const ras = withStatus
       .map((e) => e["retry_after_seconds"])
       .filter((v): v is number => typeof v === "number" && v > 0);
     const retryAfterSeconds = status === 429 && ras.length > 0 ? Math.max(...ras) : undefined;
-    return { message, status, code, type, ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}) };
+    return {
+      message,
+      status,
+      code,
+      type,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    };
   }
 
   toJSON(): Record<string, unknown> {

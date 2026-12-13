@@ -40,7 +40,9 @@ function readiness() {
       name: "providers",
       ok: providers.length > 0,
       message:
-        providers.length > 0 ? `${providers.length} provider(s) available` : "no provider configs found",
+        providers.length > 0
+          ? `${providers.length} provider(s) available`
+          : "no provider configs found",
     });
   } catch (err) {
     checks.push({

@@ -12,8 +12,6 @@ export interface StreamUsageResult {
 export class StreamUsageTracker {
   private bufferedLine = "";
   private capturedText = "";
-  private responseChars = 0;
-  private contentChars = 0;
   private lastUsage: Partial<UsageSnapshot> | undefined;
 
   constructor(
@@ -22,7 +20,6 @@ export class StreamUsageTracker {
   ) {}
 
   ingest(chunk: string): void {
-    this.responseChars += chunk.length;
     if (this.options.captureText) {
       this.capturedText = appendCaptured(this.capturedText, chunk, this.options.maxCapturedChars);
     }
@@ -38,12 +35,12 @@ export class StreamUsageTracker {
       this.ingestLine(this.bufferedLine);
       this.bufferedLine = "";
     }
-    const estimateSource = this.contentChars > 0 ? this.contentChars : this.responseChars;
-    const completionTokens = this.lastUsage?.completionTokens ?? estimateFromChars(estimateSource);
+    // Only the upstream provider's own usage is reported; when the stream
+    // carried none, completion tokens are unknown (undefined), never estimated.
     return {
       usage: this.lastUsage,
-      completionTokens,
-      completionTokensEstimated: this.lastUsage?.completionTokens === undefined,
+      completionTokens: this.lastUsage?.completionTokens,
+      completionTokensEstimated: false,
       capturedText: this.options.captureText ? this.capturedText : undefined,
     };
   }
@@ -61,10 +58,9 @@ export class StreamUsageTracker {
     }
     if (typeof parsed !== "object" || parsed === null) return;
     const event = parsed as Record<string, unknown>;
-    this.contentChars +=
-      this.protocol === "anthropic" ? anthropicDeltaChars(event) : openAIDeltaChars(event);
     const usageObj = extractEventUsage(event);
     if (usageObj === undefined) return;
+    if (usageObj["estimated"] === true) return; // not real upstream usage
     this.lastUsage =
       this.protocol === "anthropic"
         ? anthropicUsage(usageObj, this.lastUsage)
@@ -124,14 +120,18 @@ function anthropicUsage(
   usage: Record<string, unknown>,
   previous: Partial<UsageSnapshot> | undefined,
 ): Partial<UsageSnapshot> {
-  const cacheReadTokens = numberField(usage, "cache_read_input_tokens") ?? previous?.cacheReadTokens;
-  const cacheCreationTokens = numberField(usage, "cache_creation_input_tokens") ?? previous?.cacheCreationTokens;
+  const cacheReadTokens =
+    numberField(usage, "cache_read_input_tokens") ?? previous?.cacheReadTokens;
+  const cacheCreationTokens =
+    numberField(usage, "cache_creation_input_tokens") ?? previous?.cacheCreationTokens;
   // Anthropic input_tokens excludes cache reads/writes; normalize to the full
   // prompt (OpenAI semantics) so totals and cost math stay consistent with the
   // non-streaming path in usage.ts.
   const previousInputTokens =
     previous?.promptTokens !== undefined
-      ? previous.promptTokens - (previous.cacheReadTokens ?? 0) - (previous.cacheCreationTokens ?? 0)
+      ? previous.promptTokens -
+        (previous.cacheReadTokens ?? 0) -
+        (previous.cacheCreationTokens ?? 0)
       : undefined;
   const inputTokens = numberField(usage, "input_tokens") ?? previousInputTokens;
   const promptTokens =
@@ -152,49 +152,10 @@ function anthropicUsage(
   };
 }
 
-function openAIDeltaChars(event: Record<string, unknown>): number {
-  const choices = event["choices"];
-  if (!Array.isArray(choices)) return 0;
-  let total = 0;
-  for (const choice of choices) {
-    if (typeof choice !== "object" || choice === null) continue;
-    const delta = (choice as Record<string, unknown>)["delta"];
-    if (typeof delta !== "object" || delta === null) continue;
-    const d = delta as Record<string, unknown>;
-    total +=
-      stringLength(d["content"]) + stringLength(d["reasoning"]) + stringLength(d["reasoning_content"]);
-    const toolCalls = d["tool_calls"];
-    if (!Array.isArray(toolCalls)) continue;
-    for (const toolCall of toolCalls) {
-      if (typeof toolCall !== "object" || toolCall === null) continue;
-      const fn = (toolCall as Record<string, unknown>)["function"];
-      if (typeof fn !== "object" || fn === null) continue;
-      total += stringLength((fn as Record<string, unknown>)["arguments"]);
-    }
-  }
-  return total;
-}
-
-function anthropicDeltaChars(event: Record<string, unknown>): number {
-  if (event["type"] !== "content_block_delta") return 0;
-  const delta = event["delta"];
-  if (typeof delta !== "object" || delta === null) return 0;
-  const d = delta as Record<string, unknown>;
-  return stringLength(d["text"]) + stringLength(d["thinking"]) + stringLength(d["partial_json"]);
-}
-
-function stringLength(value: unknown): number {
-  return typeof value === "string" ? value.length : 0;
-}
-
 function appendCaptured(existing: string, chunk: string, maxChars: number): string {
   const combined = existing + chunk;
   if (combined.length <= maxChars) return combined;
   return combined.slice(-maxChars);
-}
-
-function estimateFromChars(chars: number): number | undefined {
-  return Number.isFinite(chars) && chars > 0 ? Math.ceil(chars / 4) : undefined;
 }
 
 function numberField(obj: Record<string, unknown>, key: string): number | undefined {

@@ -31,10 +31,7 @@ export function providerNameToEnvToken(provider: string): string {
  * Expand a single pattern with `{PROVIDER}` replaced by the provider's
  * env token. `{INDEX}` is left as-is.
  */
-export function substituteProviderToken(
-  pattern: string,
-  provider: string,
-): string {
+export function substituteProviderToken(pattern: string, provider: string): string {
   return pattern.replaceAll("{PROVIDER}", providerNameToEnvToken(provider));
 }
 
@@ -56,9 +53,7 @@ export function matchEnvKeys(
 
     if (pattern.includes("{INDEX}")) {
       const escaped = escapeRegex(pattern);
-      const regex = new RegExp(
-        "^" + escaped.replace(/\\\{INDEX\\\}/g, "(\\d+)") + "$",
-      );
+      const regex = new RegExp("^" + escaped.replace(/\\\{INDEX\\\}/g, "(\\d+)") + "$");
       const matches: EnvMatch[] = [];
       for (const [envVar, value] of Object.entries(envDict)) {
         if (value === undefined) continue;

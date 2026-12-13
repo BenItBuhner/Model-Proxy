@@ -13,8 +13,7 @@ import {
  * failures to fallback actions, cooldowns, and log-safe summaries.
  */
 
-const VERBOSE_HTTP_ERRORS =
-  (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
+const VERBOSE_HTTP_ERRORS = (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
 
 export interface ErrorActionResult {
   action: ErrorAction;
@@ -73,7 +72,7 @@ export function extractStatusCode(err: unknown): number | undefined {
 
 /**
  * Best-effort machine-readable error code for a provider failure. Prefers a
- * top-level `code` (e.g. `PrismError.code`), then the `code` inside an
+ * top-level `code`, then the `code` inside an
  * OpenAI-shaped JSON body (`{error:{code}}`). Returns undefined when none.
  */
 export function extractErrorCode(err: unknown): string | undefined {
@@ -89,7 +88,7 @@ export function extractErrorCode(err: unknown): string | undefined {
     }
   }
   // The executor wraps provider errors in RouteExecutionError; the concrete
-  // provider error (e.g. PrismError carrying `prism_usage_limited`) survives as
+  // A provider error's machine-readable code survives as
   // `originalError`. Unwrap it so the specific code still reaches the client.
   if (err instanceof RouteExecutionError && err.originalError !== undefined) {
     return extractErrorCode(err.originalError);
@@ -113,8 +112,7 @@ export function isAbortLikeError(error: unknown): boolean {
 export function isProviderTimeout(err: unknown): boolean {
   return (
     err instanceof ProviderTimeoutError ||
-    (err instanceof RouteExecutionError &&
-      err.originalError instanceof ProviderTimeoutError)
+    (err instanceof RouteExecutionError && err.originalError instanceof ProviderTimeoutError)
   );
 }
 
@@ -123,6 +121,29 @@ export function isEmptyMeaningfulStreamError(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== 502) return false;
   return /stream ended before emitting meaningful content/i.test(err.message);
+}
+
+/**
+ * Real upstream context-window overflow (HTTP error body or an error frame
+ * inside a 200 stream). The proxy does not estimate prompt size up front; it
+ * sends the request and relies on this signal to fall back to the next route.
+ */
+const CONTEXT_LENGTH_RE =
+  /context[_ ]length[_ ]exceeded|maximum context length|context window (?:of|is|has been) exceeded|exceeds? (?:the |its |model'?s? )?(?:maximum )?context (?:window|length|size)|prompt is too long|input (?:is )?too long|too many (?:input )?tokens|reduce the length of the (?:messages|input|prompt)|input tokens? exceed|requested \d+ tokens.*(?:context|maximum)|longer than the model'?s? context/i;
+
+export function isContextLengthError(err: unknown): boolean {
+  const providerErr =
+    err instanceof ProviderAPIError
+      ? err
+      : err instanceof RouteExecutionError && err.originalError instanceof ProviderAPIError
+        ? err.originalError
+        : undefined;
+  const status = extractStatusCode(err);
+  if (status === 429 || status === 401 || status === 403) return false;
+  const text = `${err instanceof Error ? err.message : ""} ${providerErr?.body ?? ""}`;
+  // Throughput limits ("too many tokens per minute") are rate limits, not overflow.
+  if (/rate[\s_-]?limit|per[\s_-](?:minute|hour|day)|\btpm\b|quota/i.test(text)) return false;
+  return CONTEXT_LENGTH_RE.test(text);
 }
 
 export function isFallbackWorthy(err: unknown): boolean {
@@ -145,7 +166,9 @@ export function shouldCooldownProxyForError(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== undefined) return status === 502 || status === 503 || status === 504;
   if (err instanceof Error) {
-    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(err.message);
+    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(
+      err.message,
+    );
   }
   return false;
 }
@@ -171,14 +194,14 @@ export function formatErrorForLog(
   return base;
 }
 
-export function resolveErrorAction(
-  providerName: string,
-  err: unknown,
-): ErrorActionResult {
+export function resolveErrorAction(providerName: string, err: unknown): ErrorActionResult {
   const status = extractStatusCode(err);
   if (isProviderTimeout(err)) return { action: "fallback_no_cooldown" };
   if (isAbortLikeError(err)) return { action: "fallback_no_cooldown" };
   if (isEmptyMeaningfulStreamError(err)) return { action: "fallback_no_cooldown" };
+  // Context overflow is a property of the request vs. this route, not of the
+  // key: move to the next route without cooling anything down.
+  if (isContextLengthError(err)) return { action: "fallback_no_cooldown" };
   if (status === undefined) return { action: "model_key_failure" };
 
   const geminiQuota = classifyGeminiQuota429(providerName, err);
@@ -206,7 +229,8 @@ export function resolveErrorAction(
         ? err.originalError
         : undefined;
   const errBody = (
-    (providerErr?.body ?? (err instanceof Error ? err.message : "")) || ""
+    (providerErr?.body ?? (err instanceof Error ? err.message : "")) ||
+    ""
   ).toLowerCase();
 
   // Cloudflare WAF blocks (Error 1010 / browser_signature_banned) are edge

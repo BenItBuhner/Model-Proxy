@@ -38,16 +38,11 @@ function buildOpenAI(
   if (params.temperature !== undefined) body["temperature"] = params.temperature;
   if (params.top_p !== undefined) body["top_p"] = params.top_p;
   if (params.max_tokens !== undefined) body["max_tokens"] = params.max_tokens;
-  if (params.presence_penalty !== undefined)
-    body["presence_penalty"] = params.presence_penalty;
-  if (params.frequency_penalty !== undefined)
-    body["frequency_penalty"] = params.frequency_penalty;
-  if (params.stop !== undefined && params.stop.length > 0)
-    body["stop"] = params.stop;
-  if (params.response_format_json === true)
-    body["response_format"] = { type: "json_object" };
-  if (params.reasoning_effort !== undefined)
-    body["reasoning_effort"] = params.reasoning_effort;
+  if (params.presence_penalty !== undefined) body["presence_penalty"] = params.presence_penalty;
+  if (params.frequency_penalty !== undefined) body["frequency_penalty"] = params.frequency_penalty;
+  if (params.stop !== undefined && params.stop.length > 0) body["stop"] = params.stop;
+  if (params.response_format_json === true) body["response_format"] = { type: "json_object" };
+  if (params.reasoning_effort !== undefined) body["reasoning_effort"] = params.reasoning_effort;
   if (tools.length > 0) {
     body["tools"] = tools.map((tool) => ({
       type: "function" as const,
@@ -93,11 +88,13 @@ function buildAnthropic(
     // Budget against the max_tokens actually sent (including the 1024
     // default), otherwise budget_tokens could exceed max_tokens and Anthropic
     // rejects the request.
-    const thinking = thinkingFromReasoningEffort(params.reasoning_effort, params.max_tokens ?? 1024);
+    const thinking = thinkingFromReasoningEffort(
+      params.reasoning_effort,
+      params.max_tokens ?? 1024,
+    );
     if (thinking !== undefined) body["thinking"] = thinking;
   }
-  if (params.stop !== undefined && params.stop.length > 0)
-    body["stop_sequences"] = params.stop;
+  if (params.stop !== undefined && params.stop.length > 0) body["stop_sequences"] = params.stop;
   if (tools.length > 0) {
     body["tools"] = tools.map((tool) => ({
       name: tool.name,
@@ -108,8 +105,6 @@ function buildAnthropic(
   return body;
 }
 
-function sanitizeAnthropicMessage(
-  msg: ThreadMessageAnthropic,
-): Record<string, unknown> {
+function sanitizeAnthropicMessage(msg: ThreadMessageAnthropic): Record<string, unknown> {
   return { role: msg.role, content: msg.content };
 }

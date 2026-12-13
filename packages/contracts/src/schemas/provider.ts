@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { PricingConfigSchema } from "./pricing.ts";
 
-const EnvSubstitutedUrlSchema = z.string().min(1).refine(
-  (value) => value.includes("${") || z.string().url().safeParse(value).success,
-  "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
-);
+const EnvSubstitutedUrlSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => value.includes("${") || z.string().url().safeParse(value).success,
+    "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
+  );
 
 /** Schema for `config/providers/<name>.json` files. */
 
@@ -50,9 +53,7 @@ export const EndpointsSchema = z
     audio_transcriptions: z.string().min(1).optional(),
     audio_translations: z.string().min(1).optional(),
     audio_streaming: z.string().min(1).optional(),
-    compatible_format: z
-      .enum(["openai", "anthropic", "responses"])
-      .default("openai"),
+    compatible_format: z.enum(["openai", "anthropic", "responses"]).default("openai"),
   })
   .passthrough();
 
@@ -72,6 +73,8 @@ export const RequestConfigSchema = z
     retry_on_status: z.array(z.number().int()).default([]),
     default_parameters: z.record(z.string(), z.unknown()).default({}),
     required_parameters: z.array(z.string()).default([]),
+    bust_prefix_cache: z.boolean().optional(),
+    retry_unusable_output: z.boolean().optional(),
   })
   .passthrough();
 
@@ -114,9 +117,27 @@ export const ProviderTypeSchema = z.enum([
   "codex",
   "supergrok",
   "prism-astra",
+  "kimi-web",
 ]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
+
+/**
+ * Consumer-subscription and browser-session transports kept for operators who
+ * already run them locally. They are opt-out (`MODEL_PROXY_LEGACY_PROVIDERS=off`)
+ * and are never needed for official-API deployments.
+ */
+export const LEGACY_PROVIDER_TYPES = [
+  "opencode",
+  "codex",
+  "supergrok",
+  "prism-astra",
+  "kimi-web",
+] as const satisfies readonly ProviderType[];
+
+export function isLegacyProviderType(type: string | undefined): boolean {
+  return type !== undefined && (LEGACY_PROVIDER_TYPES as readonly string[]).includes(type);
+}
 
 export const ProviderConfigSchema = z
   .object({
