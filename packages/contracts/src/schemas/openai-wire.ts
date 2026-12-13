@@ -80,9 +80,9 @@ export const OpenAIChatCompletionRequest = z
     tool_choice: z.unknown().optional(),
     response_format: z.record(z.string(), z.unknown()).optional(),
     // Deliberately looser than ReasoningEffortSchema: upstreams accept
-    // vocabularies beyond minimal/low/medium/high (e.g. "none", "xhigh"), so
-    // the proxy passes unknown values through verbatim. Conversion paths
-    // narrow via asReasoningEffort and ignore values they don't recognize.
+    // vocabularies beyond minimal/low/medium/high (e.g. "none", "xhigh", "max").
+    // Chat Completions and Responses forward the string; Anthropic conversion
+    // still narrows via asReasoningEffort (thinking budgets have no xhigh/max).
     reasoning_effort: z.string().optional(),
     n: z.number().int().positive().optional(),
   })

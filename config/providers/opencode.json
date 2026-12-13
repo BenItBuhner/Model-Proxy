@@ -4,7 +4,10 @@
   "type": "opencode",
   "enabled": true,
   "api_keys": {
-    "env_var_patterns": ["OPENCODE_API_KEY", "OPENCODE_API_KEY_{INDEX}"],
+    "env_var_patterns": [
+      "OPENCODE_API_KEY",
+      "OPENCODE_API_KEY_{INDEX}"
+    ],
     "default_value": "public",
     "description": "OpenCode Zen gateway. Free-tier models authenticate with the literal key 'public'."
   },
@@ -12,7 +15,9 @@
     "base_url": "https://opencode.ai/zen/v1",
     "completions": "/chat/completions",
     "streaming": "/chat/completions",
-    "compatible_format": "openai"
+    "compatible_format": "openai",
+    "responses": "/responses",
+    "responses_streaming": "/responses"
   },
   "authentication": {
     "type": "bearer",
@@ -22,7 +27,13 @@
   "request_config": {
     "timeout_seconds": 120,
     "max_retries": 0,
-    "retry_on_status": [429, 500, 502, 503, 504],
+    "retry_on_status": [
+      429,
+      500,
+      502,
+      503,
+      504
+    ],
     "default_parameters": {},
     "required_parameters": []
   },
@@ -31,18 +42,36 @@
     "cooldown_seconds": 180
   },
   "egress_proxies": {
-    "enabled": true,
-    "env_var_patterns": ["OPENCODE_EGRESS_PROXY", "OPENCODE_EGRESS_PROXY_{INDEX}"]
+    "enabled": false,
+    "env_var_patterns": [
+      "OPENCODE_EGRESS_PROXY",
+      "OPENCODE_EGRESS_PROXY_{INDEX}"
+    ]
   },
   "models": {},
   "error_handling": {
-    "401": { "action": "global_key_failure" },
-    "403": { "action": "global_key_failure" },
-    "429": { "action": "provider_cooldown" },
-    "500": { "action": "model_key_failure" },
-    "502": { "action": "model_key_failure" },
-    "503": { "action": "model_key_failure" },
-    "504": { "action": "model_key_failure" }
+    "401": {
+      "action": "global_key_failure"
+    },
+    "403": {
+      "action": "model_key_failure",
+      "cooldown_seconds": 1
+    },
+    "429": {
+      "action": "provider_cooldown"
+    },
+    "500": {
+      "action": "model_key_failure"
+    },
+    "502": {
+      "action": "model_key_failure"
+    },
+    "503": {
+      "action": "model_key_failure"
+    },
+    "504": {
+      "action": "model_key_failure"
+    }
   },
   "model_mapping": {}
 }

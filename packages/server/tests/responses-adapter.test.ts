@@ -279,7 +279,10 @@ describe("chatResponseToResponses", () => {
     );
     expect(response["metadata"]).toEqual({ trace: "test" });
     expect(response["parallel_tool_calls"]).toBe(false);
-    expect((response["output"] as Array<Record<string, unknown>>)[0]?.["type"]).toBe("reasoning");
+    const reasoningItem = (response["output"] as Array<Record<string, unknown>>)[0]!;
+    expect(reasoningItem["type"]).toBe("reasoning");
+    expect(reasoningItem["summary"]).toEqual([{ type: "summary_text", text: "I checked the inputs." }]);
+    expect(reasoningItem["content"]).toEqual([{ type: "reasoning_text", text: "I checked the inputs." }]);
     expect(response["usage"]).toMatchObject({
       input_tokens_details: { cached_tokens: 2 },
       output_tokens_details: { reasoning_tokens: 1 },
@@ -335,6 +338,9 @@ describe("responses streaming adapter", () => {
       ...finalizeResponsesStream(state),
     ].join("");
     expect(events).toContain("event: response.reasoning_text.delta");
+    expect(events).toContain("event: response.reasoning_summary_text.delta");
+    expect(events).toContain('"type":"summary_text"');
+    expect(events).toContain('"text":"private thought"');
     expect(events).toContain('"type":"reasoning"');
     expect(events).toContain('"output_text":"verbatim answer"');
     expect(state.text).toBe("verbatim answer");

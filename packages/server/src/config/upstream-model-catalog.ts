@@ -130,6 +130,12 @@ async function fetchProviderCatalog(providerName: string): Promise<Map<string, n
     });
     return new Map();
   }
+  if (config.model_discovery === false) {
+    log.debug("skip upstream models fetch: model_discovery disabled", {
+      provider: providerName,
+    });
+    return new Map();
+  }
 
   const wireProtocol = getProviderWireProtocol(providerName);
   const url = resolveModelsListUrl(baseUrl, wireProtocol);

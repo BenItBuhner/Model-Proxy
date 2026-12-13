@@ -116,7 +116,10 @@ export function serve(argv: string[]): void {
     hostname: args.host,
     port: args.port,
     development: process.env.NODE_ENV !== "production",
-    idleTimeout: 240,
+    // NIM and other packed upstreams can sit silent for 10–15 minutes before
+    // the first SSE byte. Heartbeats keep the client socket alive; disable
+    // Bun's incoming idle cap so it cannot cut those waits at 240s.
+    idleTimeout: 0,
   });
 
   log.info("Model-Proxy listening", {

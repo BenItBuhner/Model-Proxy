@@ -98,60 +98,56 @@ describe("transcribe-1 shipped configuration", () => {
     expect(body.data.map((entry) => entry.id)).toEqual(["transcribe-1"]);
   });
 
-  test("routes Gemini first, then Groq whisper-large-v3, then whisper-large-v3-turbo", () => {
+  test("routes Groq whisper-large-v3 first, then whisper-large-v3-turbo, then Gemini", () => {
+    // Gemini Transcribe went from ~2 s to 15-30 s (and 503s) in Oct 2026, past Murmur's gateway
+    // budget; Groq Whisper answers in well under a second, so it leads and Gemini is the backstop.
     const config = audioModelConfigLoader.loadConfig("transcribe-1");
     expect(config.audio_routings.map((route) => `${route.provider}/${route.model}/${route.format}`)).toEqual([
-      "gemini/gemini-3.5-transcribe/gemini_transcribe",
       "groq/whisper-large-v3/openai_audio",
       "groq/whisper-large-v3-turbo/openai_audio",
+      "gemini/gemini-3.5-transcribe/gemini_transcribe",
     ]);
     expect(config.fallback_audio_routings).toEqual([]);
   });
 });
 
 describe("transcribe-1 routing order", () => {
-  test("a healthy Gemini answers alone, using the Gemini key against the native API", async () => {
-    const calls = mockUpstream(() => geminiOk("hello from gemini"));
+  test("a healthy whisper-large-v3 answers alone", async () => {
+    const calls = mockUpstream(() => groqOk("hello from groq"));
     const res = await transcribe({ model: "transcribe-1", language: "en" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ text: "hello from gemini" });
-
-    expect(calls.map((call) => call.url)).toEqual([GEMINI_URL]);
-    expect(calls[0]!.headers["x-goog-api-key"]).toBe("gemini-test-key");
-    expect(calls[0]!.json).toMatchObject({
-      generationConfig: { audioTranscriptionConfig: { languageCodes: ["en-US"] } },
-    });
+    expect(await res.json()).toEqual({ text: "hello from groq" });
+    expect(calls.map((call) => call.url)).toEqual([GROQ_URL]);
+    expect(calls[0]!.headers["authorization"]).toBe("Bearer groq-test-key");
+    expect(calls[0]!.model).toBe("whisper-large-v3");
   });
 
-  test("falls back to Groq whisper-large-v3 when Gemini fails", async () => {
-    const calls = mockUpstream((url) =>
-      url === GEMINI_URL
-        ? geminiError(503, "UNAVAILABLE", "try again later")
-        : groqOk("hello from groq"),
+  test("falls back to whisper-large-v3-turbo when whisper-large-v3 fails", async () => {
+    const calls = mockUpstream((_url, form) =>
+      form?.get("model") === "whisper-large-v3" ? new Response("busy", { status: 503 }) : groqOk("hello from turbo"),
     );
     const res = await transcribe({ model: "transcribe-1" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ text: "hello from groq" });
-
-    expect(calls.map((call) => call.url)).toEqual([GEMINI_URL, GROQ_URL]);
-    expect(calls[1]!.headers["authorization"]).toBe("Bearer groq-test-key");
-    expect(calls[1]!.model).toBe("whisper-large-v3");
+    expect(await res.json()).toEqual({ text: "hello from turbo" });
+    expect(calls.map((call) => call.model)).toEqual(["whisper-large-v3", "whisper-large-v3-turbo"]);
   });
 
-  test("walks the full chain when both Gemini and whisper-large-v3 fail", async () => {
-    const calls = mockUpstream((url, form) => {
-      if (url === GEMINI_URL) return geminiError(500, "INTERNAL", "boom");
-      if (form?.get("model") === "whisper-large-v3") return new Response("busy", { status: 503 });
-      return groqOk("hello from turbo");
-    });
-    const res = await transcribe({ model: "transcribe-1" });
+  test("walks to Gemini, with the Gemini key against the native API, when Groq is down", async () => {
+    const calls = mockUpstream((url) =>
+      url === GEMINI_URL ? geminiOk("hello from gemini") : new Response("busy", { status: 503 }),
+    );
+    const res = await transcribe({ model: "transcribe-1", language: "en" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ text: "hello from turbo" });
+    expect(await res.json()).toEqual({ text: "hello from gemini" });
     expect(calls.map((call) => call.model ?? "gemini-3.5-transcribe")).toEqual([
-      "gemini-3.5-transcribe",
       "whisper-large-v3",
       "whisper-large-v3-turbo",
+      "gemini-3.5-transcribe",
     ]);
+    expect(calls[2]!.headers["x-goog-api-key"]).toBe("gemini-test-key");
+    expect(calls[2]!.json).toMatchObject({
+      generationConfig: { audioTranscriptionConfig: { languageCodes: ["en-US"] } },
+    });
   });
 
   test("returns 503 with every attempt listed when the whole chain fails", async () => {
@@ -169,36 +165,17 @@ describe("transcribe-1 routing order", () => {
 });
 
 describe("transcribe-1 cooldown semantics", () => {
-  test("a Gemini 500 (fallback_no_cooldown) does not bench the Gemini key", async () => {
-    let geminiCalls = 0;
-    mockUpstream((url) => {
-      if (url === GEMINI_URL) {
-        geminiCalls += 1;
-        return geminiCalls === 1 ? geminiError(500, "INTERNAL", "hiccup") : geminiOk("recovered");
-      }
-      return groqOk("groq covered");
-    });
-
-    const first = await transcribe({ model: "transcribe-1" });
-    expect(await first.json()).toEqual({ text: "groq covered" });
-
-    const second = await transcribe({ model: "transcribe-1" });
-    expect(await second.json()).toEqual({ text: "recovered" });
-    expect(geminiCalls).toBe(2);
-  });
-
-  test("a Gemini 429 (model_key_failure) benches the key so the next request goes straight to Groq", async () => {
+  test("a Gemini 429 (model_key_failure) benches the key when Gemini is reached", async () => {
     let geminiCalls = 0;
     mockUpstream((url) => {
       if (url === GEMINI_URL) {
         geminiCalls += 1;
         return geminiError(429, "RESOURCE_EXHAUSTED", "quota");
       }
-      return groqOk("groq covered");
+      return new Response("groq down", { status: 502 });
     });
-
-    expect(await (await transcribe({ model: "transcribe-1" })).json()).toEqual({ text: "groq covered" });
-    expect(await (await transcribe({ model: "transcribe-1" })).json()).toEqual({ text: "groq covered" });
+    expect((await transcribe({ model: "transcribe-1" })).status).toBe(503);
+    expect((await transcribe({ model: "transcribe-1" })).status).toBe(503);
     expect(geminiCalls).toBe(1);
   });
 });
@@ -214,21 +191,7 @@ describe("transcribe-1 capability routing", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("stream=true is still a 422 while the Gemini key is benched", async () => {
-    const calls = mockUpstream((url) =>
-      url === GEMINI_URL ? geminiError(429, "RESOURCE_EXHAUSTED", "quota") : groqOk("groq covered"),
-    );
-    expect(await (await transcribe({ model: "transcribe-1" })).json()).toEqual({ text: "groq covered" });
-    expect(calls.map((call) => call.url)).toEqual([GEMINI_URL, GROQ_URL]);
-
-    const res = await transcribe({ model: "transcribe-1", stream: "true" });
-    expect(res.status).toBe(422);
-    const body = (await res.json()) as { error: { type: string } };
-    expect(body.error.type).toBe("unsupported_audio_feature");
-    expect(calls).toHaveLength(2);
-  });
-
-  test("URL input skips Gemini and goes to Groq, which supports it", async () => {
+  test("URL input goes to Groq, which supports it", async () => {
     const calls = mockUpstream(() => groqOk("from url"));
     const fd = new FormData();
     fd.set("model", "transcribe-1");

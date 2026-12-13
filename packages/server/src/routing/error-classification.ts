@@ -1,6 +1,7 @@
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { ErrorAction } from "../providers/api-key-manager.ts";
 import { resolveRetryAfterSeconds } from "../providers/egress-proxy-manager.ts";
+import { parseRetryAfterFromErrorBody } from "../providers/upstream-fetch.ts";
 import {
   ProviderAPIError,
   ProviderTimeoutError,
@@ -18,6 +19,46 @@ const VERBOSE_HTTP_ERRORS =
 export interface ErrorActionResult {
   action: ErrorAction;
   cooldownSeconds?: number;
+  /** When true, do not rotate to other keys on this request. */
+  stopKeyRotation?: boolean;
+}
+
+/** Default bench duration for a Gemini quota/TPM 429 with no retryDelay. */
+export const GEMINI_QUOTA_429_DEFAULT_COOLDOWN_SECONDS = 60;
+
+function unwrapProviderError(err: unknown): ProviderAPIError | undefined {
+  let current: unknown = err;
+  for (let i = 0; i < 4 && current !== undefined; i++) {
+    if (current instanceof ProviderAPIError) return current;
+    current = (current as { originalError?: unknown } | null)?.originalError;
+  }
+  return undefined;
+}
+
+export function retryAfterSecondsFromError(err: unknown): number | undefined {
+  const providerErr = unwrapProviderError(err);
+  if (providerErr === undefined) return undefined;
+  if (providerErr.retryAfterSeconds !== undefined) return providerErr.retryAfterSeconds;
+  return parseRetryAfterFromErrorBody(providerErr.body);
+}
+
+/**
+ * Gemini free-tier / quota 429s (RESOURCE_EXHAUSTED, input tokens per minute)
+ * are usually per-project, not per-key. Bench the limited key for this model
+ * and stop rotating through the rest of the key pool on the same request.
+ */
+export function classifyGeminiQuota429(
+  providerName: string,
+  err: unknown,
+): ErrorActionResult | undefined {
+  if (providerName !== "gemini") return undefined;
+  if (extractStatusCode(err) !== 429) return undefined;
+  const retryAfter = retryAfterSecondsFromError(err);
+  return {
+    action: "model_key_failure",
+    cooldownSeconds: retryAfter ?? GEMINI_QUOTA_429_DEFAULT_COOLDOWN_SECONDS,
+    stopKeyRotation: true,
+  };
 }
 
 export function extractStatusCode(err: unknown): number | undefined {
@@ -26,6 +67,32 @@ export function extractStatusCode(err: unknown): number | undefined {
   if (err instanceof Error) {
     const maybeStatus = (err as unknown as { status?: unknown }).status;
     if (typeof maybeStatus === "number") return maybeStatus;
+  }
+  return undefined;
+}
+
+/**
+ * Best-effort machine-readable error code for a provider failure. Prefers a
+ * top-level `code` (e.g. `PrismError.code`), then the `code` inside an
+ * OpenAI-shaped JSON body (`{error:{code}}`). Returns undefined when none.
+ */
+export function extractErrorCode(err: unknown): string | undefined {
+  const topLevel = (err as { code?: unknown } | null)?.code;
+  if (typeof topLevel === "string" && topLevel.length > 0) return topLevel;
+  if (err instanceof ProviderAPIError && typeof err.body === "string" && err.body.length > 0) {
+    try {
+      const parsed = JSON.parse(err.body) as { error?: { code?: unknown } };
+      const code = parsed?.error?.code;
+      if (typeof code === "string" && code.length > 0) return code;
+    } catch {
+      /* body is not JSON */
+    }
+  }
+  // The executor wraps provider errors in RouteExecutionError; the concrete
+  // provider error (e.g. PrismError carrying `prism_usage_limited`) survives as
+  // `originalError`. Unwrap it so the specific code still reaches the client.
+  if (err instanceof RouteExecutionError && err.originalError !== undefined) {
+    return extractErrorCode(err.originalError);
   }
   return undefined;
 }
@@ -114,6 +181,9 @@ export function resolveErrorAction(
   if (isEmptyMeaningfulStreamError(err)) return { action: "fallback_no_cooldown" };
   if (status === undefined) return { action: "model_key_failure" };
 
+  const geminiQuota = classifyGeminiQuota429(providerName, err);
+  if (geminiQuota !== undefined) return geminiQuota;
+
   if (status === 429 && err instanceof ProviderAPIError) {
     const retryAfter = resolveRetryAfterSeconds(err, providerName);
     const body = err.body?.toLowerCase() ?? "";
@@ -126,6 +196,52 @@ export function resolveErrorAction(
       const out: ErrorActionResult = { action: "provider_cooldown" };
       if (retryAfter !== undefined) out.cooldownSeconds = retryAfter;
       return out;
+    }
+  }
+
+  const providerErr =
+    err instanceof ProviderAPIError
+      ? err
+      : err instanceof RouteExecutionError && err.originalError instanceof ProviderAPIError
+        ? err.originalError
+        : undefined;
+  const errBody = (
+    (providerErr?.body ?? (err instanceof Error ? err.message : "")) || ""
+  ).toLowerCase();
+
+  // Cloudflare WAF blocks (Error 1010 / browser_signature_banned) are edge
+  // policy, not bad credentials. Treating them as global_key_failure burns
+  // every key into cooldown and leaves only dead fallbacks.
+  if (status === 403) {
+    const body = errBody;
+    if (
+      body.includes("browser_signature_banned") ||
+      body.includes("error-1010") ||
+      body.includes("error 1010") ||
+      (body.includes("cloudflare_error") && body.includes("access denied"))
+    ) {
+      return { action: "provider_cooldown", cooldownSeconds: 30 };
+    }
+    // OpenRouter "agentic harness" gate on some :free models — not a bad key.
+    if (
+      body.includes("only available on agentic harnesses") ||
+      body.includes("gate free endpoints by agentic harness") ||
+      (body.includes("failed_routing_step") && body.includes("agentic"))
+    ) {
+      return { action: "fallback_no_cooldown" };
+    }
+  }
+
+  // OpenRouter (and similar) retire :free slugs with a stable 404 message.
+  // Cycling every key cannot resurrect them — fail this model route once.
+  if (status === 404) {
+    const body = errBody;
+    if (
+      body.includes("unavailable for free") ||
+      body.includes("is not a valid model id") ||
+      body.includes("no endpoints found")
+    ) {
+      return { action: "fallback_no_cooldown" };
     }
   }
 

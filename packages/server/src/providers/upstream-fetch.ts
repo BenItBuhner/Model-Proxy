@@ -109,20 +109,69 @@ export function parseRetryAfterHeader(
 
 export function parseRetryAfterFromErrorBody(body: string | undefined): number | undefined {
   if (body === undefined || body.length === 0) return undefined;
-  if (!body.includes("FreeUsageLimitError") && !body.includes("RateLimitError")) {
-    return undefined;
+
+  if (body.includes("FreeUsageLimitError") || body.includes("RateLimitError")) {
+    try {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      const metadata = parsed["metadata"];
+      if (metadata !== null && typeof metadata === "object") {
+        const retryAfter = (metadata as Record<string, unknown>)["retryAfter"];
+        if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
+          return Math.max(0, Math.floor(retryAfter));
+        }
+      }
+    } catch {
+      // ignore malformed JSON
+    }
   }
+
+  const googleDelay = parseGoogleRetryDelay(body);
+  if (googleDelay !== undefined) return googleDelay;
+
+  return parsePleaseRetryIn(body);
+}
+
+/** Parse a protobuf-style duration such as "8s" or "8.3s" into whole seconds. */
+export function parseDurationSeconds(raw: string): number | undefined {
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)s$/i);
+  if (match === null || match[1] === undefined) return undefined;
+  const value = Number.parseFloat(match[1]);
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  return Math.ceil(value);
+}
+
+function parseGoogleRetryDelay(body: string): number | undefined {
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>;
-    const metadata = parsed["metadata"];
-    if (metadata !== null && typeof metadata === "object") {
-      const retryAfter = (metadata as Record<string, unknown>)["retryAfter"];
-      if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
-        return Math.max(0, Math.floor(retryAfter));
+    const error = parsed["error"];
+    const candidates: unknown[] = [parsed];
+    if (error !== null && typeof error === "object") {
+      candidates.push(error);
+      const details = (error as Record<string, unknown>)["details"];
+      if (Array.isArray(details)) candidates.push(...details);
+    }
+    if (Array.isArray(parsed["details"])) candidates.push(...(parsed["details"] as unknown[]));
+    for (const candidate of candidates) {
+      if (candidate === null || typeof candidate !== "object") continue;
+      const retryDelay = (candidate as Record<string, unknown>)["retryDelay"];
+      if (typeof retryDelay === "string") {
+        const seconds = parseDurationSeconds(retryDelay);
+        if (seconds !== undefined) return seconds;
+      }
+      if (typeof retryDelay === "number" && Number.isFinite(retryDelay) && retryDelay >= 0) {
+        return Math.ceil(retryDelay);
       }
     }
   } catch {
-    // ignore malformed JSON
+    // body is not JSON
   }
   return undefined;
+}
+
+function parsePleaseRetryIn(body: string): number | undefined {
+  const match = body.match(/please retry in (\d+(?:\.\d+)?)\s*s/i);
+  if (match === null || match[1] === undefined) return undefined;
+  const value = Number.parseFloat(match[1]);
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  return Math.ceil(value);
 }

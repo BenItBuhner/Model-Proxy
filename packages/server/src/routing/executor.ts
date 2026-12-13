@@ -5,11 +5,16 @@ import {
   openaiToAnthropicResponse,
 } from "../format/converters.ts";
 import {
+  aggregateResponsesSseEvent,
   anthropicStreamChunkToResponsesEvents,
   chatResponseToResponses,
   chatStreamChunkToResponsesEvents,
+  createResponsesSseAggregateState,
   createResponsesStreamState,
+  finalizeAggregatedResponses,
   finalizeResponsesStream,
+  chatToolsToResponsesTools,
+  normalizeResponsesResponse,
   responsesRequestToChat,
 } from "../format/responses.ts";
 import {
@@ -32,7 +37,7 @@ import {
 } from "../providers/errors.ts";
 import { providerRegistry } from "../providers/registry.ts";
 import { isObject } from "../shared/utils.ts";
-import { asReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
+import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/routing.ts";
 
 const log = createLogger("routing.executor");
@@ -96,6 +101,14 @@ function openaiArgsFromRequest(
     chat_template_kwargs: request["chat_template_kwargs"] as
       | Record<string, unknown>
       | undefined,
+    // Prism (OpenAI Prism / Codex) conversation continuity. Clients that
+    // round-trip the `prism` block (or the flat ids) from a previous
+    // completion resume the SAME upstream conversation instead of replaying
+    // the whole transcript into a fresh one. Ignored by every other provider.
+    ...(request["prism"] !== undefined ? { prism: request["prism"] } : {}),
+    ...(request["conversation_id"] !== undefined ? { conversation_id: request["conversation_id"] } : {}),
+    ...(request["previous_response_id"] !== undefined ? { previous_response_id: request["previous_response_id"] } : {}),
+    ...(request["codex_listen_snapshot"] !== undefined ? { codex_listen_snapshot: request["codex_listen_snapshot"] } : {}),
   };
 }
 
@@ -140,6 +153,7 @@ function convertRequest(
   return request;
 }
 
+
 function openaiToResponsesRequest(request: Record<string, unknown>): Record<string, unknown> {
   const messages = Array.isArray(request["messages"]) ? request["messages"] : [];
   const input: Array<Record<string, unknown>> = [];
@@ -171,10 +185,23 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
         });
       }
     } else {
+      // OpenCode Zen Responses (and some other Responses backends) reject
+      // plain string message content and hang the stream; wrap strings as
+      // input_text / output_text parts the way the official client does.
+      const raw = m["content"];
+      let content: unknown = raw;
+      if (typeof raw === "string") {
+        content = [
+          {
+            type: role === "assistant" ? "output_text" : "input_text",
+            text: raw,
+          },
+        ];
+      }
       input.push({
         type: "message",
         role,
-        content: m["content"],
+        content,
       });
     }
   }
@@ -197,10 +224,12 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (request["response_format"] !== undefined) responses["text"] = { format: request["response_format"] };
   // The Responses API only understands `effort`/`summary` inside `reasoning`;
   // forwarding chat-style objects verbatim (e.g. OpenRouter's `max_tokens`)
-  // would 400 upstream, so whitelist the known keys.
+  // would 400 upstream, so whitelist the known keys. Effort is an opaque
+  // string (including xhigh/max), matching Chat Completions.
   const reasoningObject = isObject(request["reasoning"]) ? request["reasoning"] : undefined;
   const reasoningEffort =
-    asReasoningEffort(reasoningObject?.["effort"]) ?? asReasoningEffort(request["reasoning_effort"]);
+    forwardedReasoningEffort(reasoningObject?.["effort"]) ??
+    forwardedReasoningEffort(request["reasoning_effort"]);
   const reasoningSummary =
     typeof reasoningObject?.["summary"] === "string" ? reasoningObject["summary"] : undefined;
   if (reasoningEffort !== undefined || reasoningSummary !== undefined) {
@@ -214,7 +243,7 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (typeof maxTokens === "number") responses["max_output_tokens"] = maxTokens;
 
   if (Array.isArray(request["tools"])) {
-    responses["tools"] = request["tools"];
+    responses["tools"] = chatToolsToResponsesTools(request["tools"]);
   }
 
   return responses;
@@ -282,26 +311,56 @@ function responseParallelToolCalls(request: Record<string, unknown> | undefined)
 }
 
 function responsesToOpenaiResponse(response: Record<string, unknown>, modelName: string): Record<string, unknown> {
-  const output = Array.isArray(response["output"]) ? response["output"] : [];
+  const normalized = normalizeResponsesResponse(response);
+  const output = Array.isArray(normalized["output"]) ? normalized["output"] : [];
   const textParts: string[] = [];
+  const reasoningParts: string[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
 
   for (const item of output) {
     if (typeof item !== "object" || item === null) continue;
     const obj = item as Record<string, unknown>;
 
-    if (obj["type"] === "message") {
+    if (obj["type"] === "reasoning") {
+      const bits: string[] = [];
+      const summary = obj["summary"];
+      if (Array.isArray(summary)) {
+        for (const part of summary) {
+          if (typeof part !== "object" || part === null) continue;
+          const summaryPart = part as Record<string, unknown>;
+          if (summaryPart["type"] === "encrypted_content" || summaryPart["type"] === "reasoning_text") continue;
+          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0) bits.push(summaryPart["text"]);
+        }
+      }
+      if (bits.length === 0 && Array.isArray(obj["content"])) {
+        for (const part of obj["content"]) {
+          if (typeof part !== "object" || part === null) continue;
+          const contentPart = part as Record<string, unknown>;
+          if (contentPart["type"] === "reasoning_text" && typeof contentPart["text"] === "string" && contentPart["text"].length > 0) {
+            bits.push(contentPart["text"]);
+          }
+        }
+      }
+      reasoningParts.push(...bits);
+    } else if (obj["type"] === "message") {
       const content = obj["content"];
       if (Array.isArray(content)) {
         for (const part of content) {
           if (typeof part === "object" && part !== null) {
             const p = part as Record<string, unknown>;
-            if (p["type"] === "output_text" && typeof p["text"] === "string") {
+            if (
+              (p["type"] === "output_text" || p["type"] === "text") &&
+              typeof p["text"] === "string"
+            ) {
               textParts.push(p["text"]);
             }
           }
         }
+      } else if (typeof content === "string" && content.length > 0) {
+        textParts.push(content);
       }
+    } else if (obj["type"] === "output_text" || obj["type"] === "text") {
+      if (typeof obj["text"] === "string") textParts.push(obj["text"]);
     } else if (obj["type"] === "function_call") {
       toolCalls.push({
         id: obj["call_id"] ?? obj["id"],
@@ -314,22 +373,44 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
     }
   }
 
-  const usage = response["usage"] as Record<string, unknown> | undefined;
+  const usage = normalized["usage"] as Record<string, unknown> | undefined;
+  const joinedText =
+    textParts.join("") ||
+    (typeof normalized["output_text"] === "string" ? normalized["output_text"] : "") ||
+    "";
+  const finishReason =
+    toolCalls.length > 0
+      ? "tool_calls"
+      : normalized["status"] === "incomplete"
+        ? "length"
+        : "stop";
 
   return {
-    id: `chatcmpl_${Date.now()}`,
+    id: typeof normalized["id"] === "string" && normalized["id"].length > 0
+      ? `chatcmpl_${normalized["id"]}`
+      : `chatcmpl_${Date.now()}`,
     object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: modelName,
+    created: typeof normalized["created_at"] === "number"
+      ? normalized["created_at"]
+      : Math.floor(Date.now() / 1000),
+    model: (typeof normalized["model"] === "string" && normalized["model"].length > 0
+      ? normalized["model"]
+      : modelName),
     choices: [
       {
         index: 0,
         message: {
           role: "assistant",
-          content: textParts.join("") || null,
+          content: joinedText.length > 0 ? joinedText : null,
+          ...(reasoningParts.length > 0
+            ? {
+                reasoning_content: reasoningParts.join("\n\n"),
+                reasoning: reasoningParts.join("\n\n"),
+              }
+            : {}),
           ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
         },
-        finish_reason: response["status"] === "incomplete" ? "length" : "stop",
+        finish_reason: finishReason,
       },
     ],
     usage: {
@@ -726,27 +807,181 @@ export async function* executeStream({
       route,
     );
     const sourceStream = streamProvider(provider, sourceProtocol, converted, route, signal);
-    if (targetProtocol !== "responses" || sourceProtocol === "responses") {
+    const modelName =
+      typeof requestData["model"] === "string" ? (requestData["model"] as string) : route.model;
+
+    // Same-protocol streams pass through unchanged.
+    if (sourceProtocol === targetProtocol) {
       yield* sourceStream;
       return;
     }
 
-    const state = createResponsesStreamState(
-      typeof requestData["model"] === "string" ? requestData["model"] : route.model,
-      undefined,
-      Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
-    );
-    for await (const chunk of sourceStream) {
-      const events = sourceProtocol === "anthropic"
-        ? anthropicStreamChunkToResponsesEvents(chunk, state)
-        : chatStreamChunkToResponsesEvents(chunk, state);
-      for (const event of events) yield event;
+    // Chat/Anthropic upstream -> Responses client.
+    if (targetProtocol === "responses") {
+      const state = createResponsesStreamState(
+        modelName,
+        undefined,
+        Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
+      );
+      for await (const chunk of sourceStream) {
+        const events = sourceProtocol === "anthropic"
+          ? anthropicStreamChunkToResponsesEvents(chunk, state)
+          : chatStreamChunkToResponsesEvents(chunk, state);
+        for (const event of events) yield event;
+      }
+      for (const event of finalizeResponsesStream(state)) yield event;
+      return;
     }
-    for (const event of finalizeResponsesStream(state)) yield event;
+
+    // Responses upstream -> Chat Completions client. Aggregate the Responses
+    // SSE (gateways often leave output_text null / incomplete terminals) then
+    // emit an OpenAI chat.completion.chunk stream. Event-by-event conversion
+    // can be added later; correctness for every responses-routed model first.
+    if (sourceProtocol === "responses" && targetProtocol === "openai") {
+      const aggregate = createResponsesSseAggregateState();
+      for await (const frame of sourceStream) {
+        for (const line of frame.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice("data:".length).trim();
+          if (payload === "" || payload === "[DONE]") continue;
+          try {
+            aggregateResponsesSseEvent(
+              aggregate,
+              JSON.parse(payload) as Record<string, unknown>,
+            );
+          } catch {
+            // ignore partial / non-JSON frames
+          }
+        }
+      }
+      const finalized = finalizeAggregatedResponses(aggregate);
+      const chat = responsesToOpenaiResponse(finalized, modelName);
+      yield* synthesizeChatCompletionStream(chat);
+      return;
+    }
+
+    // Responses -> Anthropic: convert via chat then anthropic response stream.
+    if (sourceProtocol === "responses" && targetProtocol === "anthropic") {
+      const aggregate = createResponsesSseAggregateState();
+      for await (const frame of sourceStream) {
+        for (const line of frame.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice("data:".length).trim();
+          if (payload === "" || payload === "[DONE]") continue;
+          try {
+            aggregateResponsesSseEvent(
+              aggregate,
+              JSON.parse(payload) as Record<string, unknown>,
+            );
+          } catch {
+            // ignore
+          }
+        }
+      }
+      const finalized = finalizeAggregatedResponses(aggregate);
+      const chat = responsesToOpenaiResponse(finalized, modelName);
+      const anthropic = openaiToAnthropicResponse(chat, modelName);
+      yield* synthesizeAnthropicMessageStream(anthropic);
+      return;
+    }
+
+    // Fallback: pass through (should be unreachable for supported pairs).
+    yield* sourceStream;
   } catch (err) {
     if (err instanceof RouteExecutionError) throw err;
     throw wrapExecError(err, route);
   }
+}
+
+
+async function* synthesizeChatCompletionStream(
+  completion: Record<string, unknown>,
+): AsyncGenerator<string, void, unknown> {
+  const model = typeof completion["model"] === "string" ? completion["model"] : "unknown";
+  const id = typeof completion["id"] === "string" ? completion["id"] : `chatcmpl_${Date.now()}`;
+  const created = typeof completion["created"] === "number"
+    ? completion["created"]
+    : Math.floor(Date.now() / 1000);
+  const choices = Array.isArray(completion["choices"]) ? completion["choices"] : [];
+  const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
+  const message = (first["message"] as Record<string, unknown> | undefined) ?? {};
+  const content = typeof message["content"] === "string" ? message["content"] : "";
+  const toolCalls = Array.isArray(message["tool_calls"]) ? message["tool_calls"] : undefined;
+  const finish = typeof first["finish_reason"] === "string" ? first["finish_reason"] : "stop";
+
+  const delta: Record<string, unknown> = { role: "assistant" };
+  if (content.length > 0) delta["content"] = content;
+  if (toolCalls !== undefined) delta["tool_calls"] = toolCalls;
+  if (typeof message["reasoning"] === "string") delta["reasoning"] = message["reasoning"];
+  if (typeof message["reasoning_content"] === "string") {
+    delta["reasoning_content"] = message["reasoning_content"];
+  }
+
+  const chunk: Record<string, unknown> = {
+    id,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta, finish_reason: null }],
+  };
+  yield `data: ${JSON.stringify(chunk)}\n\n`;
+
+  const end: Record<string, unknown> = {
+    id,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta: {}, finish_reason: finish }],
+  };
+  if (typeof completion["usage"] === "object" && completion["usage"] !== null) {
+    end["usage"] = completion["usage"];
+  }
+  yield `data: ${JSON.stringify(end)}\n\n`;
+  yield "data: [DONE]\n\n";
+}
+
+async function* synthesizeAnthropicMessageStream(
+  message: Record<string, unknown>,
+): AsyncGenerator<string, void, unknown> {
+  // Minimal Anthropic SSE: message_start, content deltas, message_stop.
+  const id = typeof message["id"] === "string" ? message["id"] : `msg_${Date.now()}`;
+  const model = typeof message["model"] === "string" ? message["model"] : "unknown";
+  yield `event: message_start\ndata: ${JSON.stringify({
+    type: "message_start",
+    message: { ...message, content: [] },
+  })}\n\n`;
+  const content = Array.isArray(message["content"]) ? message["content"] : [];
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (typeof block !== "object" || block === null) continue;
+    const b = block as Record<string, unknown>;
+    yield `event: content_block_start\ndata: ${JSON.stringify({
+      type: "content_block_start",
+      index: i,
+      content_block: { type: b["type"] ?? "text", text: "" },
+    })}\n\n`;
+    if (typeof b["text"] === "string" && b["text"].length > 0) {
+      yield `event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        index: i,
+        delta: { type: "text_delta", text: b["text"] },
+      })}\n\n`;
+    }
+    yield `event: content_block_stop\ndata: ${JSON.stringify({
+      type: "content_block_stop",
+      index: i,
+    })}\n\n`;
+  }
+  yield `event: message_delta\ndata: ${JSON.stringify({
+    type: "message_delta",
+    delta: { stop_reason: message["stop_reason"] ?? "end_turn" },
+    usage: message["usage"] ?? {},
+  })}\n\n`;
+  yield `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`;
+  void id;
+  void model;
 }
 
 function wrapExecError(err: unknown, route: ResolvedRoute): RouteExecutionError {

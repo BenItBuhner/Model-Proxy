@@ -20,6 +20,7 @@ import {
   upstreamFetch,
 } from "./upstream-fetch.ts";
 import { buildEndpointUrl } from "./provider-helpers.ts";
+import { ensureGeminiToolCallSignatures } from "./gemini-thought-signatures.ts";
 
 const log = createLogger("provider.openai");
 
@@ -158,7 +159,7 @@ export class OpenAIProvider extends AbstractProvider {
         );
       }
       let eventLines: string[] = [];
-      for await (const line of readSSELines(response.body)) {
+      for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs))) {
         if (line.length === 0) {
           if (eventLines.length > 0) {
             yield `${eventLines.join("\n")}\n\n`;
@@ -303,7 +304,7 @@ export class OpenAIProvider extends AbstractProvider {
         yield `data: ${JSON.stringify(withDeltaContent(lastContentChunk, rest))}\n\n`;
       }
     };
-    for await (const line of readSSELines(response.body)) {
+    for await (const line of readSSELines(response.body, Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs))) {
       const trimmed = line.trim();
       if (trimmed === "" || trimmed === "data:") continue;
       if (trimmed === "data: [DONE]") {
@@ -411,7 +412,9 @@ export class OpenAIProvider extends AbstractProvider {
   private buildPayload(args: OpenAICallArgs): Record<string, unknown> {
     const { isGemini, isCerebras } = this.quirks();
 
-    const messages = isGemini ? sanitizeGeminiMessages(args.messages) : args.messages;
+    const messages = isGemini
+      ? ensureGeminiToolCallSignatures(sanitizeGeminiMessages(args.messages))
+      : args.messages;
     const payload: Record<string, unknown> = {
       model: args.model,
       messages,
@@ -552,10 +555,10 @@ async function* synthesizeSingleChunkStream(
 }
 
 /**
- * Max silence between SSE chunks before the stream is declared dead. Covers
- * upstreams that stall mid-body without closing the socket — connection
- * timeouts only protect the header phase, and a silently dead stream would
- * otherwise hang its consumer forever.
+ * Default max silence between SSE chunks before the stream is declared dead.
+ * Callers pass `Math.max(SSE_INACTIVITY_TIMEOUT_MS, routeTimeoutMs)` so packed
+ * upstreams (e.g. NVIDIA NIM with 10–15 min route timeouts) can wait for the
+ * first token without being cut off by this floor.
  */
 const SSE_INACTIVITY_TIMEOUT_MS = 120_000;
 

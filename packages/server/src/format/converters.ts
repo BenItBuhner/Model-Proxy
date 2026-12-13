@@ -513,6 +513,15 @@ export function openaiToAnthropicResponse(
     : {};
 
   const contentBlocks: Array<Record<string, unknown>> = [];
+  const reasoningText =
+    typeof message["reasoning_content"] === "string" && message["reasoning_content"].length > 0
+      ? message["reasoning_content"]
+      : typeof message["reasoning"] === "string" && message["reasoning"].length > 0
+        ? message["reasoning"]
+        : "";
+  if (reasoningText.length > 0) {
+    contentBlocks.push({ type: "thinking", thinking: reasoningText });
+  }
   const msgContent = message["content"];
   if (typeof msgContent === "string" && msgContent.length > 0) {
     contentBlocks.push({ type: TEXT_BLOCK, text: msgContent });

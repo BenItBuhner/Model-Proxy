@@ -6,10 +6,7 @@
  */
 
 import { isObject } from "../shared/utils.ts";
-import {
-  asReasoningEffort,
-  reasoningEffortFromReasoningObject,
-} from "@model-proxy/contracts/schemas/reasoning.ts";
+import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 
 function asString(value: unknown): string {
   if (typeof value === "string") return value;
@@ -205,6 +202,24 @@ function convertResponsesTools(tools: unknown): ConvertedResponsesTools {
       continue;
     }
 
+    // Responses API `custom` tools (and malformed top-level `.name` variants
+    // from OpenCode skill / 12th tool): normalize to chat `function` so Prism
+    // client_tools and Chat Completions never see `tools[i].name` under a
+    // custom type (OpenAI rejects that with tools[i].custom.name required).
+    if (type === "custom") {
+      const custom = isObject(rawTool["custom"]) ? rawTool["custom"] : rawTool;
+      const name = asString(custom["name"] || rawTool["name"]);
+      if (name.length === 0) continue;
+      identities.set(name, { name });
+      const shaped: Record<string, unknown> = { ...custom, name };
+      if (shaped["parameters"] === undefined) {
+        const params = custom["parameters"] ?? custom["input_schema"] ?? custom["format"];
+        if (params !== undefined) shaped["parameters"] = params;
+      }
+      converted.push(responseFunctionToChat(shaped, name, rawTool["description"]));
+      continue;
+    }
+
     // There is no generic Chat representation for provider-hosted built-ins.
     // Keep them intact and let the configured upstream accept or reject them.
     converted.push(rawTool);
@@ -374,9 +389,13 @@ export function responsesRequestToChat(
     chat["response_format"] = text["format"];
   }
   if (request["reasoning"] !== undefined) chat["reasoning"] = request["reasoning"];
+  // Opaque string, same as Chat Completions. asReasoningEffort dropped
+  // xhigh/max before openai_body_defaults merged, so explicit `max` became
+  // the model default (xhigh on gpt-6.1-sol). Clamp stays in the provider.
+  const reasoning = request["reasoning"];
   const effort =
-    reasoningEffortFromReasoningObject(request["reasoning"]) ??
-    asReasoningEffort(request["reasoning_effort"]);
+    (isObject(reasoning) ? forwardedReasoningEffort(reasoning["effort"]) : undefined) ??
+    forwardedReasoningEffort(request["reasoning_effort"]);
   if (effort !== undefined) chat["reasoning_effort"] = effort;
 
   const maxOut = request["max_output_tokens"] ?? request["max_tokens"];
@@ -417,6 +436,12 @@ function finishReasonToStatus(finishReason: unknown): string {
   const reason = asString(finishReason);
   if (reason === "length" || reason === "max_tokens") return "incomplete";
   return "completed";
+}
+
+/** Public reasoning summary parts. Empty when there is no summary text. */
+function summaryPartsForText(text: string): Array<{ type: "summary_text"; text: string }> {
+  if (text.length === 0) return [];
+  return [{ type: "summary_text", text }];
 }
 
 export function chatResponseToResponses(
@@ -461,7 +486,7 @@ export function chatResponseToResponses(
       type: "reasoning",
       id: newId("rsn"),
       status: status === "incomplete" ? "incomplete" : "completed",
-      summary: [],
+      summary: summaryPartsForText(reasoning),
       content: [{ type: "reasoning_text", text: reasoning }],
     });
   }
@@ -762,6 +787,12 @@ function emitReasoningDelta(
     content_index: 0,
     delta,
   }, out);
+  pushEvent(state, "response.reasoning_summary_text.delta", {
+    item_id: state.reasoningItemId,
+    output_index: state.outputIndex,
+    summary_index: 0,
+    delta,
+  }, out);
 }
 
 function emitTextDelta(
@@ -1056,7 +1087,7 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
         type: "reasoning",
         id: state.reasoningItemId,
         status: "completed",
-        summary: [],
+        summary: summaryPartsForText(state.reasoningText),
         content: [{ type: "reasoning_text", text: state.reasoningText }],
       },
     }, out);
@@ -1141,7 +1172,7 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
       type: "reasoning",
       id: state.reasoningItemId,
       status: status === "incomplete" ? "incomplete" : "completed",
-      summary: [],
+      summary: summaryPartsForText(state.reasoningText),
       content: [{ type: "reasoning_text", text: state.reasoningText }],
     });
   }
@@ -1191,10 +1222,41 @@ export function finalizeResponsesStream(state: ResponsesStreamState): string[] {
   return responsesEventsToSse(out);
 }
 
+
+/** Convert Chat Completions tool declarations to Responses API shape. */
+export function chatToolsToResponsesTools(tools: unknown[]): unknown[] {
+  return tools.map((tool) => {
+    if (typeof tool !== "object" || tool === null || Array.isArray(tool)) return tool;
+    const t = tool as Record<string, unknown>;
+    const fn = t["function"];
+    // Chat shape: { type:"function", function:{ name, description, parameters } }
+    // Responses shape: { type:"function", name, description, parameters }
+    if (
+      t["type"] === "function" &&
+      typeof fn === "object" &&
+      fn !== null &&
+      !Array.isArray(fn) &&
+      typeof t["name"] !== "string"
+    ) {
+      const f = fn as Record<string, unknown>;
+      const shaped: Record<string, unknown> = {
+        type: "function",
+        name: f["name"],
+      };
+      if (f["description"] !== undefined) shaped["description"] = f["description"];
+      if (f["parameters"] !== undefined) shaped["parameters"] = f["parameters"];
+      if (f["strict"] !== undefined) shaped["strict"] = f["strict"];
+      return shaped;
+    }
+    return tool;
+  });
+}
+
+
 export function extractResponsesOutputText(
   response: Record<string, unknown>,
 ): string {
-  if (typeof response["output_text"] === "string") {
+  if (typeof response["output_text"] === "string" && response["output_text"].length > 0) {
     return response["output_text"];
   }
   const output = Array.isArray(response["output"]) ? response["output"] : [];
@@ -1203,7 +1265,137 @@ export function extractResponsesOutputText(
     if (!isObject(item)) continue;
     if (item["type"] === "message") {
       parts.push(extractTextFromContent(item["content"]));
+      continue;
+    }
+    // Some gateways emit bare output_text items at the top level of `output`.
+    if (item["type"] === "output_text" || item["type"] === "text") {
+      parts.push(asString(item["text"] ?? item["content"] ?? ""));
     }
   }
   return parts.join("");
 }
+
+/** Terminal Responses SSE event types that carry a final `response` object. */
+export const TERMINAL_RESPONSES_SSE_TYPES = new Set([
+  "response.completed",
+  "response.incomplete",
+]);
+
+/**
+ * If `parsed` is a terminal Responses SSE data payload, return its nested
+ * `response` object. Accepts both completed and incomplete -- token-budget
+ * exhaustion ends as incomplete, not completed.
+ */
+export function responseFromTerminalResponsesEvent(
+  parsed: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const type = parsed["type"];
+  if (typeof type !== "string" || !TERMINAL_RESPONSES_SSE_TYPES.has(type)) {
+    return undefined;
+  }
+  const response = parsed["response"];
+  if (typeof response === "object" && response !== null && !Array.isArray(response)) {
+    return response as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+/**
+ * Fill `output_text` from message/content parts when the upstream left it
+ * null/empty (common on OpenAI-compatible Responses gateways).
+ */
+export function normalizeResponsesResponse(
+  response: Record<string, unknown>,
+): Record<string, unknown> {
+  const text = extractResponsesOutputText(response);
+  if (text.length === 0) return response;
+  if (typeof response["output_text"] === "string" && response["output_text"].length > 0) {
+    return response;
+  }
+  return { ...response, output_text: text };
+}
+
+
+/** Mutable state for aggregating a Responses SSE stream into one response. */
+export interface ResponsesSseAggregateState {
+  terminal: Record<string, unknown> | undefined;
+  /** output_index -> completed output item from output_item.done */
+  itemsByIndex: Map<number, Record<string, unknown>>;
+  /** Concatenated response.output_text.delta payloads */
+  textDeltas: string;
+}
+
+export function createResponsesSseAggregateState(): ResponsesSseAggregateState {
+  return {
+    terminal: undefined,
+    itemsByIndex: new Map(),
+    textDeltas: "",
+  };
+}
+
+/**
+ * Fold one parsed Responses SSE `data:` payload into aggregate state.
+ * Collects terminal response objects, completed output items, and text deltas
+ * so callers can rebuild an empty terminal `output` array.
+ */
+export function aggregateResponsesSseEvent(
+  state: ResponsesSseAggregateState,
+  parsed: Record<string, unknown>,
+): void {
+  const type = parsed["type"];
+  if (typeof type !== "string") return;
+
+  const fromTerminal = responseFromTerminalResponsesEvent(parsed);
+  if (fromTerminal !== undefined) {
+    state.terminal = fromTerminal;
+  }
+
+  if (type === "response.output_item.done") {
+    const item = parsed["item"];
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      const indexRaw = parsed["output_index"];
+      const index = typeof indexRaw === "number" ? indexRaw : state.itemsByIndex.size;
+      state.itemsByIndex.set(index, item as Record<string, unknown>);
+    }
+    return;
+  }
+
+  if (type === "response.output_text.delta") {
+    const delta = parsed["delta"];
+    if (typeof delta === "string" && delta.length > 0) {
+      state.textDeltas += delta;
+    }
+  }
+}
+
+/**
+ * Produce the final Responses object from aggregate state.
+ * Prefer the terminal event's `output` when non-empty; otherwise rebuild from
+ * collected output_item.done events. Always fill `output_text` when possible.
+ */
+export function finalizeAggregatedResponses(
+  state: ResponsesSseAggregateState,
+): Record<string, unknown> {
+  if (state.terminal === undefined) {
+    throw new Error("Responses stream ended without a terminal response event");
+  }
+  let response: Record<string, unknown> = { ...state.terminal };
+  const existing = response["output"];
+  const hasOutput = Array.isArray(existing) && existing.length > 0;
+  if (!hasOutput && state.itemsByIndex.size > 0) {
+    const indexes = [...state.itemsByIndex.keys()].sort((a, b) => a - b);
+    response = {
+      ...response,
+      output: indexes.map((i) => state.itemsByIndex.get(i)!),
+    };
+  }
+  const normalized = normalizeResponsesResponse(response);
+  if (
+    (typeof normalized["output_text"] !== "string" || normalized["output_text"].length === 0) &&
+    state.textDeltas.length > 0
+  ) {
+    return { ...normalized, output_text: state.textDeltas };
+  }
+  return normalized;
+}
+

@@ -182,6 +182,31 @@ describe("openaiToAnthropicResponse", () => {
     expect(content[0]?.["type"]).toBe("tool_use");
     expect(content[0]?.["input"]).toEqual({ a: 1 });
   });
+
+  test("maps reasoning_content to a thinking block", () => {
+    const result = openaiToAnthropicResponse(
+      {
+        id: "c_r",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: "Done",
+              reasoning_content: "Checked the inputs.",
+              reasoning: "Checked the inputs.",
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      },
+      "claude-3",
+    );
+    const blocks = result["content"] as Array<Record<string, unknown>>;
+    expect(blocks[0]).toEqual({ type: "thinking", thinking: "Checked the inputs." });
+    expect(blocks[1]).toEqual({ type: "text", text: "Done" });
+  });
 });
 
 describe("anthropicToOpenaiResponse", () => {

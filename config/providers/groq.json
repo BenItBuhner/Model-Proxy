@@ -32,7 +32,7 @@
   "error_handling": {
     "401": { "action": "global_key_failure" },
     "403": { "action": "global_key_failure" },
-    "429": { "action": "provider_cooldown" },
+    "429": { "action": "model_key_failure" },
     "500": { "action": "model_key_failure" },
     "502": { "action": "model_key_failure" },
     "503": { "action": "model_key_failure" },

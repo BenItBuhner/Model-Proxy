@@ -23,7 +23,15 @@ export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
   const project = c.req.header("x-opencode-project");
   if (project !== undefined && project.length > 0) headers["x-opencode-project"] = project;
   const userAgent = c.req.header("user-agent");
-  if (userAgent !== undefined && userAgent.length > 0) headers["User-Agent"] = userAgent;
+  // Forward official client UAs (opencode/codex/grok-cli). Browser UAs forwarded
+  // to CDN-fronted APIs (e.g. Groq) can trip Cloudflare Error 1010 signature bans.
+  if (
+    userAgent !== undefined &&
+    userAgent.length > 0 &&
+    /^(opencode\/|codex_cli|grok-cli\/|model-proxy\/)/i.test(userAgent)
+  ) {
+    headers["User-Agent"] = userAgent;
+  }
   return headers;
 }
 

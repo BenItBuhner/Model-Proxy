@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   asReasoningEffort,
   budgetToReasoningEffort,
+  forwardedReasoningEffort,
   reasoningEffortFromThinking,
   thinkingFromReasoningEffort,
 } from "@model-proxy/contracts/schemas/reasoning.ts";
@@ -47,8 +48,18 @@ describe("reasoning effort helpers", () => {
 
   test("asReasoningEffort rejects unknown values", () => {
     expect(asReasoningEffort("xhigh")).toBeUndefined();
+    expect(asReasoningEffort("max")).toBeUndefined();
     expect(asReasoningEffort(42)).toBeUndefined();
     expect(asReasoningEffort(undefined)).toBeUndefined();
+  });
+
+  test("forwardedReasoningEffort keeps the chat-completions vocabulary", () => {
+    expect(forwardedReasoningEffort("xhigh")).toBe("xhigh");
+    expect(forwardedReasoningEffort("max")).toBe("max");
+    expect(forwardedReasoningEffort(" MAX ")).toBe("MAX");
+    expect(forwardedReasoningEffort("none")).toBe("none");
+    expect(forwardedReasoningEffort("   ")).toBeUndefined();
+    expect(forwardedReasoningEffort(42)).toBeUndefined();
   });
 
   test("thinkingFromReasoningEffort maps efforts to budgets", () => {
@@ -220,6 +231,57 @@ describe("responsesRequestToChat: reasoning effort extraction", () => {
 
   test("omits reasoning_effort when not requested", () => {
     const chat = responsesRequestToChat({ model: "gpt-test", input: "hi" });
+    expect("reasoning_effort" in chat).toBe(false);
+  });
+
+  test("forwards xhigh, max, and none from reasoning.effort and reasoning_effort", () => {
+    for (const effort of ["xhigh", "max", "none"]) {
+      const fromObject = responsesRequestToChat({
+        model: "gpt-6.1-sol",
+        input: "hi",
+        reasoning: { effort },
+      });
+      expect(fromObject["reasoning_effort"]).toBe(effort);
+
+      const fromField = responsesRequestToChat({
+        model: "gpt-6.1-sol",
+        input: "hi",
+        reasoning_effort: effort,
+      });
+      expect(fromField["reasoning_effort"]).toBe(effort);
+    }
+  });
+
+  test("reasoning.effort wins over top-level reasoning_effort", () => {
+    const chat = responsesRequestToChat({
+      model: "gpt-6.1-sol",
+      input: "hi",
+      reasoning: { effort: "max" },
+      reasoning_effort: "low",
+    });
+    expect(chat["reasoning_effort"]).toBe("max");
+  });
+
+  test("explicit max survives the gpt-6.1-sol body default and omitted effort does not", () => {
+    const defaults = { reasoning_effort: "xhigh" };
+    const explicit = responsesRequestToChat({
+      model: "gpt-6.1-sol",
+      input: "hi",
+      reasoning: { effort: "max" },
+    });
+    expect({ ...defaults, ...explicit }["reasoning_effort"]).toBe("max");
+
+    const omitted = responsesRequestToChat({ model: "gpt-6.1-sol", input: "hi" });
+    expect("reasoning_effort" in omitted).toBe(false);
+    expect({ ...defaults, ...omitted }["reasoning_effort"]).toBe("xhigh");
+  });
+
+  test("whitespace effort is omitted so model defaults still apply", () => {
+    const chat = responsesRequestToChat({
+      model: "gpt-6.1-sol",
+      input: "hi",
+      reasoning_effort: "   ",
+    });
     expect("reasoning_effort" in chat).toBe(false);
   });
 });
