@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "./logo";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +15,7 @@ import {
   Activity,
   BookOpen,
   Boxes,
-  CircleUser,
+  Layers,
   FlaskConical,
   KeyRound,
   LogOut,
@@ -49,13 +50,13 @@ type ThemePreference = (typeof THEME_OPTIONS)[number];
 type ResolvedTheme = Exclude<ThemePreference, "system">;
 
 const NAV: NavItem[] = [
-  { label: "Account", href: "/account", audience: "all", icon: CircleUser, group: "personal" },
+  { label: "Account", href: "/account", audience: "all", icon: KeyRound, group: "personal" },
   { label: "Usage", href: "/usage", audience: "all", icon: Activity, group: "personal" },
   {
     label: "Subscriptions",
     href: "/subscriptions",
     audience: "all",
-    icon: KeyRound,
+    icon: Layers,
     group: "personal",
   },
   { label: "Docs", href: "/docs", audience: "user", icon: BookOpen, group: "personal" },
@@ -139,7 +140,10 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         const me = await getMe();
         const detail = await getHealth();
         if (!cancelled) setPrincipal(me.principal);
-        if (!cancelled) setHealth(detail);
+        if (!cancelled) {
+          setHealth(detail);
+          setHealthErr(undefined);
+        }
       } catch (err) {
         if (!cancelled) setHealthErr((err as Error).message);
       }
@@ -265,7 +269,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         themePreference={themePreference ?? "system"}
       />
       <div ref={backgroundRef}>
-        <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-ink-500 bg-ink-850 lg:flex">
+        <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-ink-500 bg-ink-850 lg:flex">
           <SideRailContent
             health={health}
             healthErr={healthErr}
@@ -293,8 +297,8 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
         </header>
-        <main className="min-w-0 lg:pl-60">
-          <div className="mx-auto w-full max-w-[1200px] animate-flicker-in px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+        <main className="min-w-0 lg:pl-56">
+          <div className="mx-auto w-full max-w-[1140px] animate-flicker-in px-4 py-6 sm:px-6 lg:px-12 lg:py-12">
             {children}
           </div>
         </main>
@@ -352,8 +356,8 @@ function MobileSiderail({
         aria-modal={isOpen ? true : undefined}
         tabIndex={-1}
         className={cn(
-          "absolute left-0 top-0 flex h-dvh w-[min(17rem,calc(100vw-3rem))] flex-col border-r border-ink-500 bg-ink-850 shadow-2xl transition-transform duration-200 ease-out",
-          isOpen ? "translate-x-0" : "-translate-x-full",
+          "absolute left-0 top-0 flex h-dvh w-[min(17rem,calc(100vw-3rem))] flex-col border-r border-ink-500 bg-ink-850 transition-transform duration-200 ease-out",
+          isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full",
         )}
       >
         <SideRailContent
@@ -453,24 +457,24 @@ function SideRailContent({
   };
   const visible = NAV.filter((item) => isVisibleNavItem(item, principal));
   const groups: Array<{ key: NavItem["group"]; label: string | undefined }> = [
-    { key: "personal", label: undefined },
+    { key: "personal", label: "Workspace" },
     { key: "admin", label: "Administration" },
   ];
 
   return (
     <>
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
+      <div className="flex h-20 shrink-0 items-center justify-between gap-2 px-5">
         <BrandMark />
         {action}
       </div>
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-3" aria-label="Main">
+      <nav className="flex-1 space-y-8 overflow-y-auto px-3 py-3" aria-label="Main">
         {groups.map((group) => {
           const items = visible.filter((item) => item.group === group.key);
           if (items.length === 0) return null;
           return (
             <div key={group.key} className="space-y-0.5">
               {group.label !== undefined ? (
-                <div className="px-2 pb-1.5 text-xs font-medium text-bone-300">{group.label}</div>
+                <div className="px-3 pb-2 text-xs font-medium text-bone-300">{group.label}</div>
               ) : null}
               {items.map((item) => {
                 const active = isNavActive(pathname, item);
@@ -482,15 +486,18 @@ function SideRailContent({
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+                      "flex h-9 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                       active
-                        ? "bg-ink-700 font-medium text-bone-900"
+                        ? "bg-phosphor-100 font-medium text-phosphor-500"
                         : "text-bone-500 hover:bg-ink-700/60 hover:text-bone-900",
                     )}
                   >
                     <Icon
-                      className={cn("h-4 w-4 shrink-0", active ? "text-bone-900" : "text-bone-300")}
+                      className={cn(
+                        "h-4 w-4 shrink-0",
+                        active ? "text-phosphor-500" : "text-bone-300",
+                      )}
                       aria-hidden="true"
                     />
                     {item.label}
@@ -501,10 +508,20 @@ function SideRailContent({
           );
         })}
       </nav>
-      <div className="shrink-0 space-y-3 border-t border-ink-500 p-3">
+      <div className="shrink-0 space-y-4 p-4">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs text-bone-300">Theme</span>
+          <ThemeToggle value={themePreference} onChange={onThemePreferenceChange} />
+        </div>
         <SystemStatus health={health} error={healthErr} />
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div className="min-w-0">
+        <div className="flex items-center gap-2 border-t border-ink-500 pt-4">
+          <span
+            aria-hidden="true"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-phosphor-100 text-sm font-semibold uppercase text-phosphor-500"
+          >
+            {principal?.email?.[0] ?? principal?.role?.[0]}
+          </span>
+          <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-medium text-bone-900">
               {principal?.email ?? "Signed in"}
             </div>
@@ -519,10 +536,6 @@ function SideRailContent({
           >
             <LogOut className="h-4 w-4" aria-hidden="true" />
           </button>
-        </div>
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs text-bone-300">Theme</span>
-          <ThemeToggle value={themePreference} onChange={onThemePreferenceChange} />
         </div>
       </div>
     </>
@@ -543,19 +556,8 @@ export function BrandMark(): React.ReactElement {
       href="/account"
       className="flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
     >
-      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-bone-900 text-ink-900">
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-          <path
-            d="M2 5h9m0 0-2.5-2.5M11 5 8.5 7.5M14 11H5m0 0 2.5-2.5M5 11l2.5 2.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </span>
-      <span className="text-sm font-semibold tracking-tight text-bone-900">Model Proxy</span>
+      <Logo />
+      <span className="text-base font-semibold tracking-tight text-bone-900">Model Proxy</span>
     </Link>
   );
 }
@@ -573,7 +575,7 @@ function SystemStatus({
       : health === undefined
         ? (["muted", "Connecting…"] as const)
         : health.status === "healthy" || health.status === "ok"
-          ? (["phosphor", "All systems normal"] as const)
+          ? (["phosphor", "Online"] as const)
           : (["warning", `Status: ${health.status}`] as const);
   return (
     <div

@@ -29,7 +29,7 @@ export function Panel({
       className={cn("relative overflow-hidden rounded-xl bg-ink-800 shadow-edge", className)}
     >
       {(title !== undefined || toolbar !== undefined) && (
-        <header className="flex items-center justify-between gap-4 border-b border-ink-500 px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-ink-500 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-3">
             {title !== undefined ? (
               <h2 className="text-sm font-semibold text-bone-900">{title}</h2>

@@ -1,8 +1,12 @@
+import { ensureOwner, signIn } from "./owner";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+test.beforeEach(async ({ request }) => {
+  await ensureOwner(request);
+});
 const ADMIN_KEY = "e2e-admin-key";
 const PROVIDER_NAME = "e2e-upstream";
 const MODEL_NAME = "e2e-model";
@@ -88,14 +92,12 @@ test("anonymous callers cannot open the admin control surface", async ({ page })
   expect(response.status()).toBe(401);
   await page.goto("/models");
   await expect(page).toHaveURL(/\/login\/?$/);
-  await expect(page.getByRole("heading", { name: "Request session" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
 test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", async ({ page }) => {
-  await test.step("log in with the local admin key", async () => {
-    await page.goto("/login");
-    await page.getByLabel("API Key").fill(ADMIN_KEY);
-    await page.getByRole("button", { name: "enter control surface" }).click();
+  await test.step("sign in as the owner", async () => {
+    await signIn(page);
     await expect(page).toHaveURL(/\/account\/?$/);
     await expect(page.getByRole("heading", { name: /account/i }).first()).toBeVisible();
     await expect(page.getByText(/connect (chatgpt|supergrok)|consumer subscription/i)).toHaveCount(
@@ -114,13 +116,13 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     const provider = JSON.parse(await editor.inputValue()) as Record<string, unknown>;
     provider["display_name"] = "Isolated E2E upstream";
     await editor.fill(JSON.stringify(provider, null, 2));
-    await page.getByRole("button", { name: "save", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("saved", { exact: true })).toBeVisible();
   });
 
   await test.step("create then immediately edit the same logical model", async () => {
     await page.goto("/models");
-    await page.getByRole("button", { name: "+ new model" }).click();
+    await page.getByRole("button", { name: "New model" }).click();
     const editor = page.getByLabel("Model JSON");
     const model = {
       logical_name: MODEL_NAME,
@@ -138,13 +140,13 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
       fallback_model_routings: [],
     };
     await editor.fill(JSON.stringify(model, null, 2));
-    await page.getByRole("button", { name: "save", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("saved", { exact: true })).toBeVisible();
-    await expect(page.getByText(`editing · ${MODEL_NAME}`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`Editing ${MODEL_NAME}`, { exact: true })).toBeVisible();
 
     model.timeout_seconds = 45;
     await editor.fill(JSON.stringify(model, null, 2));
-    await page.getByRole("button", { name: "save", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("saved", { exact: true })).toBeVisible();
     const persisted = await page.request.get(`/v1/admin/config/models/${MODEL_NAME}`);
     expect(persisted.ok()).toBe(true);
@@ -175,7 +177,7 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
   await test.step("export and preview/apply the exact same bundle", async () => {
     await page.goto("/config");
     const downloadEvent = page.waitForEvent("download");
-    await page.getByRole("button", { name: "download", exact: true }).click();
+    await page.getByRole("button", { name: "Download", exact: true }).click();
     const download = await downloadEvent;
     const path = await download.path();
     expect(path).not.toBeNull();
@@ -185,16 +187,16 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
       buffer: await readFile(path!),
     });
     await expect(
-      page.getByText(new RegExp(`preview · ${download.suggestedFilename()}`)),
+      page.getByText(new RegExp(`Preview · ${download.suggestedFilename()}`)),
     ).toBeVisible();
-    const apply = page.getByRole("button", { name: "apply", exact: true });
+    const apply = page.getByRole("button", { name: "Apply", exact: true });
     await expect(apply).toBeEnabled();
     page.once("dialog", (dialog) => {
       expect(dialog.message()).toContain("Apply this bundle");
       void dialog.accept();
     });
     await apply.click();
-    await expect(page.getByText("last import", { exact: true })).toBeVisible();
+    await expect(page.getByText("Last import", { exact: true })).toBeVisible();
     await expect(page.getByText("applied", { exact: true }).last()).toBeVisible();
   });
 
@@ -215,14 +217,14 @@ test("API-first admin demo: CRUD, routing, bundle round-trip, and cleanup", asyn
     await page.getByText(MODEL_NAME, { exact: true }).click();
     await expect(page.getByLabel("Model JSON")).toBeVisible();
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: "delete", exact: true }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByText(MODEL_NAME, { exact: true })).toHaveCount(0);
 
     await page.goto("/providers");
     await page.getByText(PROVIDER_NAME, { exact: true }).click();
     await expect(page.getByLabel("Provider JSON")).toBeVisible();
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: "delete", exact: true }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByText(PROVIDER_NAME, { exact: true })).toHaveCount(0);
 
     const models = await page.request.get("/v1/models");

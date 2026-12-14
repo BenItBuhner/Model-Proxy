@@ -10,9 +10,9 @@ export function MetricWidget({
   sublabel?: string;
 }): React.ReactElement {
   return (
-    <div className="corners bg-ink-800 px-5 py-5 shadow-edge rounded-lg">
+    <div className="min-w-0 px-2 sm:px-4">
       <div className="text-xs text-bone-300">{label}</div>
-      <div className="mt-3 font-semibold tabular-nums tracking-tight text-[28px] leading-none text-bone-900">
+      <div className="mt-3 font-semibold tabular-nums tracking-tight break-words text-xl sm:text-[28px] leading-none text-bone-900">
         {value}
       </div>
       {sublabel !== undefined ? <div className="mt-2 text-xs text-bone-500">{sublabel}</div> : null}

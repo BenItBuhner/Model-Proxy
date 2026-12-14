@@ -166,7 +166,7 @@ export function RequestDetailPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-col gap-5">
+    <div className="flex min-h-0 min-w-0 flex-col gap-5">
       <Panel
         title="Selected request"
         subtitle={record !== undefined ? truncate(record.requestId, 18) : "none"}

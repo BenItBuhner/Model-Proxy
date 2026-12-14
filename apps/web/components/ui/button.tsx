@@ -11,14 +11,14 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const base =
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium " +
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium " +
   "transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 " +
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40 " +
   "focus-visible:ring-offset-1 focus-visible:ring-offset-ink-900";
 
 const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {
   sm: "h-7 px-2.5 text-xs",
-  md: "h-8 px-3 text-[13px]",
+  md: "h-9 px-3.5 text-[13px]",
   lg: "h-10 px-4 text-sm",
 };
 

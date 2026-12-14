@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "../logo";
 import Link from "next/link";
 
 import { StatusDot } from "@/components/ui/badge";
@@ -18,30 +19,21 @@ export function AuthCard({
 }): React.ReactElement {
   return (
     <main className="flex min-h-screen items-center justify-center px-6 py-12">
-      <div className="w-full max-w-[400px] animate-flicker-in">
+      <div className="w-full max-w-[360px] animate-flicker-in">
         <div className="mb-8 space-y-3 text-center">
           <Link
             href="/login"
             aria-label="Model Proxy"
-            className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-bone-900 text-ink-900"
+            className="mx-auto inline-flex items-center gap-2 text-base font-semibold tracking-tight text-bone-900"
           >
-            <svg viewBox="0 0 16 16" className="h-5 w-5" aria-hidden="true">
-              <path
-                d="M2 5h9m0 0-2.5-2.5M11 5 8.5 7.5M14 11H5m0 0 2.5-2.5M5 11l2.5 2.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <Logo /> Model Proxy
           </Link>
-          <h1 className="text-xl font-semibold tracking-tight text-bone-900">{title}</h1>
+          <h1 className="pt-5 text-2xl font-semibold tracking-tight text-bone-900">{title}</h1>
           {intro !== undefined ? (
             <p className="mx-auto max-w-[38ch] text-sm text-bone-500">{intro}</p>
           ) : null}
         </div>
-        <div className="space-y-5 rounded-xl bg-ink-800 p-6 shadow-edge">{children}</div>
+        <div className="space-y-5">{children}</div>
         {footer !== undefined ? (
           <div className="mt-6 text-center text-sm text-bone-500">{footer}</div>
         ) : null}

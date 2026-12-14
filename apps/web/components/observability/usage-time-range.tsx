@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import {
@@ -40,12 +41,16 @@ export function UsageTimeRangeControls({
   bucket: UsageBucket;
   onBucketChange: (bucket: UsageBucket) => void;
 }): React.ReactElement {
+  const [counterOpen, setCounterOpen] = useState(false);
   return (
-    <div className="space-y-4 bg-ink-800 p-4 shadow-edge rounded-lg">
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-2">
-          <div className="text-xs text-bone-300">Time frame</div>
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Time frame">
+          <div
+            className="flex flex-wrap rounded-lg bg-ink-700 p-1"
+            role="group"
+            aria-label="Time frame"
+          >
             {PRESETS.map((item) => {
               const active = item.id === preset;
               return (
@@ -55,10 +60,10 @@ export function UsageTimeRangeControls({
                   aria-pressed={active}
                   onClick={() => onPresetChange(item.id)}
                   className={cn(
-                    "h-8 px-3 text-xs capitalize transition-colors",
+                    "h-8 rounded-md px-2 sm:px-3 text-[13px] transition-colors",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                     active
-                      ? "bg-ink-700 text-bone-900 shadow-edge"
+                      ? "bg-ink-800 font-medium text-bone-900 shadow-sm"
                       : "bg-ink-700 text-bone-500 hover:bg-ink-600 hover:text-bone-900",
                   )}
                 >
@@ -69,26 +74,33 @@ export function UsageTimeRangeControls({
           </div>
         </div>
 
-        <div className="space-y-2">
-          <div className="text-xs text-bone-300">Bucket</div>
-          <div className="flex gap-1" role="group" aria-label="Bucket size">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={counterStart ? "outline" : "ghost"}
+            aria-expanded={counterOpen}
+            onClick={() => setCounterOpen(!counterOpen)}
+          >
+            {counterStart ? "From " + formatFriendly(counterStart) : "Set counter"}
+          </Button>
+          <div className="flex rounded-lg bg-ink-700 p-1" role="group" aria-label="Bucket size">
             {(["hour", "day"] as const).map((option) => {
               const active = option === bucket;
               return (
                 <button
-                  key={option}
+                  key={option === "hour" ? "Hourly" : "Daily"}
                   type="button"
                   aria-pressed={active}
                   onClick={() => onBucketChange(option)}
                   className={cn(
-                    "h-8 px-3 text-xs capitalize transition-colors",
+                    "h-8 rounded-md px-2 sm:px-3 text-[13px] transition-colors",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                     active
-                      ? "bg-ink-700 text-bone-900 shadow-edge"
+                      ? "bg-ink-800 font-medium text-bone-900 shadow-sm"
                       : "bg-ink-700 text-bone-500 hover:bg-ink-600 hover:text-bone-900",
                   )}
                 >
-                  {option}
+                  {option === "hour" ? "Hourly" : "Daily"}
                 </button>
               );
             })}
@@ -123,7 +135,7 @@ export function UsageTimeRangeControls({
         </div>
       ) : null}
 
-      <div className="border-t border-ink-500 pt-4">
+      <div hidden={!counterOpen} className="border-t border-ink-500 pt-4">
         <div className="mb-2 text-xs text-bone-300">Personal counter</div>
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
           <Field label="Count from" id="usage-counter-start">

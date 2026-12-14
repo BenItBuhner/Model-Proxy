@@ -1,10 +1,17 @@
 "use client";
 
 import { MetricWidget } from "./metric-widget";
-import { formatCount, formatDurationMs, formatUsd } from "@/lib/format";
+import { formatCount, formatDurationMs } from "@/lib/format";
 import type { AnalyticsSummary } from "@/lib/endpoints";
 import { analyticsViewState } from "./analytics-view-state";
 
+function formatUsd(value: number | undefined) {
+  return (value ?? 0).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: value && Math.abs(value) < 0.01 ? 6 : 2,
+  });
+}
 export function AnalyticsDashboard({
   summary,
   loading = false,
@@ -30,7 +37,7 @@ export function AnalyticsDashboard({
 
   return (
     <div
-      className="grid gap-5 md:grid-cols-2 xl:grid-cols-4"
+      className="grid grid-cols-2 gap-y-5 border-y border-ink-500 py-6 md:grid-cols-4"
       aria-busy={unresolved && view === "loading"}
     >
       <MetricWidget

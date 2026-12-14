@@ -20,17 +20,24 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between",
+        "mb-6 flex gap-3",
+        description === undefined
+          ? "flex-wrap items-center justify-between"
+          : "flex-col md:flex-row md:items-center md:justify-between",
         className,
       )}
     >
       <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-bone-900">{title}</h1>
+        <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.04em] text-bone-900">
+          {title}
+        </h1>
         {description !== undefined ? (
           <p className="max-w-[70ch] text-sm text-bone-500">{description}</p>
         ) : null}
       </div>
-      {actions !== undefined ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions !== undefined ? (
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
     </header>
   );
 }

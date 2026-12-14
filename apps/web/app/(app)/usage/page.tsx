@@ -1,5 +1,6 @@
 "use client";
 
+import { ListFilter, RefreshCw } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnalyticsFilters } from "@/components/observability/analytics-filters";
@@ -77,11 +78,7 @@ function UsageBody(): React.ReactElement {
   if (!admin) {
     return (
       <>
-        <PageHeader
-          eyebrow="client"
-          title="Usage"
-          description="Track tokens, dollar spend, historical trends, and your recent requests. Hover the chart for any point in time, pick a window, or set your own counter start."
-        />
+        <PageHeader eyebrow="client" title="Usage" />
         {error !== undefined ? <div className="mb-5 text-alert-500">{error}</div> : null}
         {error === undefined ? (
           <div className="space-y-5">
@@ -103,6 +100,8 @@ function AdminUsageView({
   barFilters: ObservabilityFilters;
   onBarFiltersChange: (filters: ObservabilityFilters) => void;
 }): React.ReactElement {
+  const [filterOpen, setFilterOpen] = useState(Object.keys(barFilters).length > 0);
+  const count = Object.values(barFilters).filter(Boolean).length;
   const range = useUsageRange("admin");
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -223,11 +222,25 @@ function AdminUsageView({
       <PageHeader
         eyebrow="admin"
         title="Usage"
-        description="Usage trends, route breakdown, request analytics, and verbose routing traces. The time frame and filters apply to every panel below."
         actions={
-          <Button variant="outline" onClick={() => void reload()}>
-            Refresh
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              aria-expanded={filterOpen}
+              onClick={() => setFilterOpen(!filterOpen)}
+            >
+              <ListFilter size={15} />
+              Filters {count > 0 ? count : ""}
+            </Button>
+            <Button
+              aria-label="Refresh"
+              title="Refresh"
+              variant="outline"
+              onClick={() => void reload()}
+            >
+              <RefreshCw size={15} />
+            </Button>
+          </>
         }
       />
 
@@ -243,7 +256,9 @@ function AdminUsageView({
         onBucketChange={range.setBucket}
       />
 
-      <AnalyticsFilters filters={barFilters} onChange={updateFilters} />
+      <div hidden={!filterOpen}>
+        <AnalyticsFilters filters={barFilters} onChange={updateFilters} />
+      </div>
 
       {error !== undefined ? (
         <div className="flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
@@ -258,7 +273,7 @@ function AdminUsageView({
         error={error}
       />
 
-      <Panel title="Usage trends" subtitle={`Hover any point · ${range.bucket} buckets`} accent>
+      <Panel title="Usage trends" accent>
         <PanelBody>
           <UsageTrendChart
             points={points}
@@ -278,7 +293,7 @@ function AdminUsageView({
         />
       </Panel>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(420px,4fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(420px,4fr)]">
         <Panel
           title="Request history"
           subtitle={`${formatCount(completed)} completed · ${formatCount(active)} running in window`}

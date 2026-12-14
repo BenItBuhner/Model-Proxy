@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus, ChevronDown } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ export default function SubscriptionsPage(): React.ReactElement {
   const [accounts, setAccounts] = useState<PoolAccount[]>([]);
   const [status, setStatus] = useState<PoolStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [adding, setAdding] = useState(false);
   const [disabled, setDisabled] = useState(false);
 
   const reload = useCallback((): void => {
@@ -77,19 +79,34 @@ export default function SubscriptionsPage(): React.ReactElement {
       <PageHeader
         eyebrow="pool"
         title="Subscriptions"
-        description="Your own ChatGPT and Claude subscriptions, pooled for your own traffic. Requests go to the account whose weekly window resets soonest, stay on one account per conversation, and move on when a limit is hit."
+        actions={
+          <Button aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            {!adding && <Plus size={16} />}
+            {adding ? "Close" : "Add account"}
+          </Button>
+        }
       />
       {error !== undefined ? <div className="font-mono text-xs text-alert-500">{error}</div> : null}
 
+      <div hidden={!adding}>
+        <div className="space-y-5">
+          {" "}
+          <div className="grid gap-6 xl:grid-cols-2">
+            <CodexLogin configured={status?.families.codex ?? null} onAdded={reload} />
+            <ClaudeToken configured={status?.families.claude ?? null} onAdded={reload} />
+          </div>
+          <OtherAccount onAdded={reload} />
+        </div>
+      </div>
       <AccountGroup
         title="ChatGPT · Codex"
-        empty="No ChatGPT accounts yet. Sign in below."
+        empty="No ChatGPT accounts yet. Select Add account to sign in."
         accounts={codex}
         onChange={reload}
       />
       <AccountGroup
         title="Claude · Claude Code only"
-        empty="No Claude accounts yet. Paste a setup token below."
+        empty="No Claude accounts yet. Select Add account to enter a setup token."
         accounts={claude}
         onChange={reload}
       />
@@ -98,13 +115,12 @@ export default function SubscriptionsPage(): React.ReactElement {
         <AccountGroup title="Other accounts" empty="" accounts={other} onChange={reload} />
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <CodexLogin configured={status?.families.codex ?? null} onAdded={reload} />
-        <ClaudeToken configured={status?.families.claude ?? null} onAdded={reload} />
-      </div>
-      <OtherAccount onAdded={reload} />
-
-      <SetupNotes />
+      <details>
+        <summary className="cursor-pointer text-sm text-bone-500">Routing and setup</summary>
+        <div className="mt-4">
+          <SetupNotes />
+        </div>
+      </details>
     </div>
   );
 }
@@ -124,25 +140,29 @@ function AccountGroup({
 }): React.ReactElement {
   const ready = accounts.filter((a) => a.status === "active" && a.unavailable === null).length;
   return (
-    <Panel
-      title={title}
-      subtitle={accounts.length > 0 ? `${ready}/${accounts.length} ready` : undefined}
-      bodyClassName="divide-y divide-ink-500"
-    >
-      {accounts.map((account) => (
-        <AccountRow key={account.id} account={account} onChange={onChange} />
-      ))}
-      {accounts.length === 0 ? (
-        <PanelBody className="text-sm text-bone-300">{empty}</PanelBody>
-      ) : null}
-    </Panel>
+    <section className="pt-3">
+      <header className="mb-4 flex items-center justify-between">
+        <h2 className="text-base font-semibold tracking-tight text-bone-900">{title}</h2>
+        <span className="text-[13px] text-bone-300">
+          {ready} of {accounts.length} ready
+        </span>
+      </header>
+      <div className="divide-y divide-ink-500 rounded-xl border border-ink-500">
+        {accounts.map((account) => (
+          <AccountRow key={account.id} account={account} onChange={onChange} />
+        ))}
+        {accounts.length === 0 ? (
+          <PanelBody className="text-sm text-bone-300">{empty}</PanelBody>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
 function accountState(account: PoolAccount): { label: string; tone: BadgeTone } {
   if (account.status === "disabled") return { label: "Paused", tone: "muted" };
   if (account.status === "error") return { label: "Needs attention", tone: "danger" };
-  if (account.unavailable !== null) return { label: "Benched", tone: "warning" };
+  if (account.unavailable !== null) return { label: "Cooling down", tone: "warning" };
   return { label: "Ready", tone: "phosphor" };
 }
 
@@ -156,6 +176,7 @@ function AccountRow({
   const [busy, setBusy] = useState<string | undefined>();
   const [note, setNote] = useState<string | undefined>();
   const [priority, setPriority] = useState(String(account.priority));
+  const [expanded, setExpanded] = useState(false);
   const state = accountState(account);
 
   async function run(label: string, action: () => Promise<unknown>): Promise<void> {
@@ -182,18 +203,25 @@ function AccountRow({
 
   const windows = account.usage?.windows ?? [];
   return (
-    <div className="space-y-4 p-5">
+    <div className="space-y-4 p-5 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium text-bone-900">{account.label}</span>
+        <span className="break-all text-[15px] font-medium text-bone-900">{account.label}</span>
         <Badge tone={state.tone}>{state.label}</Badge>
-        <Badge tone="bone">{account.plan_label ?? "Plan not reported"}</Badge>
-        <span className="text-xs text-bone-300">
-          Priority {account.priority}
-          {account.bound_sessions > 0
-            ? ` · ${account.bound_sessions} live session${account.bound_sessions === 1 ? "" : "s"}`
-            : ""}
-          {account.email !== undefined ? ` · ${account.email}` : ""}
-        </span>
+        {account.plan_label &&
+          !account.label.toLowerCase().includes(account.plan_label.toLowerCase()) && (
+            <span className="text-[13px] text-bone-500">{account.plan_label}</span>
+          )}
+        {account.can_manage && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto px-1"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            Manage <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
+          </Button>
+        )}
       </div>
 
       {account.unavailable !== null ? (
@@ -209,112 +237,119 @@ function AccountRow({
       ) : null}
 
       {windows.length > 0 ? (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-x-8 gap-y-4">
           {windows.map((w) => (
             <WindowBar key={w.id} window={w} />
           ))}
         </div>
       ) : (
-        <div className="text-xs text-bone-300">
-          No usage reading yet. Check usage, or send a request; the bars shown are whatever the
-          provider reports for this plan.
+        <div className="text-xs text-bone-300">No usage reported yet.</div>
+      )}
+      {expanded && (
+        <div className="space-y-3">
+          <div className="break-all text-xs text-bone-500">
+            {account.email && account.email + " · "}
+            {account.bound_sessions} live sessions
+          </div>
+          {account.usage !== null ? (
+            <div className="text-xs text-bone-300">
+              Read {relative(account.usage.observed_at)} from{" "}
+              {account.usage.source === "poll" ? "the usage endpoint" : "response headers"}
+            </div>
+          ) : null}
+
+          {account.can_manage ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-ink-500 pt-3">
+              <label
+                htmlFor={`priority-${account.id}`}
+                className="text-xs text-bone-500"
+                title="Higher priority accounts are used first"
+              >
+                Priority
+              </label>
+              <Input
+                id={`priority-${account.id}`}
+                inputMode="numeric"
+                className="h-8 w-16 text-center tabular-nums"
+                value={priority}
+                onChange={(event) => setPriority(event.target.value)}
+              />
+              {priority !== String(account.priority) ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== undefined}
+                  onClick={() => void saveTuning()}
+                >
+                  Save
+                </Button>
+              ) : null}
+              <span className="flex-1" />
+              {account.family !== null ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy !== undefined}
+                  onClick={() => void run("usage", () => poolAccountAction(account.id, "usage"))}
+                >
+                  {busy === "usage" ? "Checking…" : "Check usage"}
+                </Button>
+              ) : null}
+              {account.kind === "oauth" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy !== undefined}
+                  onClick={() =>
+                    void run("refresh", () => poolAccountAction(account.id, "refresh"))
+                  }
+                >
+                  {busy === "refresh" ? "Refreshing…" : "Refresh login"}
+                </Button>
+              ) : null}
+              {account.unavailable !== null ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy !== undefined}
+                  onClick={() =>
+                    void run("reset", () => poolAccountAction(account.id, "reset-cooldown"))
+                  }
+                >
+                  Reset cooldown
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy !== undefined}
+                onClick={() =>
+                  void run("toggle", () =>
+                    patchPoolAccount(account.id, {
+                      status: account.status === "disabled" ? "active" : "disabled",
+                    }),
+                  )
+                }
+              >
+                {account.status === "disabled" ? "Resume" : "Pause"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-alert-500"
+                disabled={busy !== undefined}
+                onClick={() => {
+                  if (window.confirm(`Remove ${account.label}? Its stored login is deleted.`)) {
+                    void run("delete", () => deletePoolAccount(account.id));
+                  }
+                }}
+              >
+                Remove
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
-      {account.usage !== null ? (
-        <div className="text-xs text-bone-300">
-          Read {relative(account.usage.observed_at)} from{" "}
-          {account.usage.source === "poll" ? "the usage endpoint" : "response headers"}
-        </div>
-      ) : null}
-
-      {account.can_manage ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-ink-500 pt-3">
-          <label
-            htmlFor={`priority-${account.id}`}
-            className="text-xs text-bone-500"
-            title="Higher priority accounts are used first"
-          >
-            Priority
-          </label>
-          <Input
-            id={`priority-${account.id}`}
-            inputMode="numeric"
-            className="h-8 w-16 text-center tabular-nums"
-            value={priority}
-            onChange={(event) => setPriority(event.target.value)}
-          />
-          {priority !== String(account.priority) ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy !== undefined}
-              onClick={() => void saveTuning()}
-            >
-              Save
-            </Button>
-          ) : null}
-          <span className="flex-1" />
-          {account.family !== null ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== undefined}
-              onClick={() => void run("usage", () => poolAccountAction(account.id, "usage"))}
-            >
-              {busy === "usage" ? "Checking…" : "Check usage"}
-            </Button>
-          ) : null}
-          {account.kind === "oauth" ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== undefined}
-              onClick={() => void run("refresh", () => poolAccountAction(account.id, "refresh"))}
-            >
-              {busy === "refresh" ? "Refreshing…" : "Refresh login"}
-            </Button>
-          ) : null}
-          {account.unavailable !== null ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== undefined}
-              onClick={() =>
-                void run("reset", () => poolAccountAction(account.id, "reset-cooldown"))
-              }
-            >
-              Unbench
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy !== undefined}
-            onClick={() =>
-              void run("toggle", () =>
-                patchPoolAccount(account.id, {
-                  status: account.status === "disabled" ? "active" : "disabled",
-                }),
-              )
-            }
-          >
-            {account.status === "disabled" ? "Resume" : "Pause"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-alert-500"
-            disabled={busy !== undefined}
-            onClick={() => {
-              if (window.confirm(`Remove ${account.label}? Its stored login is deleted.`)) {
-                void run("delete", () => deletePoolAccount(account.id));
-              }
-            }}
-          >
-            Remove
-          </Button>
-        </div>
-      ) : null}
       {note !== undefined ? <div className="text-xs text-alert-500">{note}</div> : null}
     </div>
   );
@@ -322,25 +357,36 @@ function AccountRow({
 
 function WindowBar({ window: w }: { window: PoolWindow }): React.ReactElement {
   const used = Math.max(0, Math.min(100, w.used_percent));
-  const tone = used >= 100 ? "bg-alert-500" : used >= 80 ? "bg-warn-500" : "bg-phosphor-500";
+  const expired = w.resets_at !== null && Date.parse(w.resets_at) <= Date.now();
+  const tone = expired
+    ? "bg-ink-300"
+    : used >= 100
+      ? "bg-alert-500"
+      : used >= 80
+        ? "bg-warn-500"
+        : "bg-phosphor-500";
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
         <span className="inline-block text-bone-700 first-letter:uppercase">{w.label}</span>
         <span className="text-bone-300">
-          {Math.round(100 - used)}% left
-          {w.resets_at !== null ? ` · resets ${relative(w.resets_at)}` : ""}
+          {Math.round(used)}% used
+          {expired
+            ? " · previous window"
+            : w.resets_at !== null
+              ? ` · resets ${relative(w.resets_at)}`
+              : ""}
         </span>
       </div>
       <div
-        className="h-1.5 w-full bg-ink-500"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-ink-500"
         role="meter"
         aria-label={`${w.label} usage`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={used}
       >
-        <div className={`h-full ${tone}`} style={{ width: `${used}%` }} />
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${used}%` }} />
       </div>
     </div>
   );

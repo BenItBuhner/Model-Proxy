@@ -26,40 +26,40 @@
    * every page follows the theme without a rename.
    */
   color-scheme: dark;
-  --color-ink-900: 9 9 11;
-  --color-ink-850: 14 14 16;
-  --color-ink-800: 17 17 19;
-  --color-ink-700: 24 24 27;
+  --color-ink-900: 19 20 23;
+  --color-ink-850: 15 16 19;
+  --color-ink-800: 24 25 29;
+  --color-ink-700: 32 34 39;
   --color-ink-600: 31 31 35;
-  --color-ink-500: 39 39 42;
+  --color-ink-500: 49 51 57;
   --color-ink-400: 52 52 57;
   --color-ink-300: 63 63 70;
   --color-ink-200: 82 82 91;
   --color-bone-900: 250 250 250;
   --color-bone-700: 212 212 216;
   --color-bone-500: 161 161 170;
-  --color-bone-300: 120 120 130;
-  --color-phosphor-500: 96 165 250;
+  --color-bone-300: 150 153 164;
+  --color-phosphor-500: 162 155 255;
   --color-phosphor-400: 125 182 252;
   --color-phosphor-300: 147 197 253;
   --color-success-500: 52 211 153;
   --color-warn-500: 251 191 36;
   --color-alert-500: 248 113 113;
   --color-alert-300: 252 165 165;
-  --color-edge: 39 39 42;
+  --color-edge: 49 51 57;
   --selection-bg: rgb(var(--color-phosphor-500) / 0.3);
   --selection-fg: rgb(var(--color-bone-900) / 1);
   --scrollbar-thumb: rgb(var(--color-ink-400) / 1);
   --scrollbar-thumb-hover: rgb(var(--color-ink-200) / 1);
   --kbd-border: rgb(var(--color-ink-400) / 1);
   --kbd-bg: rgb(var(--color-ink-700) / 1);
-  --panel-shadow: none;
+  --panel-shadow: 0 0 transparent;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --color-ink-900: 250 250 250;
-  --color-ink-850: 255 255 255;
+  --color-ink-900: 255 255 255;
+  --color-ink-850: 248 249 251;
   --color-ink-800: 255 255 255;
   --color-ink-700: 244 244 245;
   --color-ink-600: 239 239 241;
@@ -67,14 +67,14 @@
   --color-ink-400: 212 212 216;
   --color-ink-300: 190 190 197;
   --color-ink-200: 161 161 170;
-  --color-bone-900: 9 9 11;
-  --color-bone-700: 39 39 42;
+  --color-bone-900: 19 20 23;
+  --color-bone-700: 49 51 57;
   --color-bone-500: 82 82 91;
-  --color-bone-300: 113 113 122;
-  --color-phosphor-500: 37 99 235;
-  --color-phosphor-400: 29 78 216;
+  --color-bone-300: 104 107 119;
+  --color-phosphor-500: 90 76 217;
+  --color-phosphor-400: 72 61 181;
   --color-phosphor-300: 30 64 175;
-  --color-success-500: 5 150 105;
+  --color-success-500: 4 126 93;
   --color-warn-500: 180 83 9;
   --color-alert-500: 220 38 38;
   --color-alert-300: 239 68 68;
@@ -85,7 +85,7 @@
   --scrollbar-thumb-hover: rgb(var(--color-ink-200) / 1);
   --kbd-border: rgb(var(--color-ink-400) / 1);
   --kbd-bg: rgb(var(--color-ink-700) / 1);
-  --panel-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  --panel-shadow: 0 0 transparent;
 }
 
 html,
@@ -93,13 +93,14 @@ body {
   background: rgb(var(--color-ink-900) / 1);
   color: rgb(var(--color-bone-700) / 1);
   font-family: "Geist Sans", system-ui, sans-serif;
-  font-size: 14px;
+  font-size: 16px;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   font-feature-settings: "cv11", "ss01";
 }
 
 body {
+  font-size: 14px;
   min-height: 100vh;
 }
 
