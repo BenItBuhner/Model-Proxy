@@ -123,8 +123,15 @@ describe("openaiToAnthropicRequest", () => {
       type: "any",
     });
     const disabled = openaiToAnthropicRequest({ ...base, tool_choice: "none" });
-    expect(disabled["tool_choice"]).toBeUndefined();
-    expect(disabled["tools"]).toBeUndefined();
+    // Declarations stay (tool_use history needs them); calling is forbidden.
+    expect(disabled["tool_choice"]).toEqual({ type: "none" });
+    expect(disabled["tools"]).toHaveLength(1);
+    const noTools = openaiToAnthropicRequest({
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tool_choice: "none",
+    });
+    expect(noTools["tool_choice"]).toBeUndefined();
     expect(
       openaiToAnthropicRequest({
         ...base,

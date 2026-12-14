@@ -7,6 +7,7 @@
 
 import { isObject } from "../shared/utils.ts";
 import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
+import { COMPACTION_PROMPT, compactionItemText, hasCompactionTrigger } from "./compaction.ts";
 
 function asString(value: unknown): string {
   if (typeof value === "string") return value;
@@ -266,8 +267,45 @@ function appendInputItem(
 
   const type = asString(item["type"]);
 
+  // Codex remote compaction v2: the trigger asks for a summary; earlier
+  // compactions come back as items. Translated routes see plain text.
+  if (type === "compaction_trigger") {
+    messages.push({ role: "user", content: COMPACTION_PROMPT });
+    return;
+  }
+  if (type === "compaction" || type === "compaction_summary") {
+    messages.push({ role: "user", content: compactionItemText(item) });
+    return;
+  }
+
+  // Reasoning from an earlier turn. Readable text rides along as the next
+  // assistant message's reasoning_content (models with interleaved thinking
+  // need it); encrypted-only items mean nothing to another provider.
+  if (type === "reasoning") {
+    const text = reasoningItemText(item);
+    if (text.length > 0) {
+      messages.push({ role: "assistant", content: null, reasoning_content: text });
+    }
+    return;
+  }
+
+  // Codex multi-agent progress/completion notes from sub-agents.
+  if (type === "agent_message") {
+    const text = extractTextFromContent(item["content"]);
+    if (text.length > 0) messages.push({ role: "user", content: text });
+    return;
+  }
+
+  // Bookkeeping items with no conversational content.
+  if (type === "item_reference" || type === "additional_tools") return;
+
   if (type === "message" || type === "" || item["role"] !== undefined) {
     const role = normalizeRole(item["role"] ?? "user");
+    const last = messages[messages.length - 1];
+    if (role === "assistant" && isReasoningOnlyAssistant(last)) {
+      last["content"] = contentPartsToChat(item["content"]);
+      return;
+    }
     const message: Record<string, unknown> = {
       role,
       content: contentPartsToChat(item["content"]),
@@ -327,8 +365,39 @@ function appendInputItem(
     return;
   }
 
+  // Hosted tool results (web search, file search, ...) the client echoes
+  // back: keep whatever text they carry instead of raw JSON.
+  const hostedText = extractTextFromContent(item["content"] ?? item["output"]);
+  if (hostedText.length > 0) {
+    messages.push({ role: "user", content: hostedText });
+    return;
+  }
+
   // Fallback: stringify unknown item as a user message.
   messages.push({ role: "user", content: JSON.stringify(item) });
+}
+
+function reasoningItemText(item: Record<string, unknown>): string {
+  const content = extractTextFromContent(item["content"]);
+  if (content.length > 0) return content;
+  const summary = item["summary"];
+  if (!Array.isArray(summary)) return "";
+  return summary
+    .map((part) => (isObject(part) && typeof part["text"] === "string" ? part["text"] : ""))
+    .filter((text) => text.length > 0)
+    .join("\n\n");
+}
+
+function isReasoningOnlyAssistant(
+  message: Record<string, unknown> | undefined,
+): message is Record<string, unknown> {
+  return (
+    message !== undefined &&
+    message["role"] === "assistant" &&
+    message["content"] === null &&
+    message["tool_calls"] === undefined &&
+    typeof message["reasoning_content"] === "string"
+  );
 }
 
 export function responsesRequestToChat(request: Record<string, unknown>): Record<string, unknown> {
@@ -349,6 +418,11 @@ export function responsesRequestToChat(request: Record<string, unknown>): Record
     appendInputItem(messages, input, convertedTools.identities);
   } else if (input !== undefined && input !== null) {
     messages.push({ role: "user", content: asString(input) });
+  }
+
+  // A reasoning placeholder nothing merged into is not a valid chat message.
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (isReasoningOnlyAssistant(messages[i])) messages.splice(i, 1);
   }
 
   if (messages.length === 0) {
@@ -408,6 +482,14 @@ export function responsesRequestToChat(request: Record<string, unknown>): Record
   if (isObject(toolChoice) && toolChoice["type"] === "function") {
     const chatName = responseCallNameToChat(toolChoice, convertedTools.identities);
     chat["tool_choice"] = { type: "function", function: { name: chatName } };
+  }
+
+  // An emulated compaction wants a plain-text summary: no tool calls and no
+  // final-answer schema.
+  if (hasCompactionTrigger(request)) {
+    chat["tool_choice"] = "none";
+    delete chat["response_format"];
+    delete chat["parallel_tool_calls"];
   }
 
   return chat;

@@ -18,6 +18,12 @@ import {
   responsesRequestToChat,
 } from "../format/responses.ts";
 import {
+  compactionResponseToSse,
+  expandProxyCompactionsForNative,
+  hasCompactionTrigger,
+  toCompactionResponse,
+} from "../format/compaction.ts";
+import {
   forceRefreshAccountContext,
   isAccountCredential,
   resolveAccountContext,
@@ -161,7 +167,9 @@ function convertRequest(
   from: "openai" | "anthropic" | "responses",
   to: "openai" | "anthropic" | "responses",
 ): Record<string, unknown> {
-  if (from === to) return request;
+  if (from === to) {
+    return from === "responses" ? expandProxyCompactionsForNative(request) : request;
+  }
   if (from === "anthropic" && to === "openai") return anthropicToOpenaiRequest(request);
   if (from === "openai" && to === "anthropic") return openaiToAnthropicRequest(request);
   if (from === "responses" && to === "openai") return responsesRequestToChat(request);
@@ -909,6 +917,9 @@ export async function execute({
       modelName,
     );
     if (validateResponse) validateConvertedResponse(convertedResponse, targetProtocol, route);
+    if (isEmulatedCompaction(requestData, sourceProtocol, targetProtocol)) {
+      return toCompactionResponse(convertedResponse);
+    }
     return convertedResponse;
   } catch (err) {
     if (err instanceof RouteExecutionError) throw err;
@@ -953,14 +964,33 @@ export async function* executeStream({
         undefined,
         Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
       );
+      // An emulated compaction is answered as one compaction item, so the
+      // summary text is collected rather than streamed.
+      const compacting = isEmulatedCompaction(requestData, sourceProtocol, targetProtocol);
+      const held: string[] = [];
       for await (const chunk of sourceStream) {
         const events =
           sourceProtocol === "anthropic"
             ? anthropicStreamChunkToResponsesEvents(chunk, state)
             : chatStreamChunkToResponsesEvents(chunk, state);
-        for (const event of events) yield event;
+        for (const event of events) {
+          if (compacting) held.push(event);
+          else yield event;
+        }
       }
-      for (const event of finalizeResponsesStream(state)) yield event;
+      for (const event of finalizeResponsesStream(state)) {
+        if (compacting) held.push(event);
+        else yield event;
+      }
+      if (compacting) {
+        const finished = terminalResponseFromSse(held);
+        if (finished === undefined) {
+          throw new ProviderAPIError("compaction stream ended without a response", 502, {
+            provider: route.provider,
+          });
+        }
+        for (const frame of compactionResponseToSse(toCompactionResponse(finished))) yield frame;
+      }
       return;
     }
 
@@ -1018,6 +1048,41 @@ export async function* executeStream({
     if (err instanceof RouteExecutionError) throw err;
     throw wrapExecError(err, route);
   }
+}
+
+/** Responses client, translated route, and the request asks for a compaction. */
+function isEmulatedCompaction(
+  requestData: Record<string, unknown>,
+  sourceProtocol: "openai" | "anthropic" | "responses",
+  targetProtocol: "openai" | "anthropic" | "responses",
+): boolean {
+  return (
+    targetProtocol === "responses" &&
+    sourceProtocol !== "responses" &&
+    hasCompactionTrigger(requestData)
+  );
+}
+
+/** The `response` object of the terminal event among Responses SSE frames. */
+function terminalResponseFromSse(frames: string[]): Record<string, unknown> | undefined {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    for (const line of (frames[i] ?? "").split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
+        if (
+          (event["type"] === "response.completed" || event["type"] === "response.incomplete") &&
+          typeof event["response"] === "object" &&
+          event["response"] !== null
+        ) {
+          return event["response"] as Record<string, unknown>;
+        }
+      } catch {
+        // not JSON
+      }
+    }
+  }
+  return undefined;
 }
 
 async function* synthesizeChatCompletionStream(

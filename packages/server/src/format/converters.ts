@@ -39,6 +39,24 @@ export function parseArguments(args: unknown): Record<string, unknown> {
   return { value: args };
 }
 
+/** An OpenAI `image_url` part (data URL or https) as an Anthropic image block. */
+function openaiImageToAnthropic(
+  part: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const raw = part["image_url"];
+  const url = isObject(raw) ? raw["url"] : raw;
+  if (typeof url !== "string" || url.length === 0) return undefined;
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  if (match !== null) {
+    return {
+      type: "image",
+      source: { type: "base64", media_type: match[1], data: match[2] },
+    };
+  }
+  if (/^https?:\/\//i.test(url)) return { type: "image", source: { type: "url", url } };
+  return undefined;
+}
+
 function openaiTextBlocks(content: unknown): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   if (content === undefined || content === null) return out;
@@ -51,6 +69,8 @@ function openaiTextBlocks(content: unknown): Array<Record<string, unknown>> {
       if (isObject(part)) {
         if (part["type"] === TEXT_BLOCK) {
           out.push({ type: TEXT_BLOCK, text: String(part["text"] ?? "") });
+        } else if (part["type"] === "image_url" && openaiImageToAnthropic(part) !== undefined) {
+          out.push(openaiImageToAnthropic(part) as Record<string, unknown>);
         } else {
           out.push({ type: TEXT_BLOCK, text: jsonDumpsCompact(part) });
         }
@@ -105,6 +125,22 @@ function* iterAnthropicBlocks(content: unknown): Generator<Record<string, unknow
   }
 }
 
+/** An Anthropic image block as an OpenAI `image_url` content part. */
+function anthropicImageToOpenai(
+  block: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const source = block["source"];
+  if (!isObject(source)) return undefined;
+  if (source["type"] === "base64" && typeof source["data"] === "string") {
+    const mediaType = typeof source["media_type"] === "string" ? source["media_type"] : "image/png";
+    return { type: "image_url", image_url: { url: `data:${mediaType};base64,${source["data"]}` } };
+  }
+  if (source["type"] === "url" && typeof source["url"] === "string") {
+    return { type: "image_url", image_url: { url: source["url"] } };
+  }
+  return undefined;
+}
+
 function anthropicBlockToText(block: Record<string, unknown>): string {
   const btype = block["type"];
   if (btype === TEXT_BLOCK) return String(block["text"] ?? "");
@@ -123,20 +159,47 @@ function anthropicBlockToText(block: Record<string, unknown>): string {
     const name = String(block["name"] ?? "tool");
     return `[tool_use:${name}]`;
   }
+  // Signed thinking only means something to Anthropic; it is carried
+  // separately as reasoning_content (or dropped when redacted).
+  if (btype === "thinking" || btype === "redacted_thinking") return "";
+  // Server-side compaction (context_management) summary from an earlier turn.
+  if (btype === "compaction") {
+    const content = block["content"];
+    return typeof content === "string" && content.length > 0
+      ? `Summary of the earlier part of this conversation:\n\n${content}`
+      : "";
+  }
+  if (btype === "image") return "[image omitted]";
+  if (btype === "document") {
+    const source = block["source"];
+    const title = typeof block["title"] === "string" ? `${block["title"]}\n` : "";
+    if (isObject(source) && source["type"] === "text" && typeof source["data"] === "string") {
+      return `${title}${source["data"]}`;
+    }
+    if (isObject(source) && source["type"] === "content" && Array.isArray(source["content"])) {
+      return title + source["content"].filter(isObject).map(anthropicBlockToText).join("\n");
+    }
+    return `[document omitted${title.length > 0 ? `: ${title.trim()}` : ""}]`;
+  }
+  if (btype === "search_result") {
+    const content = Array.isArray(block["content"]) ? block["content"] : [];
+    return [block["title"], block["source"], ...content.filter(isObject).map(anthropicBlockToText)]
+      .filter((v): v is string => typeof v === "string" && v.length > 0)
+      .join("\n");
+  }
   return jsonDumpsCompact(block);
 }
 
 function splitAnthropicUserContent(content: unknown): {
-  text: string | undefined;
+  content: string | Array<Record<string, unknown>> | undefined;
   toolMessages: Array<Record<string, unknown>>;
 } {
-  const textChunks: string[] = [];
+  const parts: Array<Record<string, unknown>> = [];
   const toolMessages: Array<Record<string, unknown>> = [];
+  let hasImage = false;
   for (const block of iterAnthropicBlocks(content)) {
     const btype = block["type"];
-    if (btype === TEXT_BLOCK) {
-      textChunks.push(String(block["text"] ?? ""));
-    } else if (btype === TOOL_RESULT_BLOCK) {
+    if (btype === TOOL_RESULT_BLOCK) {
       const inner = block["content"];
       const textual = typeof inner === "string" ? inner : anthropicBlockToText(block);
       toolMessages.push({
@@ -144,24 +207,54 @@ function splitAnthropicUserContent(content: unknown): {
         tool_call_id: block["tool_use_id"],
         content: textual,
       });
-    } else {
-      textChunks.push(anthropicBlockToText(block));
+      // Images a tool returned (screenshots) follow as user content: chat
+      // tool messages are text-only on most providers.
+      if (Array.isArray(inner)) {
+        for (const sub of inner.filter(isObject)) {
+          const image = sub["type"] === "image" ? anthropicImageToOpenai(sub) : undefined;
+          if (image !== undefined) {
+            parts.push(image);
+            hasImage = true;
+          }
+        }
+      }
+      continue;
     }
+    if (btype === "image") {
+      const image = anthropicImageToOpenai(block);
+      if (image !== undefined) {
+        parts.push(image);
+        hasImage = true;
+        continue;
+      }
+    }
+    const text = btype === TEXT_BLOCK ? String(block["text"] ?? "") : anthropicBlockToText(block);
+    if (text.length > 0) parts.push({ type: "text", text });
   }
-  const text = textChunks.filter((s) => s.length > 0).join("\n");
-  return { text: text.length > 0 ? text : undefined, toolMessages };
+  if (parts.length === 0) return { content: undefined, toolMessages };
+  if (!hasImage) {
+    return {
+      content: parts.map((p) => String(p["text"] ?? "")).join("\n"),
+      toolMessages,
+    };
+  }
+  return { content: parts, toolMessages };
 }
 
 function splitAnthropicAssistantContent(content: unknown): {
   text: string | undefined;
+  reasoning: string | undefined;
   toolCalls: Array<Record<string, unknown>>;
 } {
   const textChunks: string[] = [];
+  const reasoningChunks: string[] = [];
   const toolCalls: Array<Record<string, unknown>> = [];
   for (const block of iterAnthropicBlocks(content)) {
     const btype = block["type"];
     if (btype === TEXT_BLOCK) {
       textChunks.push(String(block["text"] ?? ""));
+    } else if (btype === "thinking") {
+      if (typeof block["thinking"] === "string") reasoningChunks.push(block["thinking"]);
     } else if (btype === TOOL_USE_BLOCK) {
       const argsStr = jsonDumpsCompact(block["input"] ?? {});
       toolCalls.push({
@@ -172,14 +265,17 @@ function splitAnthropicAssistantContent(content: unknown): {
           arguments: argsStr,
         },
       });
-    } else if (btype === TOOL_RESULT_BLOCK) {
-      textChunks.push(anthropicBlockToText(block));
     } else {
       textChunks.push(anthropicBlockToText(block));
     }
   }
   const text = textChunks.filter((s) => s.length > 0).join("\n");
-  return { text: text.length > 0 ? text : undefined, toolCalls };
+  const reasoning = reasoningChunks.filter((s) => s.length > 0).join("\n\n");
+  return {
+    text: text.length > 0 ? text : undefined,
+    reasoning: reasoning.length > 0 ? reasoning : undefined,
+    toolCalls,
+  };
 }
 
 export function anthropicToOpenaiRequest(
@@ -213,19 +309,21 @@ export function anthropicToOpenaiRequest(
     const content = rawMsg["content"];
 
     if (role === "assistant") {
-      const { text, toolCalls } = splitAnthropicAssistantContent(content);
+      const { text, reasoning, toolCalls } = splitAnthropicAssistantContent(content);
+      if (text === undefined && toolCalls.length === 0) continue;
       const out: Record<string, unknown> = {
         role: "assistant",
         content: text ?? null,
       };
+      if (reasoning !== undefined) out["reasoning_content"] = reasoning;
       if (toolCalls.length > 0) out["tool_calls"] = toolCalls;
       openaiMessages.push(out);
     } else if (role === "user") {
-      const { text, toolMessages } = splitAnthropicUserContent(content);
+      const split = splitAnthropicUserContent(content);
       // Tool outputs MUST come immediately after the assistant tool_calls turn.
-      for (const tm of toolMessages) openaiMessages.push(tm);
-      if (text !== undefined) {
-        openaiMessages.push({ role: "user", content: text });
+      for (const tm of split.toolMessages) openaiMessages.push(tm);
+      if (split.content !== undefined) {
+        openaiMessages.push({ role: "user", content: split.content });
       }
     } else {
       openaiMessages.push({
@@ -389,9 +487,11 @@ export function openaiToAnthropicRequest(
   } else if (toolChoice === "required") {
     out["tool_choice"] = { type: "any" };
   } else if (toolChoice === "none") {
-    // Anthropic has no `none` tool-choice variant. Omitting the declarations
-    // is the equivalent way to make tools unavailable for this turn.
-    delete out["tools"];
+    // Keep the declarations (a history with tool_use blocks needs them, and
+    // the prompt cache stays warm); `none` forbids calling them this turn.
+    if (Array.isArray(out["tools"]) && out["tools"].length > 0) {
+      out["tool_choice"] = { type: "none" };
+    }
   } else if (isObject(toolChoice)) {
     out["tool_choice"] = toolChoice;
   }

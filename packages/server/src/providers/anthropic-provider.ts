@@ -11,9 +11,42 @@ import { readSSELines } from "./openai-provider.ts";
 
 const log = createLogger("provider.anthropic");
 
+/** Only meaningful with subscription (OAuth) credentials; never sent with an API key. */
+const OAUTH_BETA = "oauth-2025-04-20";
+
 export class AnthropicProvider extends AbstractProvider {
+  /**
+   * The upstream is Anthropic itself, so the client's request passes through
+   * whole: context_management, metadata, output_config, service_tier and any
+   * field added later reach the API instead of being dropped.
+   */
+  readonly passthroughAnthropic: boolean = true;
+
   constructor(providerName = "anthropic") {
     super(providerName);
+  }
+
+  /** Auth plus the client's `anthropic-beta` flags (Claude Code features). */
+  protected anthropicHeaders(ctx: ProviderCallContext, accept: string): Record<string, string> {
+    const headers: Record<string, string> = {
+      ...this.authHeaders(ctx),
+      "Content-Type": "application/json",
+      Accept: accept,
+    };
+    const betas = new Set<string>();
+    for (const [name, value] of Object.entries(headers)) {
+      if (name.toLowerCase() !== "anthropic-beta") continue;
+      for (const beta of value.split(",")) betas.add(beta.trim());
+      delete headers[name];
+    }
+    for (const [name, value] of Object.entries(ctx.clientHeaders ?? {})) {
+      if (name.toLowerCase() !== "anthropic-beta") continue;
+      for (const beta of value.split(",")) betas.add(beta.trim());
+    }
+    betas.delete(OAUTH_BETA);
+    betas.delete("");
+    if (betas.size > 0) headers["anthropic-beta"] = [...betas].join(",");
+    return headers;
   }
 
   async callAnthropic(
@@ -30,11 +63,7 @@ export class AnthropicProvider extends AbstractProvider {
       url,
       {
         method: "POST",
-        headers: {
-          ...this.authHeaders(ctx),
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: this.anthropicHeaders(ctx, "application/json"),
         body: JSON.stringify(payload),
       },
       ctx,
@@ -62,11 +91,7 @@ export class AnthropicProvider extends AbstractProvider {
     try {
       const response = await upstreamFetch(url, {
         method: "POST",
-        headers: {
-          ...this.authHeaders(ctx),
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
+        headers: this.anthropicHeaders(ctx, "text/event-stream"),
         body: JSON.stringify(payload),
         proxy: ctx.egressProxyUrl,
         onResponse: ctx.onUpstreamResponse,
@@ -107,20 +132,14 @@ export class AnthropicProvider extends AbstractProvider {
   }
 
   private buildPayload(args: AnthropicCallArgs): Record<string, unknown> {
-    const payload: Record<string, unknown> = {
-      model: args.model,
-      messages: args.messages,
-      max_tokens: args.max_tokens,
-      stream: args.stream ?? false,
-    };
-    if (args.system !== undefined) payload["system"] = args.system;
-    if (args.temperature !== undefined) payload["temperature"] = args.temperature;
-    if (args.top_p !== undefined) payload["top_p"] = args.top_p;
-    if (args.top_k !== undefined) payload["top_k"] = args.top_k;
-    if (args.stop_sequences !== undefined) payload["stop_sequences"] = args.stop_sequences;
-    if (args.tools !== undefined) payload["tools"] = args.tools;
-    if (args.tool_choice !== undefined) payload["tool_choice"] = args.tool_choice;
-    if (args.thinking !== undefined) payload["thinking"] = args.thinking;
+    const payload: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(args)) {
+      if (value !== undefined) payload[key] = value;
+    }
+    payload["model"] = args.model;
+    payload["messages"] = args.messages;
+    payload["max_tokens"] = args.max_tokens;
+    payload["stream"] = args.stream ?? false;
     return payload;
   }
 }
