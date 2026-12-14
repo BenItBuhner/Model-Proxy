@@ -206,7 +206,8 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
     } catch {
       // ignore
     }
-    router.replace("/login");
+    // signed_out tells the Clerk sign-in (hosted profile) to end its session too.
+    router.replace("/login?signed_out=1");
   };
 
   return (

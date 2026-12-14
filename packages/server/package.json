@@ -20,9 +20,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@clerk/backend": "3.36.2",
     "@grpc/grpc-js": "^1.14.6",
     "@grpc/proto-loader": "^0.8.0",
     "@model-proxy/contracts": "workspace:*",
+    "convex": "1.51.1",
     "hono": "^4.13.13",
     "nodemailer": "7.0.13",
     "zod": "^4.6.7"

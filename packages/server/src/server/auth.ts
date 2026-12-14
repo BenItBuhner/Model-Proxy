@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 
+import { controlPlaneActive, resolveRemoteApiKey } from "../hosted/control-plane.ts";
 import { createLogger } from "../observability/logger.ts";
 import {
   adminKeyPrincipal,
@@ -135,7 +136,15 @@ export function principal(c: Context): Principal | undefined {
 
 export function requireAuth(options: { allowSession?: boolean } = {}): MiddlewareHandler {
   return async (c, next) => {
-    const authenticated = authenticateRequest(c, options);
+    let authenticated = authenticateRequest(c, options);
+    if (authenticated === undefined && controlPlaneActive()) {
+      // A key minted on another instance: ask the control plane once, then
+      // it is served from the local database like any other key.
+      const presented = extractPresented(c);
+      if (presented !== undefined && (await resolveRemoteApiKey(presented))) {
+        authenticated = authenticateRequest(c, options);
+      }
+    }
     if (authenticated === undefined) {
       return c.json(
         {

@@ -1,4 +1,6 @@
 import { announceOwnerSetup } from "../auth/account-flows.ts";
+import { startControlPlane, stopControlPlane } from "../hosted/control-plane.ts";
+import { authProvider, clerkSettings } from "../hosted/profile.ts";
 import { createApp } from "../server/app.ts";
 import { isAuthConfigured } from "../server/auth.ts";
 import { isDraining, markDraining } from "../server/lifecycle.ts";
@@ -155,8 +157,15 @@ export function serve(argv: string[]): void {
     buildId: process.env.MODEL_PROXY_BUILD_ID ?? "local",
   });
 
-  // First run: print the one-time link that creates the owner account.
-  if (isAuthConfigured()) {
+  // Hosted profile: fail fast on half-configured Clerk/Convex settings.
+  if (authProvider() === "clerk") {
+    clerkSettings();
+    log.info("sign-in is managed by Clerk");
+  }
+  startControlPlane();
+
+  // First run (local profile): print the one-time link that creates the owner account.
+  if (isAuthConfigured() && authProvider() === "local") {
     const host =
       server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
     announceOwnerSetup(`http://${host}:${server.port}`);
@@ -224,6 +233,7 @@ export function serve(argv: string[]): void {
       try {
         const result = await Promise.race([server.stop(), timeoutPromise]);
         if (timeout !== undefined) clearTimeout(timeout);
+        await Promise.race([stopControlPlane(), Bun.sleep(5_000)]);
         if (result === timedOut) {
           log.warn("drain timeout reached; forcing active connections closed", {
             signal,

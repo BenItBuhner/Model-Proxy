@@ -363,6 +363,25 @@ function runMigrations(database: Database): void {
   if (version < 11) {
     database.transaction(() => migrateEmailAuth(database))();
   }
+  if (version < 12) {
+    database.transaction(() => migrateExternalIdentity(database))();
+  }
+}
+
+/**
+ * v12: hosted profile. `external_id` links a local user row to its identity
+ * provider (a Clerk user id), so sign-ins map to one stable row even if the
+ * email address changes upstream.
+ */
+function migrateExternalIdentity(database: Database): void {
+  if (!columnsOf(database, "users").has("external_id")) {
+    database.exec("ALTER TABLE users ADD COLUMN external_id TEXT");
+  }
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_id
+      ON users(external_id) WHERE external_id IS NOT NULL;
+    INSERT INTO schema_migrations (version, applied_at) VALUES (12, datetime('now'));
+  `);
 }
 
 /**

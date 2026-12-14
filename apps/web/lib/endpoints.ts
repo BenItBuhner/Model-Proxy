@@ -128,6 +128,9 @@ export interface AuthStatus {
   invite_signup?: boolean;
   /** "console" = offline: mail is printed to the server console and the admin outbox. */
   mail_delivery?: "smtp" | "console";
+  /** "clerk" = hosted profile: Clerk's components handle sign-up and sign-in. */
+  auth_provider?: "local" | "clerk";
+  clerk_publishable_key?: string | null;
 }
 
 /** Auth state, including when signed out (the server answers 401 with the same shape). */
@@ -191,6 +194,16 @@ export function forgotPassword(email: string): Promise<{ delivery: "smtp" | "con
 
 export async function resetPassword(token: string, password: string): Promise<void> {
   await apiFetch("/v1/auth/password/reset", { method: "POST", body: { token, password } });
+}
+
+/** Trade a Clerk session token for this server's session (and a first API key). */
+export async function clerkExchange(
+  clerkToken: string,
+): Promise<{ created: boolean; api_key: NewApiKey | null }> {
+  return apiFetch("/v1/auth/clerk/exchange", {
+    method: "POST",
+    headers: { authorization: `Bearer ${clerkToken}` },
+  });
 }
 
 export async function logout(): Promise<void> {

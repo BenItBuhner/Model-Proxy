@@ -92,7 +92,7 @@ All persistent configuration lives in one data directory — default
 On first boot the server prints a one-time link (`/owner-setup?code=…`). Open
 it, pick an email and password, and that account becomes the owner; its first
 API key is generated for you. Everyone else signs up with email and password
-and confirms their address. See [docs/AUTH.md](docs/AUTH.md). Legacy `.env`
+and confirms their address. See [docs/AUTH.md](docs/AUTH.md). For production, the hosted profile hands sign-in to Clerk and shares keys and usage across instances through Convex: [docs/HOSTED_PROFILE.md](docs/HOSTED_PROFILE.md). Legacy `.env`
 files and `config/` directories are migrated into the data dir automatically.
 
 ### Environment overrides (optional)

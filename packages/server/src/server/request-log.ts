@@ -19,6 +19,7 @@ import {
 import type { Principal } from "../storage/identity-store.ts";
 import { writeCompletionEnvelope } from "../storage/completion-store.ts";
 import { writeRequestMetric } from "../storage/metrics-store.ts";
+import { enqueueUsage } from "../hosted/control-plane.ts";
 import type { CompletionEnvelope } from "../storage/types.ts";
 
 export interface StartEntry {
@@ -289,6 +290,7 @@ export function recordRequestFinish(entry: FinishEntry): void {
   requestLogRingBuffer.record(record);
   persistRequestMetric(record);
   commitUsage(record);
+  enqueueUsage(record);
   if ((base.persistCompletions ?? completionPersistenceDefault()) === true) {
     persistCompletion(record, base, entry, usageForAnalytics, costs, cache);
   }

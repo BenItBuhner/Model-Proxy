@@ -16,3 +16,4 @@ bun.lock
 deploy/bluegreen-state.env*
 deploy/caddy/upstreams/active.caddy
 .playwright-mcp/
+**/convex/_generated/

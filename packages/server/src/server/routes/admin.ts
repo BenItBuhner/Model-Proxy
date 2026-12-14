@@ -90,6 +90,8 @@ import {
   sendVerificationEmail,
 } from "../../auth/account-flows.ts";
 import { listOutbox, mailDelivery } from "../../auth/mailer.ts";
+import { linkClerkUser, verifyClerkSessionToken } from "../../hosted/clerk.ts";
+import { authProvider, clerkSettings } from "../../hosted/profile.ts";
 import { consumeAuthToken, peekAuthToken } from "../../storage/auth-token-store.ts";
 import {
   authenticateRequest,
@@ -243,6 +245,8 @@ export function createAdminRoutes(): Hono {
       open_signup: settings.openSignupEnabled,
       invite_signup: settings.inviteSignupEnabled,
       mail_delivery: mailDelivery(),
+      auth_provider: authProvider(),
+      clerk_publishable_key: authProvider() === "clerk" ? clerkSettings()?.publishableKey : null,
     };
     if (!isAuthConfigured()) {
       return c.json({
@@ -282,6 +286,79 @@ export function createAdminRoutes(): Hono {
   //   by that proof of console access and gets a session and a first API key.
   // - Everyone else signs up through open signup or an invite, and must
   //   confirm their email before they can sign in.
+  // With Clerk managing sign-in, the local email/password flows are closed;
+  // Clerk's own components handle sign-up, verification and resets.
+  const managedByClerk = (c: Parameters<typeof setCookie>[0]) =>
+    c.json(
+      {
+        error: "Sign-in on this proxy is handled by Clerk.",
+        code: "managed_by_clerk",
+      },
+      409,
+    );
+  for (const path of [
+    "/v1/auth/signup",
+    "/v1/auth/verify",
+    "/v1/auth/verify/resend",
+    "/v1/auth/password/forgot",
+    "/v1/auth/password/reset",
+  ]) {
+    app.post(path, async (c, next) => {
+      if (authProvider() === "clerk") return managedByClerk(c);
+      await next();
+      return;
+    });
+  }
+
+  // Trade a Clerk session token (Authorization: Bearer) for this server's
+  // session cookie. The first exchange for a new user creates their account
+  // row and returns a freshly generated API key, shown once.
+  app.post("/v1/auth/clerk/exchange", async (c) => {
+    if (authProvider() !== "clerk") {
+      return c.json({ error: "Clerk sign-in is not enabled on this proxy." }, 404);
+    }
+    const header = c.req.header("authorization") ?? "";
+    const token = /^Bearer\s+(.+)$/i.exec(header.trim())?.[1]?.trim();
+    if (token === undefined || token.length === 0) {
+      return c.json({ error: "Missing Clerk session token." }, 401);
+    }
+    let identity;
+    try {
+      identity = await verifyClerkSessionToken(token);
+    } catch (err) {
+      log.warn("clerk verification failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return c.json({ error: "Could not verify the Clerk session." }, 502);
+    }
+    if (identity === undefined) {
+      return c.json({ error: "Invalid or expired Clerk session." }, 401);
+    }
+    const linked = await linkClerkUser(identity);
+    if (!linked.ok) {
+      return c.json({ error: linked.message, code: linked.code }, linked.status);
+    }
+    const session = createSession(linked.user.id);
+    setSessionCookie(c, session.token);
+    const firstKey =
+      listUserApiKeys(linked.user.id).length === 0
+        ? createUserApiKey({ userId: linked.user.id, label: "Default key" })
+        : undefined;
+    if (linked.created) {
+      recordAuditEvent({
+        actorUserId: linked.user.id,
+        eventType: "user.created_via_clerk",
+        targetType: "user",
+        targetId: linked.user.id,
+      });
+    }
+    return c.json({
+      user: linked.user,
+      created: linked.created,
+      api_key: firstKey !== undefined ? publicNewKey(firstKey) : null,
+    });
+  });
+
   app.post("/v1/auth/signup", async (c) => {
     const body = await readJsonObject(c);
     const email = typeof body["email"] === "string" ? body["email"].trim() : "";
@@ -468,6 +545,9 @@ export function createAdminRoutes(): Hono {
     const email = typeof body["email"] === "string" ? body["email"] : "";
     const password = typeof body["password"] === "string" ? body["password"] : "";
 
+    if (authProvider() === "clerk" && apiKey.length === 0 && email.length > 0) {
+      return managedByClerk(c);
+    }
     if (apiKey.length > 0 || (email.length === 0 && password.length === 0)) {
       const keyOk = apiKey.length > 0 ? verifyApiKeyString(apiKey) : verifyClientApiKey(c);
       if (!keyOk) return c.json({ authenticated: false }, 401);

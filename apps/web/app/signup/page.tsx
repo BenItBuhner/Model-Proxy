@@ -1,14 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { AuthCard, deliveryHint, FormError, FormNote } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiException } from "@/lib/api";
-import { resendVerification, signUp } from "@/lib/endpoints";
+import { authStatus, resendVerification, signUp, type AuthStatus } from "@/lib/endpoints";
+
+const ClerkAuth = dynamic(() => import("@/components/auth/clerk-auth"), { ssr: false });
 
 export default function SignupPage(): React.ReactElement {
   return (
@@ -19,6 +22,21 @@ export default function SignupPage(): React.ReactElement {
 }
 
 function SignupForm(): React.ReactElement {
+  const [status, setStatus] = useState<AuthStatus | undefined>();
+  useEffect(() => {
+    authStatus()
+      .then(setStatus)
+      .catch(() => undefined);
+  }, []);
+  if (status?.auth_provider === "clerk" && status.clerk_publishable_key) {
+    return (
+      <ClerkAuth publishableKey={status.clerk_publishable_key} mode="sign-up" signedOut={false} />
+    );
+  }
+  return <LocalSignupForm />;
+}
+
+function LocalSignupForm(): React.ReactElement {
   const search = useSearchParams();
   const invite = search.get("invite_token") ?? search.get("invite") ?? undefined;
   const [email, setEmail] = useState(search.get("email") ?? "");
