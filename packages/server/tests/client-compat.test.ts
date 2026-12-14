@@ -326,6 +326,25 @@ function codexAccount(): void {
   });
 }
 
+describe("request log", () => {
+  test("Responses requests record the route that served them", async () => {
+    serve(() => chatJson("ok"));
+    provider("chatty", upstream!.port!);
+    model("chat-model", { provider: "chatty", model: "m", wire_protocol: "openai" });
+    const res = await post("/v1/responses", { model: "chat-model", input: "hi" });
+    expect(res.status).toBe(200);
+    const logs = await createApp().request("/v1/admin/logs", {
+      headers: { authorization: `Bearer ${KEY}` },
+    });
+    const body = (await logs.json()) as {
+      records: Array<{ requestedModel: string; resolvedProvider?: string; resolvedModel?: string }>;
+    };
+    const record = body.records.find((r) => r.requestedModel === "chat-model");
+    expect(record?.resolvedProvider).toBe("chatty");
+    expect(record?.resolvedModel).toBe("m");
+  });
+});
+
 describe("Codex subscription transport", () => {
   test("forwards Codex's own headers and identity, never its credentials", async () => {
     const seen = serve(() =>

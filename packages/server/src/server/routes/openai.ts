@@ -523,13 +523,19 @@ export function createOpenAIRoutes(): Hono {
     handleChatCompletions(c, "/v1/chat/completions/stream", { forceStream: true }),
   );
 
-  app.post("/v1/responses", async (c) => handleResponsesNative(c, "/v1/responses"));
+  // Inside the request context so the request log records the serving
+  // route and the verbose trace sees every attempt (as chat completions do).
+  app.post("/v1/responses", async (c) =>
+    runWithRequestContext(c.get("requestId"), () => handleResponsesNative(c, "/v1/responses")),
+  );
 
   // Standalone compaction (OpenAI's `/v1/responses/compact`, Codex remote
   // compaction v1). Runs as a compaction-trigger turn: native routes compact
   // server-side, every other route gets the proxy's summary.
   app.post("/v1/responses/compact", async (c) =>
-    handleResponsesNative(c, "/v1/responses/compact", { compact: true }),
+    runWithRequestContext(c.get("requestId"), () =>
+      handleResponsesNative(c, "/v1/responses/compact", { compact: true }),
+    ),
   );
 
   app.get("/v1/responses/:responseId", (c) => {
