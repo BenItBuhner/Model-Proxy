@@ -117,29 +117,99 @@ export function getSetupStatus(): Promise<{
 }
 
 // -------- Auth --------
-export async function login(apiKey: string): Promise<void> {
-  await apiFetch("/v1/auth/login", {
-    method: "POST",
-    body: { api_key: apiKey },
-  });
+export interface AuthStatus {
+  authenticated: boolean;
+  reason?: string;
+  header_authenticated?: boolean;
+  session_authenticated?: boolean;
+  /** No owner account yet: the first visitor with the console setup link creates it. */
+  needs_owner?: boolean;
+  open_signup?: boolean;
+  invite_signup?: boolean;
+  /** "console" = offline: mail is printed to the server console and the admin outbox. */
+  mail_delivery?: "smtp" | "console";
+}
+
+/** Auth state, including when signed out (the server answers 401 with the same shape). */
+export async function authStatus(): Promise<AuthStatus> {
+  try {
+    return await apiFetch<AuthStatus>("/v1/auth/status");
+  } catch (err) {
+    if (err instanceof ApiException && err.status === 401 && typeof err.body === "object") {
+      return err.body as AuthStatus;
+    }
+    throw err;
+  }
+}
+
+/** A newly generated API key. `key` is shown once and never retrievable again. */
+export interface NewApiKey {
+  id: string;
+  key: string;
+  key_prefix: string;
+  key_last_four: string;
+}
+
+export function errorCode(err: unknown): string | undefined {
+  if (!(err instanceof ApiException) || typeof err.body !== "object" || err.body === null) {
+    return undefined;
+  }
+  const code = (err.body as Record<string, unknown>)["code"];
+  return typeof code === "string" ? code : undefined;
+}
+
+export async function signIn(email: string, password: string): Promise<void> {
+  await apiFetch("/v1/auth/login", { method: "POST", body: { email, password } });
+}
+
+export function signUp(body: {
+  email: string;
+  password: string;
+  invite_token?: string;
+  setup_code?: string;
+}): Promise<{
+  verification_required?: boolean;
+  delivery?: "smtp" | "console";
+  delivery_ok?: boolean;
+  bootstrap_owner?: boolean;
+  api_key?: NewApiKey;
+}> {
+  return apiFetch("/v1/auth/signup", { method: "POST", body });
+}
+
+export function verifyEmail(token: string): Promise<{ api_key: NewApiKey | null }> {
+  return apiFetch("/v1/auth/verify", { method: "POST", body: { token } });
+}
+
+export function resendVerification(email: string): Promise<{ delivery: "smtp" | "console" }> {
+  return apiFetch("/v1/auth/verify/resend", { method: "POST", body: { email } });
+}
+
+export function forgotPassword(email: string): Promise<{ delivery: "smtp" | "console" }> {
+  return apiFetch("/v1/auth/password/forgot", { method: "POST", body: { email } });
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await apiFetch("/v1/auth/password/reset", { method: "POST", body: { token, password } });
 }
 
 export async function logout(): Promise<void> {
   await apiFetch("/v1/auth/logout", { method: "POST" });
 }
 
-export async function authStatus(): Promise<{
-  authenticated: boolean;
-  reason?: string;
-  header_authenticated?: boolean;
-  session_authenticated?: boolean;
+export function getMailOutbox(): Promise<{
+  delivery: "smtp" | "console";
+  messages: Array<{
+    id: string;
+    recipient: string;
+    subject: string;
+    body: string;
+    delivery: "smtp" | "console";
+    error: string | null;
+    created_at: string;
+  }>;
 }> {
-  return apiFetch<{
-    authenticated: boolean;
-    reason?: string;
-    header_authenticated?: boolean;
-    session_authenticated?: boolean;
-  }>("/v1/auth/status");
+  return apiFetch("/v1/admin/mail-outbox");
 }
 
 // -------- Observability --------

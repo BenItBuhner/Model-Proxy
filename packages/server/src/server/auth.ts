@@ -21,7 +21,20 @@ function clientApiKey(): string | undefined {
   return raw.trim();
 }
 
+/**
+ * Auth is on when an admin key exists (older installs) or the server runs
+ * with `MODEL_PROXY_AUTH=on` — which `serve` sets by default, so a fresh
+ * install is locked to accounts from the first request. Only an explicit
+ * `MODEL_PROXY_AUTH=off` (local development) runs without auth.
+ */
 export function isAuthConfigured(): boolean {
+  const mode = process.env.MODEL_PROXY_AUTH?.trim().toLowerCase();
+  if (mode === "off") return false;
+  return clientApiKey() !== undefined || mode === "on" || mode === "required";
+}
+
+/** The optional break-glass admin key (`CLIENT_API_KEY`), for automation. */
+export function hasAdminKey(): boolean {
   return clientApiKey() !== undefined;
 }
 
@@ -34,9 +47,9 @@ function constantTimeEquals(a: string, b: string): boolean {
 
 /** Timing-safe comparison for an attacker-supplied key against the configured one. */
 export function verifyApiKeyString(presented: string): boolean {
+  if (!isAuthConfigured()) return true;
   const expected = clientApiKey();
-  if (expected === undefined) return true;
-  if (presented.length === 0) return false;
+  if (expected === undefined || presented.length === 0) return false;
   return constantTimeEquals(presented, expected);
 }
 
@@ -54,12 +67,13 @@ function extractPresented(c: Context): string | undefined {
 }
 
 export function verifyClientApiKey(c: Context): boolean {
-  const expected = clientApiKey();
-  if (expected === undefined) {
+  if (!isAuthConfigured()) {
     // Auth disabled entirely - only for local dev.
-    log.warn("CLIENT_API_KEY is unset; auth is DISABLED");
+    log.warn("auth is DISABLED (no CLIENT_API_KEY and MODEL_PROXY_AUTH is not on)");
     return true;
   }
+  const expected = clientApiKey();
+  if (expected === undefined) return false;
   const presented = extractPresented(c);
   if (presented === undefined) return false;
   return constantTimeEquals(presented, expected);
@@ -79,11 +93,15 @@ export function authenticateRequest(
   const userPrincipal = authenticateApiKey(presented);
   if (userPrincipal !== undefined) return userPrincipal;
 
-  if (expected === undefined) {
-    log.warn("CLIENT_API_KEY is unset; auth is DISABLED");
+  if (!isAuthConfigured()) {
+    log.warn("auth is DISABLED (no CLIENT_API_KEY and MODEL_PROXY_AUTH is not on)");
     return noAuthPrincipal();
   }
-  if (presented !== undefined && constantTimeEquals(presented, expected)) {
+  if (
+    expected !== undefined &&
+    presented !== undefined &&
+    constantTimeEquals(presented, expected)
+  ) {
     return adminKeyPrincipal();
   }
   return undefined;
@@ -98,6 +116,17 @@ function authenticateSession(c: Context): Principal | undefined {
 export function isSessionValid(c: Context): boolean {
   if (!isAuthConfigured()) return true;
   return authenticateSession(c) !== undefined;
+}
+
+/** Peer address for throttling; "local" when there is no socket (tests, in-process calls). */
+export function clientAddress(c: Context): string {
+  try {
+    const server = c.env as
+      { requestIP?: (req: Request) => { address: string } | null } | undefined;
+    return server?.requestIP?.(c.req.raw)?.address ?? "local";
+  } catch {
+    return "local";
+  }
 }
 
 export function principal(c: Context): Principal | undefined {

@@ -1,4 +1,6 @@
+import { announceOwnerSetup } from "../auth/account-flows.ts";
 import { createApp } from "../server/app.ts";
+import { isAuthConfigured } from "../server/auth.ts";
 import { isDraining, markDraining } from "../server/lifecycle.ts";
 import { activeRequestCount } from "../server/request-log.ts";
 import { warmupMetricsCache } from "../storage/metrics-store.ts";
@@ -152,6 +154,13 @@ export function serve(argv: string[]): void {
     instanceColor: process.env.MODEL_PROXY_INSTANCE_COLOR ?? "single",
     buildId: process.env.MODEL_PROXY_BUILD_ID ?? "local",
   });
+
+  // First run: print the one-time link that creates the owner account.
+  if (isAuthConfigured()) {
+    const host =
+      server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+    announceOwnerSetup(`http://${host}:${server.port}`);
+  }
 
   // Subscription pool upkeep (token refresh ahead of expiry, Codex usage windows).
   if (legacyProvidersEnabled()) startPoolMaintenance();

@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { Badge, StatusDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
-import { login } from "@/lib/endpoints";
 import {
   applyBundle,
   downloadBundle,
@@ -195,25 +194,6 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
       setReport(result);
       setStatus(result.aborted ? "aborted (strict)" : "applied");
       if (!result.aborted) {
-        const nextClientKey = bundle.setup.environment?.CLIENT_API_KEY;
-        const clientKeyChanged =
-          applyOptions.sections.env &&
-          typeof nextClientKey === "string" &&
-          nextClientKey.trim().length > 0 &&
-          !result.env.skipped.includes("CLIENT_API_KEY") &&
-          (result.env.add.includes("CLIENT_API_KEY") ||
-            result.env.overwrite.includes("CLIENT_API_KEY"));
-        if (clientKeyChanged) {
-          setStatus("re-authenticating…");
-          try {
-            await login(nextClientKey.trim());
-          } catch {
-            setError(
-              "Config applied, but browser auth changed. Enter the new admin key to continue.",
-            );
-            setStatus("reauth required");
-          }
-        }
         // The staged file is now the live config; drop it so the panel does
         // not invite re-previewing and re-applying it. The report stays.
         previewSequenceRef.current += 1;

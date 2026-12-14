@@ -1,4 +1,4 @@
-import { rmWithRetry } from "./support.ts";
+import { rmWithRetry, signupAndVerify } from "./support.ts";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,8 +125,7 @@ async function signup(
   extraHeaders: Record<string, string> = {},
   inviteToken?: string,
 ): Promise<string> {
-  const response = await app.request("/v1/auth/signup", {
-    method: "POST",
+  const response = await signupAndVerify(app, {
     headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify({
       email,
@@ -134,7 +133,8 @@ async function signup(
       invite_token: inviteToken,
     }),
   });
-  expect(response.status).toBe(201);
+  // The owner signs up directly (201); invited users confirm their email (200).
+  expect([200, 201]).toContain(response.status);
   return response.headers.get("set-cookie") ?? "";
 }
 

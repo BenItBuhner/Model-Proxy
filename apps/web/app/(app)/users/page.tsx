@@ -6,6 +6,7 @@ import { Panel, PanelBody } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import {
+  getMailOutbox,
   getUserEntitlements,
   getUserLimits,
   listUsersAdmin,
@@ -56,7 +57,52 @@ function UsersBody(): React.ReactElement {
         ))}
         {users.length === 0 ? <PanelBody>No users yet.</PanelBody> : null}
       </Panel>
+      <MailOutbox />
     </div>
+  );
+}
+
+/**
+ * Verification and reset mail. With no SMTP_URL the server cannot send mail,
+ * so the messages (and their links) are kept here for the owner to pass on.
+ */
+function MailOutbox(): React.ReactElement | null {
+  const [outbox, setOutbox] = useState<Awaited<ReturnType<typeof getMailOutbox>> | undefined>();
+  useEffect(() => {
+    getMailOutbox()
+      .then(setOutbox)
+      .catch(() => undefined);
+  }, []);
+  if (outbox === undefined) return null;
+  return (
+    <Panel
+      title="mail outbox"
+      subtitle={
+        outbox.delivery === "console"
+          ? "no mail server configured: messages are printed to the console and kept here"
+          : "sent over SMTP"
+      }
+      bodyClassName="divide-y divide-ink-500"
+    >
+      {outbox.messages.length === 0 ? <PanelBody>No mail yet.</PanelBody> : null}
+      {outbox.messages.map((message) => (
+        <details key={message.id} className="group px-5 py-3">
+          <summary className="flex cursor-pointer flex-wrap items-baseline gap-3 text-sm">
+            <span className="text-bone-900">{message.subject}</span>
+            <span className="text-bone-500">to {message.recipient}</span>
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+              {new Date(message.created_at).toLocaleString()}
+              {message.error !== null ? ` · failed: ${message.error}` : ""}
+            </span>
+          </summary>
+          {message.body.length > 0 ? (
+            <pre className="mt-3 whitespace-pre-wrap break-all font-mono text-xs text-bone-700">
+              {message.body}
+            </pre>
+          ) : null}
+        </details>
+      ))}
+    </Panel>
   );
 }
 

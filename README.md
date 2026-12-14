@@ -46,8 +46,8 @@ Admin UI: `http://127.0.0.1:9876/` (old `/setup/` links redirect)
 ```bash
 bun install
 
-# Terminal 1 — API server (hot reload). On first boot an admin
-# CLIENT_API_KEY is generated and printed to the console — no .env needed.
+# Terminal 1 — API server (hot reload). On first boot it prints a one-time
+# link that creates the owner account — no .env needed.
 bun run dev
 
 # Terminal 2 — admin UI (optional; or rely on Docker-built web-static)
@@ -89,9 +89,11 @@ All persistent configuration lives in one data directory — default
 | `config/providers/` `config/models/` `config/audio-models/` | Routing JSON                                        |
 | `storage/`                                                  | SQLite, completions archive, analytics              |
 
-On first boot an admin `CLIENT_API_KEY` is generated, persisted to the
-secrets store, and printed once to the console. Legacy `.env` files and
-`config/` directories are migrated into the data dir automatically.
+On first boot the server prints a one-time link (`/owner-setup?code=…`). Open
+it, pick an email and password, and that account becomes the owner; its first
+API key is generated for you. Everyone else signs up with email and password
+and confirms their address. See [docs/AUTH.md](docs/AUTH.md). Legacy `.env`
+files and `config/` directories are migrated into the data dir automatically.
 
 ### Environment overrides (optional)
 

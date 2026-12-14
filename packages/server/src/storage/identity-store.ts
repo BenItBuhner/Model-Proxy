@@ -24,6 +24,8 @@ export interface StoredUser {
   role: UserRole;
   status: UserStatus;
   completionLoggingEnabled: boolean;
+  /** The address was confirmed through an emailed (or console-printed) link. */
+  emailVerified: boolean;
   createdAt: string;
   updatedAt: string;
   lastLoginAt: string | undefined;
@@ -84,6 +86,7 @@ interface UserRow {
   role: UserRole;
   status: UserStatus;
   completion_logging_enabled: number;
+  email_verified_at?: string | null;
   created_at: string;
   updated_at: string;
   last_login_at: string | null;
@@ -175,6 +178,8 @@ export function createUser(input: {
   password: string;
   role?: UserRole;
   completionLoggingEnabled?: boolean;
+  /** Defaults to true for callers that predate verification (admin tooling, tests). */
+  emailVerified?: boolean;
 }): StoredUser {
   const now = new Date().toISOString();
   const row = {
@@ -184,15 +189,18 @@ export function createUser(input: {
     role: input.role ?? "user",
     status: "active",
     completion_logging_enabled: input.completionLoggingEnabled === true ? 1 : 0,
+    email_verified_at: input.emailVerified === false ? null : now,
     created_at: now,
     updated_at: now,
   };
   getOperationalDb()
     .query(
       `INSERT INTO users (
-        id, email, password_hash, role, status, completion_logging_enabled, created_at, updated_at
+        id, email, password_hash, role, status, completion_logging_enabled, email_verified_at,
+        created_at, updated_at
       ) VALUES (
-        $id, $email, $password_hash, $role, $status, $completion_logging_enabled, $created_at, $updated_at
+        $id, $email, $password_hash, $role, $status, $completion_logging_enabled, $email_verified_at,
+        $created_at, $updated_at
       )`,
     )
     .run({
@@ -202,17 +210,64 @@ export function createUser(input: {
       $role: row.role,
       $status: row.status,
       $completion_logging_enabled: row.completion_logging_enabled,
+      $email_verified_at: row.email_verified_at,
       $created_at: row.created_at,
       $updated_at: row.updated_at,
     });
   return userFromRow({ ...row, last_login_at: null } as UserRow);
 }
 
+export function findUserByEmail(email: string): StoredUser | undefined {
+  const row = getOperationalDb()
+    .query("SELECT * FROM users WHERE email = $email")
+    .get({ $email: normalizeEmail(email) }) as UserRow | null;
+  return row === null ? undefined : userFromRow(row);
+}
+
+export function getUser(id: string): StoredUser | undefined {
+  const row = getOperationalDb()
+    .query("SELECT * FROM users WHERE id = $id")
+    .get({ $id: id }) as UserRow | null;
+  return row === null ? undefined : userFromRow(row);
+}
+
+export function markEmailVerified(userId: string): void {
+  const now = new Date().toISOString();
+  getOperationalDb()
+    .query(
+      `UPDATE users SET email_verified_at = COALESCE(email_verified_at, $now), updated_at = $now
+       WHERE id = $id`,
+    )
+    .run({ $now: now, $id: userId });
+}
+
+/** Set a new password and sign the user out everywhere. */
+export function setUserPassword(userId: string, password: string): void {
+  const now = new Date().toISOString();
+  const db = getOperationalDb();
+  db.transaction(() => {
+    db.query("UPDATE users SET password_hash = $hash, updated_at = $now WHERE id = $id").run({
+      $hash: hashPassword(password),
+      $now: now,
+      $id: userId,
+    });
+    db.query(
+      "UPDATE sessions SET revoked_at = $now WHERE user_id = $id AND revoked_at IS NULL",
+    ).run({ $now: now, $id: userId });
+  })();
+}
+
+/** Spent on unknown emails so a failed login takes as long as a wrong password. */
+const DUMMY_PASSWORD_HASH = hashPassword(randomSecret(16));
+
 export function verifyEmailPassword(email: string, password: string): StoredUser | undefined {
   const row = getOperationalDb()
     .query("SELECT * FROM users WHERE email = $email")
     .get({ $email: normalizeEmail(email) }) as (UserRow & { password_hash: string }) | null;
-  if (row === null || row.status !== "active") return undefined;
+  if (row === null || row.status !== "active") {
+    verifyPassword(password, DUMMY_PASSWORD_HASH);
+    return undefined;
+  }
   if (!verifyPassword(password, row.password_hash)) return undefined;
   const now = new Date().toISOString();
   getOperationalDb()
@@ -632,6 +687,7 @@ function userFromRow(row: UserRow): StoredUser {
     role: row.role,
     status: row.status,
     completionLoggingEnabled: row.completion_logging_enabled === 1,
+    emailVerified: row.email_verified_at !== null && row.email_verified_at !== undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastLoginAt: row.last_login_at ?? undefined,

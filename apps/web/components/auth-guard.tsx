@@ -20,7 +20,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }): React.Re
           return;
         }
         setState("unauthenticated");
-        router.replace("/login");
+        router.replace(result.needs_owner === true ? "/owner-setup" : "/login");
       })
       .catch(() => {
         if (cancelled) return;
