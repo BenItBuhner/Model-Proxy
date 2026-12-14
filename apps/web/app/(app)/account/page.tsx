@@ -236,7 +236,7 @@ function AccountBody(): React.ReactElement {
                         </Td>
                         <Td align="center">
                           <Badge tone={key.status === "active" ? "phosphor" : "muted"}>
-                            {key.status}
+                            {key.status.charAt(0).toUpperCase() + key.status.slice(1)}
                           </Badge>
                         </Td>
                         <Td align="right" className="text-bone-300">

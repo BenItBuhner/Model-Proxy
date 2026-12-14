@@ -264,7 +264,7 @@ function ModelsBody(): React.ReactElement {
             <Button variant="outline" onClick={reload}>
               Refresh
             </Button>
-            <Button onClick={beginCreate}>+ new model</Button>
+            <Button onClick={beginCreate}>New model</Button>
           </>
         }
       />
@@ -494,10 +494,8 @@ function ModelsBody(): React.ReactElement {
           </Panel>
         ) : (
           <Panel title="Editor" accent>
-            <div className="flex h-[420px] items-center justify-center p-8 text-center text-xs text-bone-300">
-              Select a model to edit
-              <br />
-              Or create a new one
+            <div className="flex h-[420px] items-center justify-center p-8 text-center text-sm text-bone-500">
+              Select a model to edit, or create a new one.
             </div>
           </Panel>
         )}
