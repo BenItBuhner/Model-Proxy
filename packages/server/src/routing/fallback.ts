@@ -20,6 +20,7 @@ import { createLogger } from "../observability/logger.ts";
 import { currentRequestId, emit, nowIso } from "../observability/request-context.ts";
 import { canUseLogicalModel, canUseRouteConfig } from "../policy/access-control.ts";
 import { KeyCycleTracker } from "../providers/api-key-manager.ts";
+import { deriveSessionKey, type PoolScope } from "../accounts/session-key.ts";
 import {
   ProxyCycleTracker,
   providerHasEgressProxies,
@@ -62,6 +63,18 @@ export function isProviderDisabled(provider: string): boolean {
   } catch {
     return false;
   }
+}
+
+function clientUserAgentOf(
+  args: Pick<CallWithFallbackArgs, "extraHeaders" | "clientHeaders">,
+): string | undefined {
+  for (const headers of [args.clientHeaders, args.extraHeaders]) {
+    if (headers === undefined) continue;
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === "user-agent" && value.length > 0) return value;
+    }
+  }
+  return undefined;
 }
 
 function keyHintOf(apiKey: string): string {
@@ -207,6 +220,8 @@ type HedgedStreamEvent =
 interface FallbackRouterOptions {
   random?: () => number;
   principal?: Principal;
+  /** Inbound client headers for this request (see CallWithFallbackArgs.clientHeaders). */
+  clientHeaders?: Record<string, string>;
 }
 
 function emitHedgeCancelled(
@@ -265,6 +280,11 @@ export interface CallWithFallbackArgs {
   validateResponse?: boolean;
   /** Extra headers forwarded to upstream providers (e.g. x-opencode-*). */
   extraHeaders?: Record<string, string>;
+  /**
+   * Inbound client headers (credentials stripped). Only pooled-subscription
+   * transports read these, to pass a native client's own headers through.
+   */
+  clientHeaders?: Record<string, string>;
   /** Internal: skip the image-description fallback (vision description calls). */
   skipImageDescription?: boolean;
   /**
@@ -353,10 +373,12 @@ export class FallbackRouter {
   private modelConfigCache = new Map<string, ModelRoutingConfig>();
   private readonly random: () => number;
   private readonly principal: Principal | undefined;
+  private readonly clientHeaders: Record<string, string> | undefined;
 
   constructor(options: FallbackRouterOptions = {}) {
     this.random = options.random ?? Math.random;
     this.principal = options.principal;
+    this.clientHeaders = options.clientHeaders;
   }
 
   private getModelConfig(name: string): ModelRoutingConfig {
@@ -565,11 +587,20 @@ export class FallbackRouter {
     }));
   }
 
+  private poolScopeFor(args: CallWithFallbackArgs): PoolScope {
+    const headers = args.clientHeaders ?? args.extraHeaders;
+    return {
+      principal: args.principal ?? this.principal,
+      sessionKey: deriveSessionKey(headers, args.requestData),
+      clientUserAgent: clientUserAgentOf(args),
+    };
+  }
+
   private createTrackerForRoute(
     routeConfig: RouteConfig,
     modelConfig: ModelRoutingConfig,
     maxKeyCycles: number | undefined,
-    principal: Principal | undefined,
+    pool: PoolScope,
   ): KeyCycleTracker {
     let providerCooldown: number | undefined;
     try {
@@ -584,7 +615,8 @@ export class FallbackRouter {
     const options: ConstructorParameters<typeof KeyCycleTracker>[0] = {
       provider: routeConfig.provider,
       model: routeConfig.model,
-      principal,
+      principal: pool.principal,
+      pool,
     };
     if (maxKeyCycles !== undefined) options.maxCycles = maxKeyCycles;
     if (providerCooldown !== undefined) options.providerCooldownSeconds = providerCooldown;
@@ -628,6 +660,8 @@ export class FallbackRouter {
       egressProxyUrl?: string;
       egressProxyEnvVar?: string;
       extraHeaders?: Record<string, string>;
+      clientHeaders?: Record<string, string>;
+      sessionKey?: string;
     } = {},
   ): ResolvedRoute {
     const wireProtocol = routeConfig.wire_protocol ?? getProviderWireProtocol(routeConfig.provider);
@@ -647,6 +681,8 @@ export class FallbackRouter {
       route.egressProxyEnvVar = options.egressProxyEnvVar;
     }
     if (options.extraHeaders !== undefined) route.extraHeaders = options.extraHeaders;
+    if (options.clientHeaders !== undefined) route.clientHeaders = options.clientHeaders;
+    if (options.sessionKey !== undefined) route.sessionKey = options.sessionKey;
     if (routeConfig.nonstream_timeout_seconds !== undefined) {
       route.nonstreamTimeoutSeconds = routeConfig.nonstream_timeout_seconds;
     }
@@ -726,9 +762,9 @@ export class FallbackRouter {
   /** Drop routes whose `require_client_user_agent` does not match the inbound client. */
   private filterClientGatedRoutes<T extends { routeConfig: RouteConfig }>(
     tuples: T[],
-    extraHeaders: Record<string, string> | undefined,
+    args: Pick<CallWithFallbackArgs, "extraHeaders" | "clientHeaders">,
   ): T[] {
-    const ua = extraHeaders?.["User-Agent"] ?? extraHeaders?.["user-agent"] ?? "";
+    const ua = clientUserAgentOf(args) ?? "";
     return tuples.filter((t) => {
       const pattern = t.routeConfig.require_client_user_agent;
       if (pattern === undefined) return true;
@@ -848,7 +884,11 @@ export class FallbackRouter {
 
     for (const { routeConfig, isFallback, sourceModel, routeIndex } of routeTuples) {
       const modelConfig = this.getModelConfig(sourceModel);
-      const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, principal);
+      const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, {
+        principal,
+        sessionKey: undefined,
+        clientUserAgent: undefined,
+      });
       const proxyProbe = this.createProxyTrackerForRoute(routeConfig, 1);
       if (this.shouldSkipRoute(routeConfig, tracker, proxyProbe)) continue;
 
@@ -1944,6 +1984,9 @@ export class FallbackRouter {
 
   async callWithFallback(args: CallWithFallbackArgs): Promise<Record<string, unknown>> {
     args = await this.withImageDescriptions(args);
+    if (args.clientHeaders === undefined && this.clientHeaders !== undefined) {
+      args = { ...args, clientHeaders: this.clientHeaders };
+    }
     const {
       logicalModel,
       requestData,
@@ -1960,7 +2003,7 @@ export class FallbackRouter {
     }
     const collectedRouteTuples = this.filterClientGatedRoutes(
       this.collectRouteConfigs(logicalModel, principal ?? this.principal),
-      extraHeaders,
+      args,
     );
     if (collectedRouteTuples.length === 0) {
       throw new RoutingError(
@@ -1971,6 +2014,7 @@ export class FallbackRouter {
       );
     }
     const analysis = analyzeRequestForRouting(requestData);
+    const poolScope = this.poolScopeFor(args);
     const { eligible: routeTuples, skipped } = this.eligibleRouteTuples(
       collectedRouteTuples,
       analysis,
@@ -1996,12 +2040,7 @@ export class FallbackRouter {
       }
       const rlState: RateLimitRetryState = { retries: 0, startMs: Date.now() };
       const modelConfig = this.getModelConfig(sourceModel);
-      const tracker = this.createTrackerForRoute(
-        routeConfig,
-        modelConfig,
-        maxKeyCycles,
-        principal ?? this.principal,
-      );
+      const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, poolScope);
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
       const breakerReason = breakerActive
@@ -2074,6 +2113,8 @@ export class FallbackRouter {
                   }
                 : {}),
               ...(extraHeaders !== undefined ? { extraHeaders } : {}),
+              ...(args.clientHeaders !== undefined ? { clientHeaders: args.clientHeaders } : {}),
+              ...(poolScope.sessionKey !== undefined ? { sessionKey: poolScope.sessionKey } : {}),
             },
           );
 
@@ -2232,6 +2273,9 @@ export class FallbackRouter {
 
   async *streamWithFallback(args: CallWithFallbackArgs): AsyncGenerator<string, void, unknown> {
     args = await this.withImageDescriptions(args);
+    if (args.clientHeaders === undefined && this.clientHeaders !== undefined) {
+      args = { ...args, clientHeaders: this.clientHeaders };
+    }
     const {
       logicalModel,
       requestData,
@@ -2248,7 +2292,7 @@ export class FallbackRouter {
     }
     const collectedRouteTuples = this.filterClientGatedRoutes(
       this.collectRouteConfigs(logicalModel, principal ?? this.principal),
-      extraHeaders,
+      args,
     );
     if (collectedRouteTuples.length === 0) {
       throw new RoutingError(
@@ -2259,6 +2303,7 @@ export class FallbackRouter {
       );
     }
     const analysis = analyzeRequestForRouting(requestData);
+    const poolScope = this.poolScopeFor(args);
     const { eligible: routeTuples, skipped } = this.eligibleRouteTuples(
       collectedRouteTuples,
       analysis,
@@ -2285,12 +2330,7 @@ export class FallbackRouter {
       }
       const rlState: RateLimitRetryState = { retries: 0, startMs: Date.now() };
       const modelConfig = this.getModelConfig(sourceModel);
-      const tracker = this.createTrackerForRoute(
-        routeConfig,
-        modelConfig,
-        maxKeyCycles,
-        principal ?? this.principal,
-      );
+      const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, poolScope);
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
       const breakerReason = breakerActive
@@ -2363,6 +2403,8 @@ export class FallbackRouter {
                   }
                 : {}),
               ...(extraHeaders !== undefined ? { extraHeaders } : {}),
+              ...(args.clientHeaders !== undefined ? { clientHeaders: args.clientHeaders } : {}),
+              ...(poolScope.sessionKey !== undefined ? { sessionKey: poolScope.sessionKey } : {}),
             },
           );
 

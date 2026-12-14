@@ -11,13 +11,14 @@ Supported upstream transports are:
 - Gemini APIs;
 - audio transcription through the configured official provider adapters.
 
-OpenAI Chat Completions, OpenAI Responses (HTTP and WebSocket), Codex CLI protocol compatibility, and Anthropic Messages remain supported **client-facing protocols**. Supporting Codex CLI as a client does not imply ChatGPT/Codex subscription OAuth as an upstream.
+OpenAI Chat Completions, OpenAI Responses (HTTP and WebSocket), Codex CLI protocol compatibility, and Anthropic Messages remain supported **client-facing protocols**. Supporting Codex CLI as a client is independent of the legacy `codex` upstream below.
 
 ### Legacy transports (kept, switchable)
 
 The consumer-subscription and browser-session transports that existing local deployments rely on are kept as a separate, switchable layer:
 
-- OpenCode Zen (`opencode`), ChatGPT/Codex OAuth (`codex`), SuperGrok OAuth (`supergrok`), Prism/Astra (`prism-astra`) and Kimi Web (`kimi-web`);
+- the private [subscription pool](SUBSCRIPTION_POOL.md): ChatGPT/Codex OAuth (`codex`) and Claude `setup-token` (`claude-subscription`) accounts, each usable only by the person who attached it;
+- OpenCode Zen (`opencode`), SuperGrok OAuth (`supergrok`), Prism/Astra (`prism-astra`) and Kimi Web (`kimi-web`);
 - attached provider accounts (`/v1/accounts*`) and the Prism and Kimi worker bridges.
 
 They are **on by default**, so an existing server keeps working with no change. Set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server: routes to these providers are skipped with an explicit reason, their adapters refuse to build, and the account and worker endpoints are not mounted. The list lives in `LEGACY_PROVIDER_TYPES` (`packages/contracts/src/schemas/provider.ts`) and the switch in `packages/server/src/providers/legacy.ts`.

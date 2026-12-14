@@ -256,6 +256,11 @@ export function createFixture(): Fixture {
     CREATE TABLE usage (id TEXT PRIMARY KEY, tokens INTEGER NOT NULL);
     CREATE TABLE responses (id TEXT PRIMARY KEY, response_json TEXT NOT NULL);
     INSERT INTO provider_accounts VALUES ('base-account', 'codex', '${CANARIES.database}');
+    CREATE TABLE provider_account_quota (
+      account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
+      snapshot_json TEXT
+    );
+    INSERT INTO provider_account_quota VALUES ('base-account', '{}');
     INSERT INTO users VALUES ('base-user', 'base@example.invalid');
     INSERT INTO api_keys VALUES ('base-key', 'hash-preserved');
     INSERT INTO usage VALUES ('base-usage', 42);

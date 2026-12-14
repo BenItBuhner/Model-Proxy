@@ -14,13 +14,15 @@ export interface UpstreamFetchOptions extends RequestInit {
   proxy?: string;
   timeoutMs?: number;
   fetcher?: UpstreamFetcher;
+  /** Observes status and headers (not the body) of every upstream response. */
+  onResponse?: ((response: Response) => void) | undefined;
 }
 
 export async function upstreamFetch(
   url: string,
   options: UpstreamFetchOptions = {},
 ): Promise<Response> {
-  const { proxy, timeoutMs, signal, fetcher = fetch, ...init } = options;
+  const { proxy, timeoutMs, signal, fetcher = fetch, onResponse, ...init } = options;
 
   let timeoutSignal: AbortSignal | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,7 +46,15 @@ export async function upstreamFetch(
     if (proxy !== undefined && proxy.length > 0) {
       fetchInit.proxy = proxy;
     }
-    return await fetcher(url, fetchInit);
+    const response = await fetcher(url, fetchInit);
+    if (onResponse !== undefined) {
+      try {
+        onResponse(response);
+      } catch {
+        // observers never break the request path
+      }
+    }
+    return response;
   } catch (err) {
     if (timedOut && signal?.aborted !== true) {
       throw new ProviderTimeoutError(

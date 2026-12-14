@@ -1,0 +1,45 @@
+{
+  "name": "claude-subscription",
+  "display_name": "Claude Subscription (Claude Code only)",
+  "type": "claude-subscription",
+  "enabled": true,
+  "api_keys": {
+    "env_var_patterns": [],
+    "description": "Pooled Claude Pro/Max accounts attached from the Accounts page (claude setup-token). Serves Claude Code traffic only."
+  },
+  "endpoints": {
+    "base_url": "https://api.anthropic.com/v1",
+    "completions": "/messages",
+    "streaming": "/messages",
+    "compatible_format": "anthropic"
+  },
+  "authentication": {
+    "type": "bearer",
+    "header_name": "Authorization",
+    "header_format": "Bearer {api_key}"
+  },
+  "request_config": {
+    "timeout_seconds": 600,
+    "max_retries": 0,
+    "retry_on_status": [500, 502, 503, 504],
+    "default_parameters": {},
+    "required_parameters": []
+  },
+  "rate_limiting": {
+    "enabled": false,
+    "cooldown_seconds": 180
+  },
+  "model_discovery": false,
+  "models": {},
+  "error_handling": {
+    "401": { "action": "global_key_failure" },
+    "403": { "action": "global_key_failure" },
+    "429": { "action": "global_key_failure" },
+    "500": { "action": "model_key_failure" },
+    "502": { "action": "model_key_failure" },
+    "503": { "action": "model_key_failure" },
+    "504": { "action": "model_key_failure" },
+    "529": { "action": "fallback_no_cooldown" }
+  },
+  "model_mapping": {}
+}

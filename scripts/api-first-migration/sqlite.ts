@@ -173,6 +173,9 @@ export interface FinalizeResult {
   unrelatedTables: number;
 }
 
+/** provider_accounts and the subscription-pool state that hangs off it. */
+const ACCOUNT_TABLES = new Set(["provider_accounts", "provider_account_quota"]);
+
 interface TableState {
   name: string;
   count: number;
@@ -185,7 +188,7 @@ function userTableState(database: Database): TableState[] {
     )
     .all() as Array<{ name: string }>;
   return rows.map(({ name }) => {
-    if (name === "provider_accounts") return { name, count: -1 };
+    if (ACCOUNT_TABLES.has(name)) return { name, count: -1 };
     const row = database.query(`SELECT COUNT(*) AS count FROM ${sqlIdentifier(name)}`).get() as {
       count: number;
     } | null;
@@ -198,7 +201,7 @@ function sameTableState(a: TableState[], b: TableState[]): boolean {
 }
 
 /**
- * Drop exactly provider_accounts, with pre-commit preservation checks. With
+ * Drop exactly provider_accounts (and provider_account_quota), with pre-commit preservation checks. With
  * `dryRun`, every check runs inside the transaction and it is then rolled back.
  */
 export function finalizeSqlite(path: string, options: { dryRun?: boolean } = {}): FinalizeResult {
@@ -224,9 +227,12 @@ export function finalizeSqlite(path: string, options: { dryRun?: boolean } = {})
       return { path, dropped: false, unrelatedTables: userTableState(database).length };
     }
     const before = userTableState(database);
+    // provider_account_quota (subscription pool state) cascades from
+    // provider_accounts, so it goes first.
+    database.exec("DROP TABLE IF EXISTS provider_account_quota");
     database.exec("DROP TABLE provider_accounts");
     const after = userTableState(database);
-    const expected = before.filter((table) => table.name !== "provider_accounts");
+    const expected = before.filter((table) => !ACCOUNT_TABLES.has(table.name));
     if (!sameTableState(after, expected)) {
       fail(`Refusing finalize because unrelated table state changed: ${path}`);
     }

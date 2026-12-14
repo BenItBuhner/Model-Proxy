@@ -5,7 +5,7 @@
   "enabled": true,
   "api_keys": {
     "env_var_patterns": [],
-    "description": "Managed OAuth accounts attached from the Accounts page."
+    "description": "Pooled ChatGPT accounts attached from the Accounts page (device login or browser OAuth)."
   },
   "endpoints": {
     "base_url": "https://chatgpt.com/backend-api/codex",
@@ -21,10 +21,9 @@
     "header_format": "Bearer {api_key}"
   },
   "request_config": {
-    "timeout_seconds": 120,
+    "timeout_seconds": 600,
     "max_retries": 0,
     "retry_on_status": [
-      429,
       500,
       502,
       503,
@@ -59,7 +58,7 @@
       "action": "global_key_failure"
     },
     "429": {
-      "action": "model_key_failure"
+      "action": "global_key_failure"
     },
     "500": {
       "action": "model_key_failure"
@@ -74,5 +73,6 @@
       "action": "model_key_failure"
     }
   },
-  "model_mapping": {}
+  "model_mapping": {},
+  "model_discovery": false
 }

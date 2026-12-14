@@ -491,7 +491,12 @@ describe("confirmation gates and finalize", () => {
     expect(result.databases).toHaveLength(1);
     expect(result.databases[0]!.dropped).toBe(true);
     const afterTables = tableNames(f.databasePath);
-    expect(afterTables).toEqual(beforeTables.filter((name) => name !== "provider_accounts"));
+    expect(beforeTables).toContain("provider_account_quota");
+    expect(afterTables).toEqual(
+      beforeTables.filter(
+        (name) => name !== "provider_accounts" && name !== "provider_account_quota",
+      ),
+    );
     expect(afterTables).not.toContain("provider_accounts");
     expect(scalar(f.db, "SELECT COUNT(*) AS count FROM users")).toBe(2);
     expect(scalar(f.db, "SELECT COUNT(*) AS count FROM api_keys")).toBe(1);

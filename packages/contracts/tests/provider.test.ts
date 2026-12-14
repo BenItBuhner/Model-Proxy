@@ -17,4 +17,12 @@ describe("provider contracts", () => {
   test("rejects unknown transports", () => {
     expect(ProviderTypeSchema.safeParse("not-a-transport").success).toBe(false);
   });
+
+  test("claude-subscription is a legacy (switchable) transport", () => {
+    expect(LEGACY_PROVIDER_TYPES).toContain("claude-subscription");
+  });
+
+  test.each(["codex-oauth"])("rejects retired transport %s", (type) => {
+    expect(ProviderTypeSchema.safeParse(type).success).toBe(false);
+  });
 });

@@ -27,6 +27,10 @@ export interface ProviderCallContext {
   egressProxyUrl?: string;
   /** Extra headers forwarded to the upstream provider. */
   extraHeaders?: Record<string, string>;
+  /** Inbound client headers (credentials stripped), for passthrough transports. */
+  clientHeaders?: Record<string, string>;
+  /** Observes status and headers of every upstream response (quota tracking). */
+  onUpstreamResponse?: (response: Response) => void;
   /** Buffer streamed tool-call chunks until upstream emits a completed tool call. */
   bufferPartialToolCalls?: boolean;
   /** Re-chunk content deltas into a smooth, paced stream (route opt-in or global env). */
@@ -105,6 +109,8 @@ export interface BaseProvider {
   readonly providerName: string;
   readonly config: ProviderConfig;
   readonly wireProtocol: "openai" | "anthropic" | "responses";
+  /** Receive the client's complete Anthropic request instead of the reduced core fields. */
+  readonly passthroughAnthropic?: boolean;
 
   callOpenAI?(args: OpenAICallArgs, ctx: ProviderCallContext): Promise<Record<string, unknown>>;
   streamOpenAI?(
@@ -173,6 +179,7 @@ export abstract class AbstractProvider implements BaseProvider {
     const response = await upstreamFetch(url, {
       ...init,
       proxy: ctx.egressProxyUrl,
+      onResponse: ctx.onUpstreamResponse,
       timeoutMs,
       signal: ctx.signal,
     });

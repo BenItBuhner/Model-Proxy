@@ -5,6 +5,7 @@
  */
 export const RETIRED_PROVIDERS = new Set([
   "codex",
+  "claude-subscription",
   "codex-oauth",
   "supergrok",
   "prism-astra",

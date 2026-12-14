@@ -81,7 +81,7 @@ The plan template contains `action: null` placeholders and no route suggestions.
 - Replacement providers must already exist, be enabled, and be non-retired. No paid-provider or other automatic substitution is generated.
 - Decisions are strict: duplicate/unknown fields, missing affected models, unknown routes/providers, retired replacement providers, and ineffective decisions for unrelated models are rejected. For repeat-run idempotence, an already satisfied decision is accepted as a no-op; a retire decision for an already absent model is also a no-op.
 
-Retirement covers provider filenames/names and provider `type` values `codex`, `codex-oauth`, `supergrok`, `prism-astra`, `kimi-web`, `deepseek-web`, and `opencode`. A custom provider name with a retired type is retired too. The untyped `deepseek-web` OpenAI-compatible sidecar is retired by provider name; an ordinary official DeepSeek API provider named `deepseek` is preserved.
+Retirement covers provider filenames/names and provider `type` values `codex`, `claude-subscription`, `codex-oauth`, `supergrok`, `prism-astra`, `kimi-web`, `deepseek-web`, and `opencode`. A custom provider name with a retired type is retired too. The untyped `deepseek-web` OpenAI-compatible sidecar is retired by provider name; an ordinary official DeepSeek API provider named `deepseek` is preserved.
 
 ## Secret handling
 
@@ -99,7 +99,7 @@ CODEX_ SUPERGROK_ PRISM_ KIMI_WORKER_ KIMI_WEB_ DEEPSEEK_WEB_ DSWEB_ CHATGPT_ OP
 - `manifest.json` is written last and contains only source/relative paths, byte counts, phase, and file/SQLite counts. Its absence marks an incomplete backup.
 - Config writes use same-directory temporary files, file `fsync`, atomic rename/no-clobber publish, and directory `fsync`. Apply errors trigger a best-effort byte-level rollback from captured originals.
 - `prepare` never drops `provider_accounts`.
-- `finalize` first refuses any primary data config that still has retired provider files/routes/keys, affected models, or unknown surviving provider references. It then creates another fresh backup and drops only the `provider_accounts` table where present in SQLite files under the explicit storage root. Each database transaction checks unrelated user-table names and row counts plus integrity before commit. Absence of the table is an idempotent no-op.
+- `finalize` first refuses any primary data config that still has retired provider files/routes/keys, affected models, or unknown surviving provider references. It then creates another fresh backup and drops only the `provider_accounts` table (and the subscription pool's `provider_account_quota`) where present in SQLite files under the explicit storage root. Each database transaction checks unrelated user-table names and row counts plus integrity before commit. Absence of the table is an idempotent no-op.
 - Finalize prints a redacted manual external-credential cleanup checklist. It never reads or modifies external credential paths.
 
 ## Tests and standalone typecheck

@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { Table, Thead, Tr, Th, Td } from "@/components/ui/table";
-import { ProviderAccountsSection } from "@/components/account/provider-accounts";
 import {
   createUserApiKey,
   deleteUserApiKey,
@@ -319,19 +318,20 @@ function AccountBody(): React.ReactElement {
       </div>
 
       {legacyAccounts && (
-        <div className="space-y-4 border-t border-ink-500 pt-6">
-          <div>
-            <h2 className="font-mono text-[12px] uppercase tracking-[0.2em] text-bone-900">
-              Provider accounts
-            </h2>
-            <p className="mt-1 max-w-[72ch] text-sm text-bone-500">
-              Attach personal or shared subscription accounts (ChatGPT/Codex, SuperGrok) and
-              provider tokens. Tokens refresh automatically and rotate through the normal fallback
-              router.
+        <Panel title="subscriptions">
+          <PanelBody className="flex flex-wrap items-center justify-between gap-4">
+            <p className="max-w-[72ch] text-sm text-bone-500">
+              Attach your own ChatGPT, Claude and SuperGrok subscriptions, see their 5-hour and
+              weekly usage, and let the proxy balance between them.
             </p>
-          </div>
-          <ProviderAccountsSection />
-        </div>
+            <Link
+              href="/subscriptions"
+              className="font-mono text-[11px] uppercase tracking-[0.14em] text-phosphor-500 hover:underline"
+            >
+              open subscriptions →
+            </Link>
+          </PanelBody>
+        </Panel>
       )}
     </div>
   );

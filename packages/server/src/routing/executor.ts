@@ -36,6 +36,15 @@ import {
   RouteExecutionError,
 } from "../providers/errors.ts";
 import { providerRegistry } from "../providers/registry.ts";
+import {
+  bindSession,
+  observeResponseHeaders,
+  observeUpstreamError,
+  poolFamilyOf,
+  recordAccountSuccess,
+} from "../accounts/pool.ts";
+import type { PoolFamily } from "../accounts/quota.ts";
+import { getAccount, parseAccountRef } from "../storage/account-store.ts";
 import { isObject } from "../shared/utils.ts";
 import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/routing.ts";
@@ -59,6 +68,7 @@ function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): Pr
   };
   if (route.egressProxyUrl !== undefined) ctx.egressProxyUrl = route.egressProxyUrl;
   if (route.extraHeaders !== undefined) ctx.extraHeaders = route.extraHeaders;
+  if (route.clientHeaders !== undefined) ctx.clientHeaders = route.clientHeaders;
   if (route.bufferPartialToolCalls !== undefined) {
     ctx.bufferPartialToolCalls = route.bufferPartialToolCalls;
   }
@@ -133,6 +143,17 @@ function anthropicArgsFromRequest(
     tool_choice: request["tool_choice"],
     thinking: request["thinking"],
   };
+}
+
+function anthropicArgsFor(
+  provider: BaseProvider,
+  request: Record<string, unknown>,
+  model: string,
+): AnthropicCallArgs {
+  if (provider.passthroughAnthropic === true) {
+    return { ...anthropicArgsFromRequest(request, model), ...request, model } as AnthropicCallArgs;
+  }
+  return anthropicArgsFromRequest(request, model);
 }
 
 function convertRequest(
@@ -641,6 +662,87 @@ function throwBadResponse(
   );
 }
 
+// -- Subscription pool accounts -------------------------------------------------
+
+interface PoolAttempt {
+  accountId: string;
+  /** Undefined for non-pool legacy accounts: refresh-and-retry only. */
+  family: PoolFamily | undefined;
+  lastHeaders: Headers | undefined;
+}
+
+/**
+ * Swap an `account:<id>` reference for its live access token right before the
+ * upstream call, and observe every response so the pool learns the account's
+ * usage windows. Ordinary API keys pass through untouched.
+ */
+async function preparePoolContext(
+  provider: BaseProvider,
+  ctx: ProviderCallContext,
+  options: { forceRefresh?: boolean } = {},
+): Promise<{ ctx: ProviderCallContext; pool: PoolAttempt | undefined }> {
+  const ref = ctx.accountRef ?? ctx.apiKey;
+  if (!isAccountCredential(ref)) return { ctx, pool: undefined };
+  const accountId = parseAccountRef(ref)!;
+  // Non-pool legacy accounts (e.g. SuperGrok) still get refresh-and-retry,
+  // but no quota bookkeeping.
+  const family = poolFamilyOf(provider.config.type, provider.providerName);
+  const resolved =
+    options.forceRefresh === true
+      ? await forceRefreshAccountContext(ctx)
+      : await resolveAccountContext(ctx);
+  if (resolved === undefined) throw new Error("account is not refreshable");
+  const pool: PoolAttempt = { accountId, family, lastHeaders: undefined };
+  resolved.onUpstreamResponse = (response) => {
+    pool.lastHeaders = response.headers;
+    if (family !== undefined && response.status < 400) {
+      observeResponseHeaders(accountId, family, response.headers);
+    }
+  };
+  return { ctx: resolved, pool };
+}
+
+function poolSucceeded(pool: PoolAttempt | undefined, route: ResolvedRoute): void {
+  if (pool === undefined) return;
+  recordAccountSuccess(pool.accountId);
+  bindSession(route.sessionKey, pool.accountId);
+}
+
+function poolFailed(pool: PoolAttempt | undefined, route: ResolvedRoute, error: unknown): void {
+  if (pool?.family === undefined || !(error instanceof ProviderAPIError)) return;
+  observeUpstreamError(
+    pool.accountId,
+    pool.family,
+    error.status,
+    pool.lastHeaders,
+    error.body,
+    route.model,
+  );
+}
+
+/** Refresh an OAuth account after a 401; undefined when it cannot be refreshed. */
+async function refreshedPoolContext(
+  provider: BaseProvider,
+  ctx: ProviderCallContext,
+): Promise<{ ctx: ProviderCallContext; pool: PoolAttempt | undefined } | undefined> {
+  const id = parseAccountRef(ctx.accountRef ?? ctx.apiKey);
+  const account = id !== undefined ? getAccount(id) : undefined;
+  if (account?.kind !== "oauth" || account.refreshToken === undefined) return undefined;
+  try {
+    return await preparePoolContext(provider, ctx, { forceRefresh: true });
+  } catch (error) {
+    log.warn("subscription account refresh after 401 failed", {
+      accountId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+}
+
+function isAuthFailure(error: unknown): boolean {
+  return error instanceof ProviderAPIError && error.status === 401;
+}
+
 async function callProvider(
   provider: BaseProvider,
   protocol: "openai" | "anthropic" | "responses",
@@ -652,20 +754,27 @@ async function callProvider(
   if (route.nonstreamTimeoutSeconds !== undefined) {
     baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
   }
-  const ctx = await resolveAccountContext(baseContext);
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
   try {
-    return await callProviderWithContext(provider, protocol, request, route, ctx);
+    const result = await callProviderWithContext(provider, protocol, request, route, ctx);
+    poolSucceeded(pool, route);
+    return result;
   } catch (error) {
-    if (
-      error instanceof ProviderAPIError &&
-      error.status === 401 &&
-      isAccountCredential(ctx.accountRef ?? "")
-    ) {
-      const refreshed = await forceRefreshAccountContext(ctx);
-      if (refreshed !== undefined) {
-        return callProviderWithContext(provider, protocol, request, route, refreshed);
+    if (pool === undefined) throw error;
+    const refreshed = isAuthFailure(error) ? await refreshedPoolContext(provider, ctx) : undefined;
+    if (refreshed !== undefined) {
+      // An expired or revoked access token: refreshed once, retry once.
+      ({ ctx, pool } = refreshed);
+      try {
+        const result = await callProviderWithContext(provider, protocol, request, route, ctx);
+        poolSucceeded(pool, route);
+        return result;
+      } catch (retryError) {
+        poolFailed(pool, route, retryError);
+        throw retryError;
       }
     }
+    poolFailed(pool, route, error);
     throw error;
   }
 }
@@ -681,7 +790,7 @@ async function callProviderWithContext(
     if (provider.callAnthropic === undefined) {
       throw new Error(`Provider '${provider.providerName}' does not support Anthropic protocol`);
     }
-    return await provider.callAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
+    return await provider.callAnthropic(anthropicArgsFor(provider, request, route.model), ctx);
   }
   if (protocol === "responses") {
     if (provider.callResponses === undefined) {
@@ -706,27 +815,40 @@ async function* streamProvider(
   signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void, unknown> {
   const baseContext = buildContext(route, signal);
-  const ctx = await resolveAccountContext(baseContext);
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
+  if (pool === undefined) {
+    yield* streamProviderWithContext(provider, protocol, request, route, ctx);
+    return;
+  }
   let emitted = false;
-  try {
-    for await (const chunk of streamProviderWithContext(provider, protocol, request, route, ctx)) {
-      emitted = true;
-      yield chunk;
-    }
-  } catch (error) {
-    if (
-      !emitted &&
-      error instanceof ProviderAPIError &&
-      error.status === 401 &&
-      isAccountCredential(ctx.accountRef ?? "")
-    ) {
-      const refreshed = await forceRefreshAccountContext(ctx);
-      if (refreshed !== undefined) {
-        yield* streamProviderWithContext(provider, protocol, request, route, refreshed);
-        return;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      for await (const chunk of streamProviderWithContext(
+        provider,
+        protocol,
+        request,
+        route,
+        ctx,
+      )) {
+        if (!emitted) {
+          emitted = true;
+          poolSucceeded(pool, route);
+        }
+        yield chunk;
       }
+      return;
+    } catch (error) {
+      const refreshed =
+        !emitted && attempt === 0 && isAuthFailure(error)
+          ? await refreshedPoolContext(provider, ctx)
+          : undefined;
+      if (refreshed !== undefined) {
+        ({ ctx, pool } = refreshed);
+        continue;
+      }
+      poolFailed(pool, route, error);
+      throw error;
     }
-    throw error;
   }
 }
 
@@ -741,7 +863,7 @@ async function* streamProviderWithContext(
     if (provider.streamAnthropic === undefined) {
       throw new Error(`Provider '${provider.providerName}' does not support Anthropic streaming`);
     }
-    yield* provider.streamAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
+    yield* provider.streamAnthropic(anthropicArgsFor(provider, request, route.model), ctx);
     return;
   }
   if (protocol === "responses") {

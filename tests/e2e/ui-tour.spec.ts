@@ -7,6 +7,7 @@ const ADMIN_KEY = "e2e-admin-key";
 const PAGES = [
   { label: "Account", path: "/account" },
   { label: "Usage", path: "/usage" },
+  { label: "Subscriptions", path: "/subscriptions" },
   { label: "Models", path: "/models" },
   { label: "Providers", path: "/providers" },
   { label: "Config", path: "/config" },

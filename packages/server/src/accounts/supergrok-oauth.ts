@@ -20,7 +20,6 @@ export interface SuperGrokDeviceFlow {
   verificationUrl: string;
   intervalMs: number;
   ownerUserId: string | undefined;
-  shared: boolean;
   expiresAt: string;
 }
 
@@ -45,7 +44,6 @@ function clientId(): string {
 export async function beginSuperGrokDeviceFlow(
   input: {
     ownerUserId?: string;
-    shared?: boolean;
   } = {},
 ): Promise<SuperGrokDeviceFlow> {
   const response = await formRequest(`${issuer()}/oauth2/device/code`, {
@@ -72,7 +70,6 @@ export async function beginSuperGrokDeviceFlow(
     verificationUrl,
     intervalMs: interval * 1_000,
     ownerUserId: input.ownerUserId,
-    shared: input.shared === true,
     expiresAt: new Date(Date.now() + expiresIn * 1_000).toISOString(),
   };
 }
@@ -96,7 +93,6 @@ export async function pollSuperGrokDeviceFlow(
     if (response.ok) {
       return createSuperGrokAccount(parseTokenResponse(text), {
         ownerUserId: flow.ownerUserId,
-        shared: flow.shared,
       });
     }
     let code = "";
@@ -138,7 +134,7 @@ export async function refreshSuperGrokAccount(account: ProviderAccount): Promise
 
 function createSuperGrokAccount(
   tokens: SuperGrokTokenResponse,
-  input: { ownerUserId?: string; shared?: boolean },
+  input: { ownerUserId?: string },
 ): ProviderAccount {
   const claims =
     (tokens.id_token !== undefined ? parseJwtClaims(tokens.id_token) : undefined) ??
@@ -154,7 +150,6 @@ function createSuperGrokAccount(
     idToken: tokens.id_token,
     expiresAt: tokenUpdate(tokens).expiresAt,
     ownerUserId: input.ownerUserId,
-    shared: input.shared,
     metadata: { source: "oauth-device", issuer: issuer() },
   });
 }

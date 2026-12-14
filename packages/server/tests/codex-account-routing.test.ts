@@ -126,7 +126,6 @@ describe("Codex subscription account routing", () => {
       label: "seat one",
       accessToken: "expired-seat",
       accountId: "acct_one",
-      shared: true,
     });
     createAccount({
       provider: "codex",
@@ -134,7 +133,6 @@ describe("Codex subscription account routing", () => {
       label: "seat two",
       accessToken: "working-seat",
       accountId: "acct_two",
-      shared: true,
     });
 
     const response = await createApp().request("/v1/responses", {
@@ -210,7 +208,6 @@ describe("Codex subscription account routing", () => {
       kind: "token",
       label: "seat",
       accessToken: "t",
-      shared: true,
     });
 
     process.env.MODEL_PROXY_LEGACY_PROVIDERS = "off";

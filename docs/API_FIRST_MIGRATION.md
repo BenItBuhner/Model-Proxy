@@ -6,7 +6,7 @@ This guide is for operators who want to move a deployment to official APIs only.
 
 ## Product boundary
 
-Retired provider names/types and sample configurations are `codex`, `codex-oauth`, `supergrok`, `prism-astra`, `kimi-web`, `deepseek-web`, and `opencode`. This covers:
+Retired provider names/types and sample configurations are `codex`, `claude-subscription`, `codex-oauth`, `supergrok`, `prism-astra`, `kimi-web`, `deepseek-web`, and `opencode`. This covers:
 
 - ChatGPT/Codex OAuth and local auth import;
 - SuperGrok OAuth;

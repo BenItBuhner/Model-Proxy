@@ -481,33 +481,6 @@ export async function deleteUserApiKey(id: string): Promise<void> {
 }
 
 // -------- Provider subscription accounts --------
-export interface ProviderAccountRecord {
-  id: string;
-  provider: string;
-  kind: "oauth" | "token";
-  label: string;
-  email?: string;
-  account_id?: string;
-  plan?: string;
-  owner_user_id?: string;
-  shared: boolean;
-  status: "active" | "error" | "disabled";
-  last_error?: string;
-  last_used_at?: string;
-  last_refreshed_at?: string;
-  expires_at?: string;
-  created_at: string;
-  can_manage: boolean;
-  can_use: boolean;
-}
-
-export interface DeviceFlowRecord {
-  id: string;
-  user_code: string;
-  verification_url: string;
-  interval_ms: number;
-  expires_at: string;
-}
 
 /** False when the server runs with MODEL_PROXY_LEGACY_PROVIDERS=off (routes not mounted). */
 export async function legacyAccountsAvailable(): Promise<boolean> {
@@ -517,85 +490,6 @@ export async function legacyAccountsAvailable(): Promise<boolean> {
   } catch (reason) {
     return !(reason instanceof ApiException && reason.status === 404);
   }
-}
-
-export function listProviderAccounts(): Promise<{ accounts: ProviderAccountRecord[] }> {
-  return apiFetch("/v1/accounts");
-}
-
-export function startCodexOAuth(shared: boolean): Promise<{
-  flow: { id: string; authorize_url: string; expires_at: string; callback_uri: string };
-}> {
-  return apiFetch("/v1/accounts/codex/oauth/start", {
-    method: "POST",
-    body: { shared },
-  });
-}
-
-export function completeCodexOAuth(callbackUrl: string): Promise<{
-  account: ProviderAccountRecord;
-}> {
-  return apiFetch("/v1/accounts/codex/oauth/complete", {
-    method: "POST",
-    body: { callback_url: callbackUrl },
-  });
-}
-
-export function startAccountDeviceFlow(
-  provider: "codex" | "supergrok",
-  shared: boolean,
-): Promise<{ flow: DeviceFlowRecord }> {
-  return apiFetch(`/v1/accounts/${provider}/device/start`, {
-    method: "POST",
-    body: { shared },
-  });
-}
-
-export function pollAccountDeviceFlow(
-  provider: "codex" | "supergrok",
-  flowId: string,
-): Promise<{ account: ProviderAccountRecord }> {
-  return apiFetch(`/v1/accounts/${provider}/device/${encodeURIComponent(flowId)}/poll`, {
-    method: "POST",
-  });
-}
-
-export function importLocalCodexAccount(): Promise<{ account: ProviderAccountRecord }> {
-  return apiFetch("/v1/accounts/codex/import-local", { method: "POST" });
-}
-
-export function attachProviderToken(input: {
-  provider: string;
-  label?: string;
-  email?: string;
-  access_token: string;
-  shared: boolean;
-}): Promise<{ account: ProviderAccountRecord }> {
-  return apiFetch("/v1/accounts/token", { method: "POST", body: input });
-}
-
-export function updateProviderAccount(
-  accountId: string,
-  patch: { label?: string; shared?: boolean; status?: string },
-): Promise<{ account: ProviderAccountRecord }> {
-  return apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}`, {
-    method: "PATCH",
-    body: patch,
-  });
-}
-
-export function refreshProviderAccount(
-  accountId: string,
-): Promise<{ account: ProviderAccountRecord }> {
-  return apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}/refresh`, {
-    method: "POST",
-  });
-}
-
-export async function removeProviderAccount(accountId: string): Promise<void> {
-  await apiFetch(`/v1/accounts/${encodeURIComponent(accountId)}`, {
-    method: "DELETE",
-  });
 }
 
 // -------- Proxies --------
@@ -654,4 +548,156 @@ export async function discoverProxies(options: {
   source_limit?: number;
 }): Promise<{ job: ProxyDiscoveryJob }> {
   return apiFetch("/v1/admin/proxies/discover", { method: "POST", body: options });
+}
+
+// -- Subscription pool -------------------------------------------------------
+
+export interface PoolWindow {
+  id: string;
+  used_percent: number;
+  resets_at: string | null;
+  window_minutes: number | null;
+}
+
+export interface PoolAccount {
+  id: string;
+  provider: string;
+  family: "codex" | "claude" | null;
+  kind: "oauth" | "token";
+  label: string;
+  email?: string;
+  plan?: string;
+  status: "active" | "error" | "disabled";
+  priority: number;
+  plan_weight: number;
+  plan_weight_override: number | null;
+  last_error?: string;
+  last_used_at?: string;
+  expires_at?: string;
+  created_at: string;
+  usage: {
+    observed_at: string;
+    source: "headers" | "poll";
+    limit_reached: boolean;
+    windows: PoolWindow[];
+  } | null;
+  unavailable: { reason: string; until: string | null } | null;
+  bound_sessions: number;
+  can_manage: boolean;
+  can_use: boolean;
+}
+
+export interface PoolStatus {
+  credential_encryption: string;
+  families: { codex: string | null; claude: string | null };
+}
+
+export async function listPoolAccounts(): Promise<{ accounts: PoolAccount[] }> {
+  return apiFetch("/v1/accounts");
+}
+
+export async function getPoolStatus(): Promise<PoolStatus> {
+  return apiFetch("/v1/accounts/status");
+}
+
+export async function addClaudeSetupToken(body: {
+  access_token: string;
+  label?: string;
+  plan_weight?: number;
+}): Promise<{ account: PoolAccount }> {
+  return apiFetch("/v1/accounts/claude/token", { method: "POST", body });
+}
+
+export async function patchPoolAccount(
+  id: string,
+  body: {
+    label?: string;
+    status?: "active" | "disabled";
+    priority?: number;
+    plan_weight?: number | null;
+  },
+): Promise<{ account: PoolAccount }> {
+  return apiFetch(`/v1/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });
+}
+
+export async function deletePoolAccount(id: string): Promise<void> {
+  await apiFetch(`/v1/accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function poolAccountAction(
+  id: string,
+  action: "refresh" | "usage" | "reset-cooldown",
+): Promise<{ account: PoolAccount }> {
+  return apiFetch(`/v1/accounts/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+}
+
+export async function startCodexDeviceLogin(): Promise<{
+  flow: {
+    id: string;
+    user_code: string;
+    verification_url: string;
+    interval_ms: number;
+    expires_at: string;
+  };
+}> {
+  return apiFetch("/v1/accounts/codex/device/start", { method: "POST" });
+}
+
+export async function pollCodexDeviceLogin(
+  flowId: string,
+  signal?: AbortSignal,
+): Promise<{ account: PoolAccount }> {
+  return apiFetch(`/v1/accounts/codex/device/${encodeURIComponent(flowId)}/poll`, {
+    method: "POST",
+    ...(signal !== undefined ? { signal } : {}),
+  });
+}
+
+export async function startCodexBrowserLogin(): Promise<{
+  flow: { id: string; authorize_url: string; expires_at: string; callback_uri: string };
+}> {
+  return apiFetch("/v1/accounts/codex/oauth/start", { method: "POST" });
+}
+
+export async function completeCodexBrowserLogin(
+  callbackUrl: string,
+): Promise<{ account: PoolAccount }> {
+  return apiFetch("/v1/accounts/codex/oauth/complete", {
+    method: "POST",
+    body: { callback_url: callbackUrl },
+  });
+}
+
+export async function importLocalCodexLogin(): Promise<{ account: PoolAccount }> {
+  return apiFetch("/v1/accounts/codex/import-local", { method: "POST" });
+}
+
+export async function startSuperGrokDeviceLogin(): Promise<{
+  flow: {
+    id: string;
+    user_code: string;
+    verification_url: string;
+    interval_ms: number;
+    expires_at: string;
+  };
+}> {
+  return apiFetch("/v1/accounts/supergrok/device/start", { method: "POST" });
+}
+
+export async function pollSuperGrokDeviceLogin(
+  flowId: string,
+  signal?: AbortSignal,
+): Promise<{ account: PoolAccount }> {
+  return apiFetch(`/v1/accounts/supergrok/device/${encodeURIComponent(flowId)}/poll`, {
+    method: "POST",
+    ...(signal !== undefined ? { signal } : {}),
+  });
+}
+
+export async function attachProviderToken(body: {
+  provider: string;
+  access_token: string;
+  label?: string;
+}): Promise<{ account: PoolAccount }> {
+  return apiFetch("/v1/accounts/token", { method: "POST", body });
 }

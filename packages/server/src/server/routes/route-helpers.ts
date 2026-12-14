@@ -41,6 +41,37 @@ export function buildUpstreamExtraHeaders(c: Context): Record<string, string> {
   return headers;
 }
 
+/** Never captured: credentials and hop-by-hop transport headers. */
+const UNCAPTURED_CLIENT_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "cookie",
+  "host",
+  "content-length",
+  "connection",
+  "transfer-encoding",
+  "accept-encoding",
+  "upgrade",
+  "keep-alive",
+]);
+
+/**
+ * The inbound client's headers with credentials stripped. Only pooled
+ * subscription transports read these (to pass a native client's own headers
+ * through); ordinary providers keep using buildUpstreamExtraHeaders.
+ */
+export function captureClientHeaders(c: Context): Record<string, string> {
+  const headers: Record<string, string> = {};
+  c.req.raw.headers.forEach((value, rawName) => {
+    const name = rawName.toLowerCase();
+    if (UNCAPTURED_CLIENT_HEADERS.has(name) || name.startsWith("cf-") || value.length > 4096)
+      return;
+    headers[name] = value;
+  });
+  return headers;
+}
+
 export function shouldPersistCompletion(modelOverride: boolean | undefined): boolean {
   if (modelOverride !== undefined) return modelOverride;
   return envFlag("PERSIST_COMPLETIONS") === true;

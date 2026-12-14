@@ -29,6 +29,7 @@ type ResolvedTheme = Exclude<ThemePreference, "system">;
 const NAV: NavItem[] = [
   { label: "Account", href: "/account", audience: "all" },
   { label: "Usage", href: "/usage", audience: "all" },
+  { label: "Subscriptions", href: "/subscriptions", audience: "all" },
   { label: "Models", href: "/models", audience: "admin" },
   { label: "Providers", href: "/providers", audience: "admin" },
   { label: "Config", href: "/config", audience: "admin" },

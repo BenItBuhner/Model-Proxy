@@ -7,6 +7,7 @@ import {
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { BaseProvider } from "./base.ts";
 import { AnthropicProvider } from "./anthropic-provider.ts";
+import { ClaudeSubscriptionProvider } from "./claude-subscription-provider.ts";
 import { CodexProvider } from "./codex-provider.ts";
 import { GeminiOpenAIProvider } from "./gemini-provider.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
@@ -33,6 +34,7 @@ const typeFactories: Record<ProviderType, (name: string) => BaseProvider> = {
   supergrok: (name) => new SuperGrokProvider(name),
   "prism-astra": (name) => new PrismAstraProvider(name),
   "kimi-web": (name) => new KimiWebProvider(name),
+  "claude-subscription": (name) => new ClaudeSubscriptionProvider(name),
 };
 
 /** Well-known names keep their specialty adapters when `type` is omitted. */
@@ -44,6 +46,7 @@ const inferredTypeByName: Record<string, ProviderType> = {
   supergrok: "supergrok",
   "prism-astra": "prism-astra",
   "kimi-web": "kimi-web",
+  "claude-subscription": "claude-subscription",
 };
 
 function resolveType(providerName: string, config: ProviderConfig): ProviderType {
