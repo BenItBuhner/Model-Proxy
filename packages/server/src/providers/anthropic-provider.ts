@@ -14,6 +14,24 @@ const log = createLogger("provider.anthropic");
 /** Only meaningful with subscription (OAuth) credentials; never sent with an API key. */
 const OAUTH_BETA = "oauth-2025-04-20";
 
+/**
+ * Re-frame an SSE body into whole events (`event:` and `data:` lines kept
+ * together). Clients such as the Anthropic SDK in Claude Code key on the
+ * event name, so splitting an event into one block per line breaks them.
+ */
+export async function* sseFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  let lines: string[] = [];
+  for await (const line of readSSELines(body)) {
+    if (line.length > 0) {
+      lines.push(line);
+      continue;
+    }
+    if (lines.length > 0) yield `${lines.join("\n")}\n\n`;
+    lines = [];
+  }
+  if (lines.length > 0) yield `${lines.join("\n")}\n\n`;
+}
+
 export class AnthropicProvider extends AbstractProvider {
   /**
    * The upstream is Anthropic itself, so the client's request passes through
@@ -114,10 +132,7 @@ export class AnthropicProvider extends AbstractProvider {
         });
       }
 
-      for await (const line of readSSELines(response.body)) {
-        if (line.length === 0) continue;
-        yield `${line}\n\n`;
-      }
+      yield* sseFrames(response.body);
     } finally {
       ctx.signal?.removeEventListener("abort", onCallerAbort);
       connController.abort();

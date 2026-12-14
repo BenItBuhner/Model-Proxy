@@ -476,6 +476,69 @@ describe("Claude Code compatibility", () => {
   });
 });
 
+describe("Anthropic streaming framing", () => {
+  test("each streamed event keeps its event: and data: lines together", async () => {
+    serve(
+      () =>
+        new Response(
+          [
+            "event: message_start",
+            'data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"x","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}',
+            "",
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+            "",
+            "event: content_block_delta",
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}',
+            "",
+            "event: message_stop",
+            'data: {"type":"message_stop"}',
+            "",
+            "",
+          ].join("\n"),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    writeFileSync(
+      join(root, "providers", "anthropic.json"),
+      JSON.stringify({
+        name: "anthropic",
+        type: "anthropic",
+        api_keys: { env_var_patterns: [], default_value: "sk-ant-api-test" },
+        endpoints: {
+          base_url: `http://127.0.0.1:${upstream!.port}/v1`,
+          completions: "/messages",
+          streaming: "/messages",
+          compatible_format: "anthropic",
+        },
+        authentication: { type: "api_key", header_name: "x-api-key", header_format: "{api_key}" },
+        request_config: { timeout_seconds: 5, max_retries: 0, retry_on_status: [] },
+        rate_limiting: { enabled: false, cooldown_seconds: 1 },
+        model_discovery: false,
+      }),
+    );
+    model("claude", {
+      provider: "anthropic",
+      model: "claude-sonnet-5-5",
+      wire_protocol: "anthropic",
+    });
+    const res = await post("/v1/messages", {
+      model: "claude",
+      max_tokens: 16,
+      stream: true,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    const text = await res.text();
+    const blocks = text.split("\n\n").filter((b) => b.trim().length > 0 && !b.startsWith(":"));
+    expect(blocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of blocks) {
+      const lines = block.split("\n").filter((l) => !l.startsWith(":"));
+      expect(lines[0]).toStartWith("event: ");
+      expect(lines[1]).toStartWith("data: ");
+    }
+  });
+});
+
 describe("translation of client-specific items", () => {
   test("Codex reasoning text rides along as reasoning_content; ciphertext is dropped", () => {
     const chat = responsesRequestToChat({

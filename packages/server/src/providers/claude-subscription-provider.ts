@@ -1,8 +1,7 @@
 import { createLogger } from "../observability/logger.ts";
-import { AnthropicProvider } from "./anthropic-provider.ts";
+import { AnthropicProvider, sseFrames } from "./anthropic-provider.ts";
 import type { AnthropicCallArgs, ProviderCallContext } from "./base.ts";
 import { ProviderAPIError } from "./errors.ts";
-import { readSSELines } from "./openai-provider.ts";
 import { upstreamFetch } from "./upstream-fetch.ts";
 
 const log = createLogger("provider.claude-subscription");
@@ -117,10 +116,7 @@ export class ClaudeSubscriptionProvider extends AnthropicProvider {
           provider: this.providerName,
         });
       }
-      for await (const line of readSSELines(response.body)) {
-        if (line.length === 0) continue;
-        yield `${line}\n\n`;
-      }
+      yield* sseFrames(response.body);
     } catch (error) {
       log.debug("subscription stream failed", { error: String(error) });
       throw error;
