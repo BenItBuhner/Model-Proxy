@@ -139,7 +139,7 @@ function LoginForm(): React.ReactElement {
         <FormError message={error} />
         {unverified ? (
           <Button type="button" variant="outline" size="sm" onClick={() => void resend()}>
-            send a new confirmation link
+            Send a new confirmation link
           </Button>
         ) : null}
         {note !== undefined ? <FormNote>{note}</FormNote> : null}
@@ -149,7 +149,7 @@ function LoginForm(): React.ReactElement {
           className="w-full"
           disabled={submitting || email.trim().length === 0 || password.length === 0}
         >
-          {submitting ? "signing in…" : "sign in"}
+          {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
     </AuthCard>

@@ -79,7 +79,7 @@ function ClerkFlow({
         <div className="space-y-4">
           <NewKeyReveal apiKey={newKey} />
           <Button size="lg" className="w-full" onClick={() => router.replace("/")}>
-            continue
+            Continue
           </Button>
         </div>
       </AuthCard>
@@ -100,7 +100,7 @@ function ClerkFlow({
               });
             }}
           >
-            use a different account
+            Use a different account
           </Button>
         </div>
       </AuthCard>
@@ -108,7 +108,7 @@ function ClerkFlow({
   }
   if (!isLoaded || isSignedIn) {
     return (
-      <div className="grid min-h-screen place-items-center text-sm text-bone-500">signing in…</div>
+      <div className="grid min-h-screen place-items-center text-sm text-bone-500">Signing in…</div>
     );
   }
   return (

@@ -262,7 +262,7 @@ function ModelsBody(): React.ReactElement {
         actions={
           <>
             <Button variant="outline" onClick={reload}>
-              refresh
+              Refresh
             </Button>
             <Button onClick={beginCreate}>+ new model</Button>
           </>
@@ -270,14 +270,14 @@ function ModelsBody(): React.ReactElement {
       />
 
       {error !== undefined ? (
-        <div className="mb-6 flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Panel title={`models (${models.length})`} accent>
+        <Panel title={`Models (${models.length})`} accent>
           <Table>
             <Thead>
               <Tr>
@@ -291,7 +291,7 @@ function ModelsBody(): React.ReactElement {
               {loading ? (
                 <EmptyRow colSpan={2}>…loading</EmptyRow>
               ) : models.length === 0 ? (
-                <EmptyRow colSpan={2}>no models configured</EmptyRow>
+                <EmptyRow colSpan={2}>No models configured</EmptyRow>
               ) : (
                 models.map((m) => (
                   <Tr
@@ -299,7 +299,7 @@ function ModelsBody(): React.ReactElement {
                     onClick={() => void openModel(m.logical_name)}
                     className={
                       m.logical_name === active
-                        ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
+                        ? "bg-ink-700/60 shadow-[inset_2px_0_0_0_rgb(var(--color-bone-900))]"
                         : undefined
                     }
                   >
@@ -311,7 +311,7 @@ function ModelsBody(): React.ReactElement {
                           event.stopPropagation();
                           void openModel(m.logical_name);
                         }}
-                        className="text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                        className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
                       >
                         {m.logical_name}
                       </button>
@@ -328,21 +328,19 @@ function ModelsBody(): React.ReactElement {
 
         {activeDraft !== undefined ? (
           <Panel
-            title={creatingNew ? "new model" : `editing · ${active ?? ""}`}
+            title={creatingNew ? "New model" : `Editing ${active ?? ""}`}
             accent
             toolbar={
               <>
                 {status !== undefined ? (
-                  <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                    {status}
-                  </span>
+                  <span className="text-xs text-bone-300">{status}</span>
                 ) : null}
                 <Button variant="outline" onClick={persist}>
-                  save
+                  Save
                 </Button>
                 {!creatingNew ? (
                   <Button variant="danger" onClick={remove}>
-                    delete
+                    Delete
                   </Button>
                 ) : null}
               </>
@@ -352,9 +350,7 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Tool-call enforcement
-                    </div>
+                    <div className="text-xs text-bone-900">Tool-call enforcement</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[56ch]">
                       Validates that the model either emits a real tool call or the termination
                       flag. Fixes empty/whitespace responses and strips the flag before returning.
@@ -364,14 +360,14 @@ function ModelsBody(): React.ReactElement {
                   <Switch
                     checked={enforceConfig?.enabled === true}
                     onChange={toggleEnforce}
-                    label={enforceConfig?.enabled === true ? "on" : "off"}
+                    label={enforceConfig?.enabled === true ? "On" : "Off"}
                   />
                 </div>
                 {enforceConfig?.enabled === true ? (
-                  <div className="grid gap-2 text-[11px] font-mono text-bone-500">
+                  <div className="grid gap-2 text-xs text-bone-500">
                     <KV
                       tone
-                      label="termination"
+                      label="Termination"
                       value={enforceConfig.termination_flag ?? "(env)"}
                     />
                     <KV
@@ -391,9 +387,7 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Partial tool-call buffering
-                    </div>
+                    <div className="text-xs text-bone-900">Partial tool-call buffering</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
                       Buffers streamed tool-call deltas until the provider emits a completed tool
                       call. Keep this off for normal models and enable only for strict-client
@@ -403,7 +397,7 @@ function ModelsBody(): React.ReactElement {
                   <Switch
                     checked={bufferPartialToolCalls}
                     onChange={togglePartialToolCallBuffering}
-                    label={bufferPartialToolCalls ? "on" : "off"}
+                    label={bufferPartialToolCalls ? "On" : "Off"}
                   />
                 </div>
               </div>
@@ -411,9 +405,7 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Hedged routing
-                    </div>
+                    <div className="text-xs text-bone-900">Hedged routing</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
                       Races a biased random spread of provider/key/proxy attempts and keeps the
                       first usable response. Earlier model routes are preferred, while secondary
@@ -423,7 +415,7 @@ function ModelsBody(): React.ReactElement {
                   <Switch
                     checked={hedgedConfig?.enabled === true}
                     onChange={toggleHedged}
-                    label={hedgedConfig?.enabled === true ? "on" : "off"}
+                    label={hedgedConfig?.enabled === true ? "On" : "Off"}
                   />
                 </div>
                 {hedgedConfig?.enabled === true ? (
@@ -472,16 +464,14 @@ function ModelsBody(): React.ReactElement {
                       onChange={(value) => patchHedged({ primary_bias: value })}
                     />
                     <div className="flex items-center justify-between gap-3 bg-ink-600 px-3 py-2 md:col-span-2">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-                        include_fallback_model_routings
-                      </span>
+                      <span className="text-xs text-bone-300">include_fallback_model_routings</span>
                       <Switch
                         checked={hedgedConfig.include_fallback_model_routings !== false}
                         onChange={(value) =>
                           patchHedged({ include_fallback_model_routings: value })
                         }
                         label={
-                          hedgedConfig.include_fallback_model_routings !== false ? "yes" : "no"
+                          hedgedConfig.include_fallback_model_routings !== false ? "Yes" : "No"
                         }
                       />
                     </div>
@@ -490,7 +480,7 @@ function ModelsBody(): React.ReactElement {
               </div>
 
               <div>
-                <Label htmlFor="model-json" hint="direct JSON · validated on save">
+                <Label htmlFor="model-json" hint="Direct JSON · validated on save">
                   Model JSON
                 </Label>
                 <Textarea
@@ -503,11 +493,11 @@ function ModelsBody(): React.ReactElement {
             </div>
           </Panel>
         ) : (
-          <Panel title="editor" accent>
-            <div className="flex h-[420px] items-center justify-center p-8 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
-              select a model to edit
+          <Panel title="Editor" accent>
+            <div className="flex h-[420px] items-center justify-center p-8 text-center text-xs text-bone-300">
+              Select a model to edit
               <br />
-              or create a new one
+              Or create a new one
             </div>
           </Panel>
         )}
@@ -593,7 +583,7 @@ function KV({
 }): React.ReactElement {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-ink-500 py-1.5 last:border-b-0">
-      <span className="text-bone-300 uppercase tracking-[0.16em] text-[10px]">{label}</span>
+      <span className="text-bone-300 text-xs">{label}</span>
       <span className={tone ? "text-bone-700" : "text-bone-900"}>{value}</span>
     </div>
   );

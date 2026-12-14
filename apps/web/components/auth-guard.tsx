@@ -36,9 +36,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }): React.Re
   if (state === "checking") {
     return (
       <div className="flex h-screen items-center justify-center">
-        <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-bone-500 animate-slow-pulse">
-          [verifying session]
-        </div>
+        <div className="text-xs text-bone-500 animate-slow-pulse">[verifying session]</div>
       </div>
     );
   }

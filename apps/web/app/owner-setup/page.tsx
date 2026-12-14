@@ -68,7 +68,7 @@ function SetupForm(): React.ReactElement {
       <AuthCard title="You're the owner" intro="Your account is ready and you are signed in.">
         <NewKeyReveal apiKey={created} />
         <Button size="lg" className="w-full" onClick={() => router.replace("/")}>
-          open the dashboard
+          Open the dashboard
         </Button>
       </AuthCard>
     );
@@ -82,7 +82,7 @@ function SetupForm(): React.ReactElement {
       <form onSubmit={(event) => void submit(event)} className="space-y-4" noValidate>
         {search.get("code") === null ? (
           <div>
-            <Label htmlFor="code" hint="from the server console">
+            <Label htmlFor="code" hint="From the server console">
               Setup code
             </Label>
             <Input
@@ -129,7 +129,7 @@ function SetupForm(): React.ReactElement {
             submitting || code.trim().length === 0 || email.trim().length === 0 || !password
           }
         >
-          {submitting ? "creating…" : "create owner account"}
+          {submitting ? "Creating…" : "Create owner account"}
         </Button>
       </form>
     </AuthCard>

@@ -30,7 +30,7 @@ export function NewKeyReveal({ apiKey }: { apiKey: NewApiKey }): React.ReactElem
           {apiKey.key}
         </code>
         <Button size="sm" variant="outline" onClick={() => void copy()}>
-          {copied ? "copied" : "copy"}
+          {copied ? "Copied" : "Copy"}
         </Button>
       </div>
     </div>

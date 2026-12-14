@@ -90,7 +90,7 @@ function LocalSignupForm(): React.ReactElement {
           disabled={resent}
           onClick={() => void resendVerification(email.trim()).then(() => setResent(true))}
         >
-          {resent ? "new link sent" : "send the link again"}
+          {resent ? "New link sent" : "Send the link again"}
         </Button>
       </AuthCard>
     );
@@ -141,7 +141,7 @@ function LocalSignupForm(): React.ReactElement {
           className="w-full"
           disabled={submitting || email.trim().length === 0 || password.length === 0}
         >
-          {submitting ? "creating…" : "create account"}
+          {submitting ? "Creating…" : "Create account"}
         </Button>
       </form>
     </AuthCard>

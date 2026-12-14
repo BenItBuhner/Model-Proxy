@@ -80,7 +80,7 @@ function Reset(): React.ReactElement {
           </div>
           <FormError message={error} />
           <Button type="submit" size="lg" className="w-full" disabled={submitting || !password}>
-            {submitting ? "saving…" : "set new password"}
+            {submitting ? "Saving…" : "Set new password"}
           </Button>
         </form>
       )}

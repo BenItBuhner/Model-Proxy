@@ -51,7 +51,7 @@ function UsersBody(): React.ReactElement {
         description="Accounts, roles, per-user model access, and rate limits."
       />
       {error !== undefined ? <div className="text-alert-500">{error}</div> : null}
-      <Panel title="user accounts" bodyClassName="divide-y divide-ink-500">
+      <Panel title="User accounts" bodyClassName="divide-y divide-ink-500">
         {users.map((user) => (
           <UserRow key={user.id} user={user} />
         ))}
@@ -76,11 +76,11 @@ function MailOutbox(): React.ReactElement | null {
   if (outbox === undefined) return null;
   return (
     <Panel
-      title="mail outbox"
+      title="Mail outbox"
       subtitle={
         outbox.delivery === "console"
-          ? "no mail server configured: messages are printed to the console and kept here"
-          : "sent over SMTP"
+          ? "No mail server configured: messages are printed to the console and kept here"
+          : "Sent over SMTP"
       }
       bodyClassName="divide-y divide-ink-500"
     >
@@ -90,7 +90,7 @@ function MailOutbox(): React.ReactElement | null {
           <summary className="flex cursor-pointer flex-wrap items-baseline gap-3 text-sm">
             <span className="text-bone-900">{message.subject}</span>
             <span className="text-bone-500">to {message.recipient}</span>
-            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+            <span className="text-xs text-bone-300">
               {new Date(message.created_at).toLocaleString()}
               {message.error !== null ? ` · failed: ${message.error}` : ""}
             </span>
@@ -179,16 +179,16 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
     <div className="p-5">
       <div className="grid gap-2 md:grid-cols-[1fr_auto_auto] md:items-center">
         <div>
-          <div className="font-mono text-sm text-bone-900">{user.email}</div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-            {user.role} · {user.status} · completions {user.completionLoggingEnabled ? "on" : "off"}
+          <div className="text-sm font-medium text-bone-900">{user.email}</div>
+          <div className="text-xs text-bone-300">
+            {user.role} · {user.status} · completions {user.completionLoggingEnabled ? "On" : "Off"}
           </div>
         </div>
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          created {new Date(user.createdAt).toLocaleString()}
+        <div className="text-xs text-bone-300">
+          Created {new Date(user.createdAt).toLocaleString()}
         </div>
         <Button variant="outline" size="sm" onClick={toggle}>
-          {open ? "close" : "manage"}
+          {open ? "Close" : "Manage"}
         </Button>
       </div>
 
@@ -197,7 +197,7 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
           <div>
             <Label
               htmlFor={`models-${user.id}`}
-              hint="one logical model per line · fusion access included"
+              hint="One logical model per line · fusion access included"
             >
               Allowed models
             </Label>
@@ -224,12 +224,10 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
             ))}
             <div className="flex items-center gap-3 pt-1">
               <Button size="sm" onClick={save}>
-                save access + limits
+                Save access + limits
               </Button>
               {status !== undefined ? (
-                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-                  {status}
-                </span>
+                <span className="text-xs text-bone-300">{status}</span>
               ) : null}
             </div>
           </div>

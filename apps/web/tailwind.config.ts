@@ -6,8 +6,8 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ['"Geist Sans"', "-apple-system", "system-ui", "sans-serif"],
-        mono: ['"JetBrains Mono"', '"Geist Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
-        display: ['"JetBrains Mono"', '"Geist Mono"', "ui-monospace", "monospace"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
+        display: ['"Geist Sans"', "-apple-system", "system-ui", "sans-serif"],
       },
       colors: {
         ink: {
@@ -34,26 +34,25 @@ const config: Config = {
           100: "rgb(var(--color-phosphor-500) / 0.12)",
           50: "rgb(var(--color-phosphor-500) / 0.05)",
         },
+        success: {
+          500: "rgb(var(--color-success-500) / <alpha-value>)",
+        },
+        warn: {
+          500: "rgb(var(--color-warn-500) / <alpha-value>)",
+        },
         alert: {
           500: "rgb(var(--color-alert-500) / <alpha-value>)",
           300: "rgb(var(--color-alert-300) / <alpha-value>)",
         },
       },
       boxShadow: {
-        edge: "inset 0 0 0 1px rgb(var(--color-edge) / 1)",
-        "edge-phosphor": "inset 0 0 0 1px rgb(var(--color-phosphor-500) / 0.4)",
-        "ring-phosphor": "0 0 0 1px rgb(var(--color-phosphor-500) / 0.6)",
-      },
-      backgroundImage: {
-        grid:
-          "linear-gradient(var(--grid-line-strong) 1px, transparent 1px)," +
-          "linear-gradient(90deg, var(--grid-line-strong) 1px, transparent 1px)",
-        "grid-mask": "radial-gradient(ellipse 60% 60% at 50% 0%, #000 0%, transparent 80%)",
+        edge: "inset 0 0 0 1px rgb(var(--color-edge) / 1), var(--panel-shadow)",
+        "edge-phosphor": "inset 0 0 0 1px rgb(var(--color-phosphor-500) / 0.55)",
+        "ring-phosphor": "0 0 0 3px rgb(var(--color-phosphor-500) / 0.25)",
       },
       keyframes: {
         "flicker-in": {
-          "0%": { opacity: "0", transform: "translateY(6px)" },
-          "60%": { opacity: "0.6" },
+          "0%": { opacity: "0", transform: "translateY(2px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
         },
         pulse: {
@@ -62,7 +61,7 @@ const config: Config = {
         },
       },
       animation: {
-        "flicker-in": "flicker-in 420ms cubic-bezier(.4,0,.2,1) both",
+        "flicker-in": "flicker-in 180ms ease-out both",
         "slow-pulse": "pulse 2.4s ease-in-out infinite",
       },
     },

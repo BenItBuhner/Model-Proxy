@@ -65,7 +65,7 @@ export function CostSettingsPanel(): React.ReactElement {
   if (!state.open) {
     return (
       <Button type="button" variant="outline" onClick={() => dispatch({ type: "open" })}>
-        cost settings
+        Cost settings
       </Button>
     );
   }
@@ -73,12 +73,12 @@ export function CostSettingsPanel(): React.ReactElement {
   const editable = canSaveCostSettings(state);
   return (
     <Panel
-      title="cost settings"
-      subtitle="default actual vs typical pricing"
+      title="Cost settings"
+      subtitle="Default actual vs typical pricing"
       accent
       toolbar={
         <Button type="button" variant="ghost" size="sm" onClick={() => dispatch({ type: "close" })}>
-          close
+          Close
         </Button>
       }
     >
@@ -97,12 +97,9 @@ export function CostSettingsPanel(): React.ReactElement {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" disabled={!editable} onClick={() => void save()}>
-            {state.saving ? "saving…" : "save pricing"}
+            {state.saving ? "Saving…" : "Save pricing"}
           </Button>
-          <span
-            className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500"
-            role="status"
-          >
+          <span className="text-xs text-bone-500" role="status">
             {state.status === "loading"
               ? "loading current pricing…"
               : state.status === "error"

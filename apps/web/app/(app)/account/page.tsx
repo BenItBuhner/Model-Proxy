@@ -132,7 +132,7 @@ function AccountBody(): React.ReactElement {
         description="Your usage, API keys, limits, and provider subscription accounts."
       />
       {error !== undefined ? (
-        <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
@@ -178,8 +178,8 @@ function AccountBody(): React.ReactElement {
 
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
-          title="api keys"
-          subtitle="keys authenticate against /v1 - shown once at creation"
+          title="API keys"
+          subtitle="Keys authenticate against /v1 - shown once at creation"
           accent
           className="xl:col-span-2"
         >
@@ -193,27 +193,23 @@ function AccountBody(): React.ReactElement {
                   onChange={(event) => setLabel(event.target.value)}
                 />
               </div>
-              <Button onClick={() => void generate()}>generate key</Button>
+              <Button onClick={() => void generate()}>Generate key</Button>
             </div>
             {freshKey !== undefined ? (
               <div className="space-y-1">
-                <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor-500">
-                  copy now - this key is not shown again
+                <div className="text-xs text-phosphor-500">
+                  Copy now - this key is not shown again
                 </div>
                 <pre className="overflow-auto bg-ink-900 p-3 text-xs text-bone-900">{freshKey}</pre>
               </div>
             ) : null}
             <div className="border-t border-ink-500 pt-3">
               {keysError !== undefined ? (
-                <div className="font-mono text-[11px] text-alert-500">
-                  failed to load keys: {keysError}
-                </div>
+                <div className="text-xs text-alert-500">Failed to load keys: {keysError}</div>
               ) : keys === undefined ? (
-                <div className="font-mono text-[11px] text-bone-300">loading keys…</div>
+                <div className="text-xs text-bone-300">Loading keys…</div>
               ) : keys.length === 0 ? (
-                <div className="font-mono text-[11px] text-bone-300">
-                  no keys yet - generate one above
-                </div>
+                <div className="text-xs text-bone-300">No keys yet - generate one above</div>
               ) : (
                 <Table>
                   <Thead>
@@ -255,7 +251,7 @@ function AccountBody(): React.ReactElement {
                             disabled={busyKeyId !== undefined}
                             onClick={() => void removeKey(key)}
                           >
-                            delete
+                            Delete
                           </Button>
                         </Td>
                       </Tr>
@@ -267,18 +263,18 @@ function AccountBody(): React.ReactElement {
           </PanelBody>
         </Panel>
 
-        <Panel title="profile" accent>
+        <Panel title="Profile" accent>
           <PanelBody className="space-y-3">
             <KV label="Email" value={principal?.email ?? "legacy owner session"} />
             <KV label="Role" value={principal?.role ?? "unknown"} />
             <KV
               label="Completion logging"
-              value={principal?.completionLoggingEnabled ? "enabled" : "disabled"}
+              value={principal?.completionLoggingEnabled ? "Enabled" : "Disabled"}
             />
             <div className="hairline" />
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em]">
+            <div className="text-xs">
               <Link href="/usage" className="text-phosphor-500 hover:text-phosphor-400">
-                open usage dashboard →
+                Open usage dashboard →
               </Link>
             </div>
           </PanelBody>
@@ -286,7 +282,7 @@ function AccountBody(): React.ReactElement {
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">
-        <Panel title="allowed models" className="xl:col-span-2">
+        <Panel title="Allowed models" className="xl:col-span-2">
           <PanelBody>
             {models.length === 0 ? (
               <div className="font-mono text-xs text-bone-300">
@@ -306,7 +302,7 @@ function AccountBody(): React.ReactElement {
             )}
           </PanelBody>
         </Panel>
-        <Panel title="limits">
+        <Panel title="Limits">
           <PanelBody className="space-y-3">
             <KV label="Requests / minute" value={formatLimit(limits?.requestsPerMinute)} />
             <KV label="Requests / day" value={formatLimit(limits?.requestsPerDay)} />
@@ -318,17 +314,14 @@ function AccountBody(): React.ReactElement {
       </div>
 
       {legacyAccounts && (
-        <Panel title="subscriptions">
+        <Panel title="Subscriptions">
           <PanelBody className="flex flex-wrap items-center justify-between gap-4">
             <p className="max-w-[72ch] text-sm text-bone-500">
               Attach your own ChatGPT, Claude and SuperGrok subscriptions, see their 5-hour and
               weekly usage, and let the proxy balance between them.
             </p>
-            <Link
-              href="/subscriptions"
-              className="font-mono text-[11px] uppercase tracking-[0.14em] text-phosphor-500 hover:underline"
-            >
-              open subscriptions →
+            <Link href="/subscriptions" className="text-xs text-phosphor-500 hover:underline">
+              Open subscriptions →
             </Link>
           </PanelBody>
         </Panel>

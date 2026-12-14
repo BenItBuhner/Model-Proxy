@@ -168,15 +168,15 @@ export function RequestDetailPanel({
   return (
     <div className="flex min-h-0 flex-col gap-5">
       <Panel
-        title="selected request"
+        title="Selected request"
         subtitle={record !== undefined ? truncate(record.requestId, 18) : "none"}
         accent
-        toolbar={loadingTrace ? <Badge tone="muted">loading</Badge> : undefined}
+        toolbar={loadingTrace ? <Badge tone="muted">Loading</Badge> : undefined}
       >
         <PanelBody className="space-y-3">
           {record === undefined ? (
-            <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
-              select a request to inspect routing decisions
+            <div className="text-xs text-bone-300">
+              Select a request to inspect routing decisions
             </div>
           ) : (
             <>
@@ -204,7 +204,7 @@ export function RequestDetailPanel({
                 )}
               />
               {record.errorMessage !== undefined ? (
-                <div className="rounded-sm bg-[rgba(255,59,48,0.08)] p-3 font-mono text-[11px] leading-5 text-alert-500 shadow-[inset_0_0_0_1px_rgba(255,59,48,0.18)]">
+                <div className="rounded-sm bg-alert-500/8 p-3 font-mono text-[11px] leading-5 text-alert-500 shadow-[inset_0_0_0_1px_rgba(255,59,48,0.18)]">
                   {record.errorType ?? "Error"}: {record.errorMessage}
                 </div>
               ) : null}
@@ -215,10 +215,10 @@ export function RequestDetailPanel({
                 disabled={completionLoading}
                 onClick={() => void loadCompletion()}
               >
-                {completionLoading ? "loading completion…" : "load stored completion"}
+                {completionLoading ? "Loading completion…" : "Load stored completion"}
               </Button>
               {completionSourceId === requestId && completionError !== undefined ? (
-                <div className="font-mono text-[11px] text-alert-500">{completionError}</div>
+                <div className="text-xs text-alert-500">{completionError}</div>
               ) : null}
               {completionSourceId === requestId && completionPreview !== undefined ? (
                 <pre className="max-h-64 overflow-auto bg-ink-900 p-3 font-mono text-[10px] leading-5 text-bone-500 shadow-edge">
@@ -239,7 +239,7 @@ export function RequestDetailPanel({
       />
 
       <Panel
-        title="verbose event trace"
+        title="Verbose event trace"
         accent
         className="min-h-0 flex-1"
         bodyClassName="h-[520px]"
@@ -256,12 +256,8 @@ export function RequestDetailPanel({
 function KV({ label, value }: { label: string; value: string }): React.ReactElement {
   return (
     <div className="flex items-baseline justify-between gap-4">
-      <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-        {label}
-      </span>
-      <span className="min-w-0 break-all text-right font-mono text-[11px] text-bone-700">
-        {value}
-      </span>
+      <span className="shrink-0 text-xs text-bone-300">{label}</span>
+      <span className="min-w-0 break-all text-right text-xs text-bone-700">{value}</span>
     </div>
   );
 }

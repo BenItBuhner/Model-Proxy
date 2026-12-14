@@ -73,14 +73,12 @@ export function FusionPipelineView({
 
   return (
     <Panel
-      title="fusion pipeline"
+      title="Fusion pipeline"
       accent
       badge={
         <span className="flex items-center gap-2">
           <StatusDot tone={isComplete ? (failed > 0 ? "warning" : "phosphor") : "warning"} />
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-            {isComplete ? "complete" : "running"}
-          </span>
+          <span className="text-xs text-bone-300">{isComplete ? "Complete" : "Running"}</span>
         </span>
       }
       toolbar={
@@ -90,7 +88,7 @@ export function FusionPipelineView({
             {state.started.fusionEffort !== undefined ? (
               <Badge tone="bone">{state.started.fusionEffort}</Badge>
             ) : null}
-            {state.started.stream ? <Badge tone="muted">stream</Badge> : null}
+            {state.started.stream ? <Badge tone="muted">Stream</Badge> : null}
           </span>
         ) : undefined
       }
@@ -100,9 +98,7 @@ export function FusionPipelineView({
         {state.started !== undefined ? (
           <div className="space-y-2">
             <div className="flex items-center gap-3">
-              <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                complexity
-              </span>
+              <span className="shrink-0 text-xs text-bone-300">Complexity</span>
               <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-ink-900">
                 <div
                   className="h-full rounded-full bg-phosphor-500 transition-all duration-700"
@@ -111,12 +107,12 @@ export function FusionPipelineView({
                   }}
                 />
               </div>
-              <span className="shrink-0 font-mono text-[11px] text-bone-700">
+              <span className="shrink-0 text-xs text-bone-700">
                 {state.started.complexityScore.toFixed(3)}
               </span>
             </div>
             {state.started.complexityReason.length > 0 ? (
-              <div className="font-mono text-[10px] leading-4 text-bone-400">
+              <div className="text-xs leading-4 text-bone-400">
                 {state.started.complexityReason.slice(0, 220)}
               </div>
             ) : null}
@@ -124,13 +120,13 @@ export function FusionPipelineView({
               <div className="flex flex-wrap items-center gap-2">
                 {state.caches.map((cache, i) => (
                   <Badge key={i} tone={cache.hit ? "phosphor" : "muted"}>
-                    {cache.kind} cache {cache.hit ? "hit" : "miss"}
+                    {cache.kind} cache {cache.hit ? "Hit" : "Miss"}
                   </Badge>
                 ))}
               </div>
             ) : null}
             {state.caches.some((c) => c.hit && c.detail !== undefined) ? (
-              <div className="font-mono text-[10px] leading-4 text-phosphor-500/80">
+              <div className="text-xs leading-4 text-phosphor-500/80">
                 {state.caches.find((c) => c.hit && c.detail !== undefined)?.detail}
               </div>
             ) : null}
@@ -154,10 +150,8 @@ export function FusionPipelineView({
         {state.subagents.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                subagents ({state.subagents.length})
-              </span>
-              <span className="font-mono text-[10px] text-bone-400">
+              <span className="text-xs text-bone-300">subagents ({state.subagents.length})</span>
+              <span className="text-xs text-bone-400">
                 {succeeded} ok{failed > 0 ? ` · ${failed} failed` : ""}
               </span>
             </div>
@@ -169,14 +163,14 @@ export function FusionPipelineView({
           </div>
         ) : state.subTasks.length > 0 ? (
           <div className="space-y-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
+            <span className="text-xs text-bone-300">
               sub-tasks planned ({state.subTasks.length})
             </span>
             <div className="space-y-1">
               {state.subTasks.map((task) => (
                 <div key={task.id} className="rounded-sm bg-ink-900 px-3 py-1.5">
-                  <span className="font-mono text-[10px] text-bone-700">{task.id}</span>
-                  <span className="font-mono text-[10px] text-bone-400">
+                  <span className="text-xs text-bone-700">{task.id}</span>
+                  <span className="text-xs text-bone-400">
                     {" "}
                     · {task.focus} · {task.model}
                   </span>
@@ -190,11 +184,9 @@ export function FusionPipelineView({
         {state.summaries.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                reasoning feed
-              </span>
+              <span className="text-xs text-bone-300">Reasoning feed</span>
               {live && !isComplete ? <StatusDot tone="phosphor" /> : null}
-              <span className="font-mono text-[10px] text-bone-400">
+              <span className="text-xs text-bone-400">
                 {state.summaries.length} summar{state.summaries.length === 1 ? "y" : "ies"}
               </span>
             </div>
@@ -205,14 +197,12 @@ export function FusionPipelineView({
               {state.summaries.map((entry, i) => (
                 <div key={i} className="space-y-0.5">
                   <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-phosphor-500/90">
-                      {entry.label}
-                    </span>
+                    <span className="text-xs text-phosphor-500/90">{entry.label}</span>
                     <span className="font-mono text-[9px] text-bone-300">
                       {entry.at.length > 0 ? new Date(entry.at).toLocaleTimeString() : ""}
                     </span>
                   </div>
-                  <p className="font-mono text-[11px] leading-5 text-bone-600">{entry.text}</p>
+                  <p className="text-xs leading-5 text-bone-600">{entry.text}</p>
                 </div>
               ))}
             </div>
@@ -223,19 +213,19 @@ export function FusionPipelineView({
         {trace !== undefined ? (
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 border-t border-ink-500 pt-3 sm:grid-cols-4">
             <Stat label="sub-tasks" value={`${trace.subTaskCount ?? state.subagents.length}`} />
-            <Stat label="tokens" value={formatCount(trace.totalTokens)} />
+            <Stat label="Tokens" value={formatCount(trace.totalTokens)} />
             <Stat
-              label="cost"
+              label="Cost"
               value={trace.totalCostUsd !== undefined ? formatUsd(trace.totalCostUsd) : "-"}
             />
-            <Stat label="fused by" value={trace.fusedByModelRouting ?? "-"} />
+            <Stat label="Fused by" value={trace.fusedByModelRouting ?? "-"} />
           </div>
         ) : null}
 
         {/* Cost breakdown (complete state) */}
         {trace?.costs !== undefined && trace.costs.length > 0 ? (
           <details>
-            <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
+            <summary className="cursor-pointer text-xs text-bone-300">
               cost breakdown ({trace.costs.length})
             </summary>
             <div className="mt-2 space-y-1">
@@ -244,8 +234,8 @@ export function FusionPipelineView({
                   key={i}
                   className="flex items-baseline justify-between rounded-sm bg-ink-900 px-3 py-1.5"
                 >
-                  <span className="font-mono text-[10px] text-bone-700">{cost.modelRouting}</span>
-                  <span className="font-mono text-[10px] text-bone-400">
+                  <span className="text-xs text-bone-700">{cost.modelRouting}</span>
+                  <span className="text-xs text-bone-400">
                     {formatCount(cost.totalTokens)} tok · {formatUsd(cost.userCostUsd)}
                   </span>
                 </div>
@@ -273,15 +263,11 @@ function PhaseChip({ phase, live }: { phase: PhaseState; live: boolean }): React
       }`}
     >
       <StatusDot tone={tone} />
-      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-700">
-        {PHASE_LABEL[phase.key]}
-      </span>
+      <span className="text-xs text-bone-700">{PHASE_LABEL[phase.key]}</span>
       {phase.durationMs !== undefined ? (
-        <span className="font-mono text-[10px] text-bone-400">
-          {formatDurationMs(phase.durationMs)}
-        </span>
+        <span className="text-xs text-bone-400">{formatDurationMs(phase.durationMs)}</span>
       ) : phase.status === "running" ? (
-        <span className="font-mono text-[10px] text-bone-400">…</span>
+        <span className="text-xs text-bone-400">…</span>
       ) : null}
       {phase.modelRouting !== undefined ? (
         <span className="hidden font-mono text-[9px] text-bone-300 sm:inline">
@@ -351,55 +337,53 @@ function SubagentDecisionPanel({ phase }: { phase: PhaseState }): React.ReactEle
   return (
     <div className="space-y-2 rounded-sm bg-ink-900 px-3 py-2 shadow-edge">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-          subagent decision
-        </span>
+        <span className="text-xs text-bone-300">Subagent decision</span>
         {useSubagents !== undefined ? (
           <Badge tone={useSubagents ? "phosphor" : "muted"}>
-            {useSubagents ? "used" : "skipped"}
+            {useSubagents ? "Used" : "Skipped"}
           </Badge>
         ) : null}
-        {largeContext === true ? <Badge tone="warning">large context</Badge> : null}
-        {manyTools === true ? <Badge tone="warning">many tools</Badge> : null}
-        {hasLargeEditIntent === true ? <Badge tone="warning">large edit</Badge> : null}
+        {largeContext === true ? <Badge tone="warning">Large context</Badge> : null}
+        {manyTools === true ? <Badge tone="warning">Many tools</Badge> : null}
+        {hasLargeEditIntent === true ? <Badge tone="warning">Large edit</Badge> : null}
       </div>
       {reason !== undefined ? (
-        <div className="font-mono text-[10px] leading-4 text-bone-500">{reason}</div>
+        <div className="text-xs leading-4 text-bone-500">{reason}</div>
       ) : null}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-ink-700 pt-2 sm:grid-cols-4">
         {tokenCount !== undefined ? (
-          <MiniStat label="tokens" value={formatCount(tokenCount)} />
+          <MiniStat label="Tokens" value={formatCount(tokenCount)} />
         ) : null}
         {contextThreshold !== undefined ? (
-          <MiniStat label="threshold" value={`${formatCount(contextThreshold)} tok`} />
+          <MiniStat label="Threshold" value={`${formatCount(contextThreshold)} tok`} />
         ) : null}
         {activeWindow !== undefined ? (
-          <MiniStat label="active window" value={`${formatCount(activeWindow)} tok`} />
+          <MiniStat label="Active window" value={`${formatCount(activeWindow)} tok`} />
         ) : null}
         {declaredWindow !== undefined ? (
-          <MiniStat label="declared" value={`${formatCount(declaredWindow)} tok`} />
+          <MiniStat label="Declared" value={`${formatCount(declaredWindow)} tok`} />
         ) : null}
         {messageCount !== undefined ? (
-          <MiniStat label="messages" value={formatCount(messageCount)} />
+          <MiniStat label="Messages" value={formatCount(messageCount)} />
         ) : null}
-        {toolCount !== undefined ? <MiniStat label="tools" value={formatCount(toolCount)} /> : null}
+        {toolCount !== undefined ? <MiniStat label="Tools" value={formatCount(toolCount)} /> : null}
         {toolUseAllowed !== undefined ? (
-          <MiniStat label="tool use" value={toolUseAllowed ? "allowed" : "disabled"} />
+          <MiniStat label="Tool use" value={toolUseAllowed ? "Allowed" : "Disabled"} />
         ) : null}
         {referencedFileCount !== undefined ? (
-          <MiniStat label="files" value={formatCount(referencedFileCount)} />
+          <MiniStat label="Files" value={formatCount(referencedFileCount)} />
         ) : null}
         {contextLoadPercent !== undefined ? (
-          <MiniStat label="load" value={`${contextLoadPercent}%`} />
+          <MiniStat label="Load" value={`${contextLoadPercent}%`} />
         ) : null}
       </div>
       {activeTriggers.length > 0 || suppressors.length > 0 ? (
         <div className="grid gap-2 border-t border-ink-700 pt-2 md:grid-cols-2">
           {activeTriggers.length > 0 ? (
-            <DecisionSignalList title="triggers" tone="phosphor" items={activeTriggers} />
+            <DecisionSignalList title="Triggers" tone="phosphor" items={activeTriggers} />
           ) : null}
           {suppressors.length > 0 ? (
-            <DecisionSignalList title="suppressors" tone="muted" items={suppressors} />
+            <DecisionSignalList title="Suppressors" tone="muted" items={suppressors} />
           ) : null}
         </div>
       ) : null}
@@ -418,7 +402,7 @@ function DecisionSignalList({
 }): React.ReactElement {
   return (
     <div className="space-y-1">
-      <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">{title}</div>
+      <div className="text-[8px] text-bone-300">{title}</div>
       <div className="flex flex-wrap gap-1.5">
         {items.map((item) => (
           <Badge key={item} tone={tone}>
@@ -511,21 +495,17 @@ function SubagentLane({
           <Badge tone={tone} className={isActive && live ? "animate-pulse" : ""}>
             {label}
           </Badge>
-          <span className="truncate font-mono text-[11px] text-bone-700">{agent.id}</span>
+          <span className="truncate text-xs text-bone-700">{agent.id}</span>
           <span className="hidden truncate font-mono text-[10px] text-bone-400 sm:inline">
             {agent.focus}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-3">
           {agent.chars !== undefined && agent.chars > 0 ? (
-            <span className="font-mono text-[10px] text-bone-400">
-              {formatCount(agent.chars)} chars
-            </span>
+            <span className="text-xs text-bone-400">{formatCount(agent.chars)} chars</span>
           ) : null}
           {elapsedMs !== undefined ? (
-            <span className="font-mono text-[10px] text-bone-500">
-              {formatDurationMs(elapsedMs)}
-            </span>
+            <span className="text-xs text-bone-500">{formatDurationMs(elapsedMs)}</span>
           ) : null}
         </div>
       </div>
@@ -602,44 +582,42 @@ function ContextPackDetail({
   return (
     <div className="mt-2 space-y-2 border-t border-ink-700 pt-2">
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4">
-        {stage !== undefined ? <MiniStat label="stage" value={stage.replace(/_/g, " ")} /> : null}
+        {stage !== undefined ? <MiniStat label="Stage" value={stage.replace(/_/g, " ")} /> : null}
         {logicalWindow !== undefined ? (
-          <MiniStat label="logical" value={`${formatCount(logicalWindow)} tok`} />
+          <MiniStat label="Logical" value={`${formatCount(logicalWindow)} tok`} />
         ) : null}
         {contextWindow !== undefined ? (
-          <MiniStat label="route window" value={`${formatCount(contextWindow)} tok`} />
+          <MiniStat label="Route window" value={`${formatCount(contextWindow)} tok`} />
         ) : null}
         {routeTokenBudget !== undefined ? (
-          <MiniStat label="pack budget" value={`${formatCount(routeTokenBudget)} tok`} />
+          <MiniStat label="Pack budget" value={`${formatCount(routeTokenBudget)} tok`} />
         ) : null}
         {inputBudget !== undefined ? (
-          <MiniStat label="input" value={`${formatCount(inputBudget)} tok`} />
+          <MiniStat label="Input" value={`${formatCount(inputBudget)} tok`} />
         ) : null}
         {outputBudget !== undefined ? (
-          <MiniStat label="output" value={`${formatCount(outputBudget)} tok`} />
+          <MiniStat label="Output" value={`${formatCount(outputBudget)} tok`} />
         ) : null}
         {packedTokens !== undefined ? (
-          <MiniStat label="packed" value={`${formatCount(packedTokens)} tok`} />
+          <MiniStat label="Packed" value={`${formatCount(packedTokens)} tok`} />
         ) : null}
         {relevantHits !== undefined ? (
-          <MiniStat label="relevant hits" value={formatCount(relevantHits)} />
+          <MiniStat label="Relevant hits" value={formatCount(relevantHits)} />
         ) : null}
         {totalMessages !== undefined ? (
-          <MiniStat label="total msgs" value={formatCount(totalMessages)} />
+          <MiniStat label="Total msgs" value={formatCount(totalMessages)} />
         ) : null}
         {supplied !== undefined ? (
-          <MiniStat label="supplied" value={formatCount(supplied)} />
+          <MiniStat label="Supplied" value={formatCount(supplied)} />
         ) : null}
-        {dropped !== undefined ? <MiniStat label="dropped" value={formatCount(dropped)} /> : null}
-        {mixText !== undefined ? <MiniStat label="mix" value={mixText} /> : null}
+        {dropped !== undefined ? <MiniStat label="Dropped" value={formatCount(dropped)} /> : null}
+        {mixText !== undefined ? <MiniStat label="Mix" value={mixText} /> : null}
       </div>
       {coveragePercent !== undefined ? (
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-3">
-            <span className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">
-              context coverage
-            </span>
-            <span className="font-mono text-[10px] text-bone-600">{coveragePercent}%</span>
+            <span className="text-[8px] text-bone-300">Context coverage</span>
+            <span className="text-xs text-bone-600">{coveragePercent}%</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-ink-700">
             <div
@@ -651,9 +629,7 @@ function ContextPackDetail({
       ) : null}
       {selectedRanges !== undefined ? (
         <div className="space-y-0.5">
-          <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">
-            selected ranges
-          </div>
+          <div className="text-[8px] text-bone-300">Selected ranges</div>
           <div className="break-words font-mono text-[10px] leading-4 text-bone-600">
             {selectedRanges}
           </div>
@@ -675,8 +651,8 @@ function ActivityBar(): React.ReactElement {
 function Stat({ label, value }: { label: string; value: string }): React.ReactElement {
   return (
     <div className="space-y-0.5">
-      <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-bone-300">{label}</div>
-      <div className="truncate font-mono text-[11px] text-bone-700">{value}</div>
+      <div className="text-xs text-bone-300">{label}</div>
+      <div className="truncate text-xs text-bone-700">{value}</div>
     </div>
   );
 }
@@ -684,7 +660,7 @@ function Stat({ label, value }: { label: string; value: string }): React.ReactEl
 function MiniStat({ label, value }: { label: string; value: string }): React.ReactElement {
   return (
     <div className="min-w-0">
-      <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-bone-300">{label}</div>
+      <div className="text-[8px] text-bone-300">{label}</div>
       <div className="truncate font-mono text-[10px] text-bone-600">{value}</div>
     </div>
   );

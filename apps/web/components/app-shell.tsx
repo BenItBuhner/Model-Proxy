@@ -10,6 +10,26 @@ import {
   type HealthDetailed,
   type PrincipalInfo,
 } from "@/lib/endpoints";
+import {
+  Activity,
+  BookOpen,
+  Boxes,
+  CircleUser,
+  FlaskConical,
+  KeyRound,
+  LogOut,
+  Mail,
+  Menu,
+  Monitor,
+  Moon,
+  Network,
+  Server,
+  SlidersHorizontal,
+  Sun,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { StatusDot } from "@/components/ui/badge";
 import { formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -18,6 +38,8 @@ interface NavItem {
   label: string;
   href: string;
   audience: "admin" | "user" | "all";
+  icon: LucideIcon;
+  group: "personal" | "admin";
 }
 
 const THEME_STORAGE_KEY = "model-proxy.theme";
@@ -27,17 +49,35 @@ type ThemePreference = (typeof THEME_OPTIONS)[number];
 type ResolvedTheme = Exclude<ThemePreference, "system">;
 
 const NAV: NavItem[] = [
-  { label: "Account", href: "/account", audience: "all" },
-  { label: "Usage", href: "/usage", audience: "all" },
-  { label: "Subscriptions", href: "/subscriptions", audience: "all" },
-  { label: "Models", href: "/models", audience: "admin" },
-  { label: "Providers", href: "/providers", audience: "admin" },
-  { label: "Config", href: "/config", audience: "admin" },
-  { label: "Test environment", href: "/test-environment", audience: "admin" },
-  { label: "Proxies", href: "/proxies", audience: "admin" },
-  { label: "Users", href: "/users", audience: "admin" },
-  { label: "Invites", href: "/invites", audience: "admin" },
-  { label: "Docs", href: "/docs", audience: "user" },
+  { label: "Account", href: "/account", audience: "all", icon: CircleUser, group: "personal" },
+  { label: "Usage", href: "/usage", audience: "all", icon: Activity, group: "personal" },
+  {
+    label: "Subscriptions",
+    href: "/subscriptions",
+    audience: "all",
+    icon: KeyRound,
+    group: "personal",
+  },
+  { label: "Docs", href: "/docs", audience: "user", icon: BookOpen, group: "personal" },
+  { label: "Models", href: "/models", audience: "admin", icon: Boxes, group: "admin" },
+  { label: "Providers", href: "/providers", audience: "admin", icon: Server, group: "admin" },
+  {
+    label: "Config",
+    href: "/config",
+    audience: "admin",
+    icon: SlidersHorizontal,
+    group: "admin",
+  },
+  {
+    label: "Test environment",
+    href: "/test-environment",
+    audience: "admin",
+    icon: FlaskConical,
+    group: "admin",
+  },
+  { label: "Proxies", href: "/proxies", audience: "admin", icon: Network, group: "admin" },
+  { label: "Users", href: "/users", audience: "admin", icon: Users, group: "admin" },
+  { label: "Invites", href: "/invites", audience: "admin", icon: Mail, group: "admin" },
 ];
 
 function isNavActive(pathname: string, item: NavItem): boolean {
@@ -224,11 +264,19 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         principal={principal}
         themePreference={themePreference ?? "system"}
       />
-      <div
-        className="mx-auto flex min-h-screen max-w-[1400px] flex-col px-4 py-4 lg:flex-row lg:px-6 lg:py-8"
-        ref={backgroundRef}
-      >
-        <header className="sticky top-0 z-40 -mx-4 mb-5 flex items-center justify-between border-b border-ink-500 bg-ink-900/95 px-4 py-3 backdrop-blur lg:hidden">
+      <div ref={backgroundRef}>
+        <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-ink-500 bg-ink-850 lg:flex">
+          <SideRailContent
+            health={health}
+            healthErr={healthErr}
+            onLogout={handleLogout}
+            onThemePreferenceChange={setThemePreference}
+            pathname={pathname}
+            principal={principal}
+            themePreference={themePreference ?? "system"}
+          />
+        </aside>
+        <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-ink-500 bg-ink-900/90 px-4 backdrop-blur lg:hidden">
           <BrandMark />
           <button
             ref={mobileTriggerRef}
@@ -240,29 +288,16 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
               restoreFocusRef.current = document.activeElement as HTMLElement | null;
               setMobileNavOpen(true);
             }}
-            className="group inline-flex h-10 w-10 items-center justify-center border border-ink-300 bg-ink-700 text-bone-900 shadow-edge transition-colors hover:border-phosphor-500 hover:text-phosphor-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-bone-500 transition-colors hover:bg-ink-700 hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
           >
-            <span className="sr-only">Open navigation</span>
-            <span className="flex w-4 flex-col gap-1">
-              <span className="h-px w-full bg-current transition-transform group-hover:translate-x-0.5" />
-              <span className="h-px w-full bg-current" />
-              <span className="h-px w-full bg-current transition-transform group-hover:-translate-x-0.5" />
-            </span>
+            <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
         </header>
-        <aside className="hidden w-[240px] shrink-0 lg:flex flex-col gap-8 pr-8">
-          <SideRailContent
-            health={health}
-            healthErr={healthErr}
-            onLogout={handleLogout}
-            onThemePreferenceChange={setThemePreference}
-            pathname={pathname}
-            principal={principal}
-            themePreference={themePreference ?? "system"}
-          />
-        </aside>
-
-        <main className="flex-1 min-w-0 animate-flicker-in">{children}</main>
+        <main className="min-w-0 lg:pl-60">
+          <div className="mx-auto w-full max-w-[1200px] animate-flicker-in px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+            {children}
+          </div>
+        </main>
       </div>
     </div>
   );
@@ -305,7 +340,7 @@ function MobileSiderail({
         aria-label="Close navigation"
         onClick={onClose}
         className={cn(
-          "absolute inset-0 bg-ink-900/75 transition-opacity duration-200",
+          "absolute inset-0 bg-black/40 transition-opacity duration-200",
           isOpen ? "opacity-100" : "opacity-0",
         )}
       />
@@ -317,7 +352,7 @@ function MobileSiderail({
         aria-modal={isOpen ? true : undefined}
         tabIndex={-1}
         className={cn(
-          "absolute left-0 top-0 flex h-dvh w-[min(20rem,calc(100vw-2rem))] flex-col gap-8 border-r border-ink-300 bg-ink-850 px-6 py-6 shadow-[0_0_40px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-out",
+          "absolute left-0 top-0 flex h-dvh w-[min(17rem,calc(100vw-3rem))] flex-col border-r border-ink-500 bg-ink-850 shadow-2xl transition-transform duration-200 ease-out",
           isOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
@@ -328,10 +363,9 @@ function MobileSiderail({
               data-mobile-nav-initial-focus
               aria-label="Close navigation"
               onClick={onClose}
-              className="relative h-9 w-9 shrink-0 border border-ink-300 bg-ink-700 text-bone-900 shadow-edge transition-colors hover:border-phosphor-500 hover:text-phosphor-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-bone-500 transition-colors hover:bg-ink-700 hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
             >
-              <span className="absolute left-1/2 top-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-current" />
-              <span className="absolute left-1/2 top-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-current" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           }
           health={health}
@@ -348,6 +382,12 @@ function MobileSiderail({
   );
 }
 
+const THEME_ICONS: Record<ThemePreference, LucideIcon> = {
+  light: Sun,
+  dark: Moon,
+  system: Monitor,
+};
+
 function ThemeToggle({
   value,
   onChange,
@@ -356,34 +396,32 @@ function ThemeToggle({
   onChange: (next: ThemePreference) => void;
 }): React.ReactElement {
   return (
-    <div className="space-y-2">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">theme</div>
-      <div
-        className="grid grid-cols-3 gap-1 bg-ink-800 p-1 shadow-edge"
-        role="group"
-        aria-label="Theme"
-      >
-        {THEME_OPTIONS.map((option) => {
-          const active = option === value;
-          return (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(option)}
-              className={cn(
-                "h-7 px-2 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors",
-                "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500",
-                active
-                  ? "bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
-                  : "text-bone-500 hover:bg-ink-700 hover:text-bone-900",
-              )}
-            >
-              {option}
-            </button>
-          );
-        })}
-      </div>
+    <div
+      className="flex items-center gap-0.5 rounded-md bg-ink-700 p-0.5"
+      role="group"
+      aria-label="Theme"
+    >
+      {THEME_OPTIONS.map((option) => {
+        const active = option === value;
+        const Icon = THEME_ICONS[option];
+        return (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={active}
+            aria-label={`${option} theme`}
+            title={`${option[0]?.toUpperCase()}${option.slice(1)} theme`}
+            onClick={() => onChange(option)}
+            className={cn(
+              "inline-flex h-6 w-7 items-center justify-center rounded transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
+              active ? "bg-ink-850 text-bone-900 shadow-edge" : "text-bone-300 hover:text-bone-900",
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -413,62 +451,79 @@ function SideRailContent({
     onNavigate?.();
     void onLogout();
   };
-  const visibleNavItems = NAV.filter((item) => isVisibleNavItem(item, principal));
+  const visible = NAV.filter((item) => isVisibleNavItem(item, principal));
+  const groups: Array<{ key: NavItem["group"]; label: string | undefined }> = [
+    { key: "personal", label: undefined },
+    { key: "admin", label: "Administration" },
+  ];
 
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
         <BrandMark />
         {action}
       </div>
-      <nav className="flex flex-col gap-1">
-        {visibleNavItems.map((item, index) => {
-          const active = isNavActive(pathname, item);
-          const code = String(index + 1).padStart(2, "0");
+      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-3" aria-label="Main">
+        {groups.map((group) => {
+          const items = visible.filter((item) => item.group === group.key);
+          if (items.length === 0) return null;
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onNavigate}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "group flex items-center justify-between border-l-2 border-transparent px-3 py-2 font-mono text-[11px] uppercase tracking-[0.2em] transition-colors",
-                active
-                  ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
-                  : "text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
-              )}
-            >
-              <span className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "text-bone-300 group-hover:text-phosphor-500",
-                    active && "text-phosphor-500",
-                  )}
-                >
-                  {code}
-                </span>
-                {item.label}
-              </span>
-              {active ? (
-                <span aria-hidden="true" className="text-phosphor-500">
-                  ›
-                </span>
+            <div key={group.key} className="space-y-0.5">
+              {group.label !== undefined ? (
+                <div className="px-2 pb-1.5 text-xs font-medium text-bone-300">{group.label}</div>
               ) : null}
-            </Link>
+              {items.map((item) => {
+                const active = isNavActive(pathname, item);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={onNavigate}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
+                      active
+                        ? "bg-ink-700 font-medium text-bone-900"
+                        : "text-bone-500 hover:bg-ink-700/60 hover:text-bone-900",
+                    )}
+                  >
+                    <Icon
+                      className={cn("h-4 w-4 shrink-0", active ? "text-bone-900" : "text-bone-300")}
+                      aria-hidden="true"
+                    />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
           );
         })}
       </nav>
-      <div className="flex flex-col gap-3 border-t border-ink-500 pt-4">
-        <ThemeToggle value={themePreference} onChange={onThemePreferenceChange} />
+      <div className="shrink-0 space-y-3 border-t border-ink-500 p-3">
         <SystemStatus health={health} error={healthErr} />
-        <button
-          type="button"
-          onClick={handleLogoutClick}
-          className="text-left font-mono text-[10px] uppercase tracking-[0.2em] text-bone-300 transition-colors hover:text-alert-500"
-        >
-          ← Sign out
-        </button>
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-medium text-bone-900">
+              {principal?.email ?? "Signed in"}
+            </div>
+            <div className="text-xs capitalize text-bone-300">{principal?.role ?? ""}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogoutClick}
+            aria-label="Sign out"
+            title="Sign out"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-bone-300 transition-colors hover:bg-ink-700 hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs text-bone-300">Theme</span>
+          <ThemeToggle value={themePreference} onChange={onThemePreferenceChange} />
+        </div>
       </div>
     </>
   );
@@ -482,24 +537,26 @@ function isVisibleNavItem(item: NavItem, principal: PrincipalInfo | undefined): 
   return item.audience === "admin" ? isAdmin : !isAdmin;
 }
 
-function BrandMark(): React.ReactElement {
+export function BrandMark(): React.ReactElement {
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-3">
-        <div className="relative">
-          <div className="h-6 w-6 bg-phosphor-500 shadow-[0_0_16px_rgba(205,255,0,0.6)]" />
-          <div className="absolute inset-0 border border-ink-900" />
-        </div>
-        <div>
-          <div className="font-mono text-[11px] uppercase tracking-[0.24em] text-bone-900">
-            Model / Proxy
-          </div>
-          <div className="font-mono text-[9px] uppercase tracking-[0.3em] text-bone-300">
-            Control Surface · v2
-          </div>
-        </div>
-      </div>
-    </div>
+    <Link
+      href="/account"
+      className="flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+    >
+      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-bone-900 text-ink-900">
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
+          <path
+            d="M2 5h9m0 0-2.5-2.5M11 5 8.5 7.5M14 11H5m0 0 2.5-2.5M5 11l2.5 2.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+      <span className="text-sm font-semibold tracking-tight text-bone-900">Model Proxy</span>
+    </Link>
   );
 }
 
@@ -510,33 +567,37 @@ function SystemStatus({
   health: HealthDetailed | undefined;
   error: string | undefined;
 }): React.ReactElement {
-  if (error !== undefined) {
-    return (
-      <div className="space-y-1.5 font-mono text-[10px] uppercase tracking-[0.16em]">
-        <div className="flex items-center gap-2">
-          <StatusDot tone="danger" />
-          <span className="text-alert-500">proxy unreachable</span>
-        </div>
-      </div>
-    );
-  }
-  if (health === undefined) {
-    return (
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-        …connecting
-      </div>
-    );
-  }
+  const [tone, label] =
+    error !== undefined
+      ? (["danger", "Proxy unreachable"] as const)
+      : health === undefined
+        ? (["muted", "Connecting…"] as const)
+        : health.status === "healthy" || health.status === "ok"
+          ? (["phosphor", "All systems normal"] as const)
+          : (["warning", `Status: ${health.status}`] as const);
   return (
-    <div className="space-y-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
-      <div className="flex items-center gap-2">
-        <StatusDot tone="phosphor" />
-        <span className="text-bone-700">{health.status}</span>
-      </div>
-      <div>uptime · {formatUptime(health.uptime_seconds)}</div>
-      <div>models · {health.models_count}</div>
-      <div>providers · {health.providers_count}</div>
-      {health.runtime.bun !== undefined ? <div>bun · {health.runtime.bun}</div> : null}
+    <div
+      className="flex items-center gap-2 rounded-md px-1 text-xs text-bone-500"
+      title={
+        health === undefined
+          ? undefined
+          : [
+              `Uptime ${formatUptime(health.uptime_seconds)}`,
+              `${health.models_count} models`,
+              `${health.providers_count} providers`,
+              health.runtime.bun !== undefined ? `Bun ${health.runtime.bun}` : undefined,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+      }
+    >
+      <StatusDot tone={tone} />
+      <span>{label}</span>
+      {health !== undefined && error === undefined ? (
+        <span className="ml-auto tabular-nums text-bone-300">
+          {formatUptime(health.uptime_seconds)}
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -67,7 +67,7 @@ function Forgot(): React.ReactElement {
             className="w-full"
             disabled={submitting || email.trim().length === 0}
           >
-            {submitting ? "sending…" : "send reset link"}
+            {submitting ? "Sending…" : "Send reset link"}
           </Button>
         </form>
       )}

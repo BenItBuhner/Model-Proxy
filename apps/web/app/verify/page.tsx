@@ -68,7 +68,7 @@ function Verify(): React.ReactElement {
       <AuthCard title="Email confirmed" intro="You're signed in.">
         <NewKeyReveal apiKey={state.key} />
         <Button size="lg" className="w-full" onClick={() => router.replace("/")}>
-          continue
+          Continue
         </Button>
       </AuthCard>
     );

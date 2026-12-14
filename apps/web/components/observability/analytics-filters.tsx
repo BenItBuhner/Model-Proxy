@@ -65,14 +65,14 @@ export function AnalyticsFilters({
   };
 
   return (
-    <div className="grid gap-3 bg-ink-800 p-4 shadow-edge md:grid-cols-2 xl:grid-cols-5">
+    <div className="grid gap-3 bg-ink-800 p-4 shadow-edge md:grid-cols-2 xl:grid-cols-5 rounded-lg">
       <Field label="Provider" id="analytics-provider">
         <Input
           id="analytics-provider"
           value={draft.provider}
           onChange={(event) => setField("provider", event.target.value)}
           placeholder="openai"
-          monospace
+          monospace={false}
         />
       </Field>
       <Field label="Model" id="analytics-model">
@@ -81,7 +81,7 @@ export function AnalyticsFilters({
           value={draft.model}
           onChange={(event) => setField("model", event.target.value)}
           placeholder="gpt-4.1"
-          monospace
+          monospace={false}
         />
       </Field>
       <Field label="API key env" id="analytics-api-key">
@@ -90,7 +90,7 @@ export function AnalyticsFilters({
           value={draft.apiKeyEnvVar}
           onChange={(event) => setField("apiKeyEnvVar", event.target.value)}
           placeholder="OPENAI_API_KEY_1"
-          monospace
+          monospace={false}
         />
       </Field>
       <Field label="Search" id="analytics-search">
@@ -99,7 +99,7 @@ export function AnalyticsFilters({
           value={draft.search}
           onChange={(event) => setField("search", event.target.value)}
           placeholder="request/model/error"
-          monospace
+          monospace={false}
         />
       </Field>
       <div className="flex items-end gap-3">
@@ -107,24 +107,22 @@ export function AnalyticsFilters({
           checked={filters.cacheHit === true}
           id="analytics-cache-hit"
           onChange={(next) => commit({ cacheHit: next ? true : undefined })}
-          label="cache hits"
+          label="Cache hits"
         />
         <Button type="button" variant="ghost" onClick={clearAll}>
-          clear
+          Clear
         </Button>
       </div>
       <div className="flex items-center gap-2 md:col-span-2 xl:col-span-5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          quick views
-        </span>
+        <span className="text-xs text-bone-300">Quick views</span>
         <PresetChip active={filters.model === undefined} onClick={() => modelPreset(undefined)}>
-          all models
+          All models
         </PresetChip>
         <PresetChip
           active={filters.model === "fusion-beta"}
           onClick={() => modelPreset("fusion-beta")}
         >
-          fusion
+          Fusion
         </PresetChip>
       </div>
     </div>
@@ -146,10 +144,10 @@ function PresetChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "h-7 px-2.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors",
-        "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500",
+        "h-7 px-2.5 text-xs transition-colors",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
         active
-          ? "bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
+          ? "bg-ink-700 text-bone-900 shadow-edge"
           : "text-bone-500 hover:bg-ink-700 hover:text-bone-900",
       )}
     >

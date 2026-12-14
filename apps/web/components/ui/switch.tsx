@@ -34,28 +34,24 @@ export function Switch({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center transition-all",
-          "shadow-edge",
-          checked ? "bg-phosphor-100 shadow-edge-phosphor" : "bg-ink-700",
+          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
+          checked ? "bg-bone-900" : "bg-ink-400",
         )}
       >
         <span
           className={cn(
-            "block h-3 w-3 transition-transform duration-150",
-            checked ? "translate-x-5 bg-phosphor-500" : "translate-x-1 bg-bone-500",
+            "block h-4 w-4 rounded-full bg-ink-850 shadow-sm transition-transform duration-150",
+            checked ? "translate-x-[18px]" : "translate-x-0.5",
           )}
         />
       </button>
       {(label !== undefined || hint !== undefined) && (
         <span className="flex flex-col">
           {label !== undefined ? (
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-700">
-              {label}
-            </span>
+            <span className="text-[13px] font-medium text-bone-900">{label}</span>
           ) : null}
-          {hint !== undefined ? (
-            <span className="font-mono text-[10px] text-bone-300">{hint}</span>
-          ) : null}
+          {hint !== undefined ? <span className="text-xs text-bone-500">{hint}</span> : null}
         </span>
       )}
     </label>

@@ -41,7 +41,7 @@ export function RequestLogTable({
       </Thead>
       <tbody>
         {records.length === 0 ? (
-          <EmptyRow colSpan={8}>no requests recorded</EmptyRow>
+          <EmptyRow colSpan={8}>No requests recorded</EmptyRow>
         ) : (
           records.map((record) => (
             <Tr
@@ -65,14 +65,14 @@ export function RequestLogTable({
                       event.stopPropagation();
                       onSelect(record.requestId);
                     }}
-                    className="block max-w-full text-left text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                    className="block max-w-full text-left text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
                   >
                     {truncate(record.requestedModel, 34)}
                   </button>
                 ) : (
                   <div className="text-bone-900">{truncate(record.requestedModel, 34)}</div>
                 )}
-                <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-bone-300">
+                <div className="mt-1 text-xs text-bone-300">
                   {record.method} {record.endpoint.replace(/^\/v1\//, "")}
                 </div>
               </Td>
@@ -82,9 +82,7 @@ export function RequestLogTable({
                   <span className="text-bone-300">/</span>
                   {truncate(record.resolvedModel ?? "-", 28)}
                 </div>
-                <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-bone-300">
-                  {record.apiKeyEnvVar ?? "-"}
-                </div>
+                <div className="mt-1 text-xs text-bone-300">{record.apiKeyEnvVar ?? "-"}</div>
               </Td>
               <Td align="right" className="text-bone-500">
                 {formatDurationMs(record.elapsedMs)}
@@ -97,9 +95,9 @@ export function RequestLogTable({
               </Td>
               <Td align="center">
                 {record.isCacheHit === true ? (
-                  <Badge tone="phosphor">hit</Badge>
+                  <Badge tone="phosphor">Hit</Badge>
                 ) : (
-                  <Badge tone="muted">miss</Badge>
+                  <Badge tone="muted">Miss</Badge>
                 )}
               </Td>
               <Td align="center">
@@ -115,8 +113,8 @@ export function RequestLogTable({
 
 function StatusChip({ record }: { record: RequestLogRecord }): React.ReactElement {
   const status = record.responseStatus;
-  if (record.state === "running") return <Badge tone="phosphor">running</Badge>;
-  if (status === undefined) return <Badge tone="muted">pending</Badge>;
+  if (record.state === "running") return <Badge tone="phosphor">Running</Badge>;
+  if (status === undefined) return <Badge tone="muted">Pending</Badge>;
   if (status >= 500) return <Badge tone="danger">{status}</Badge>;
   if (status >= 400) return <Badge tone="warning">{status}</Badge>;
   if (record.errorType !== undefined) return <Badge tone="warning">{status}</Badge>;

@@ -21,8 +21,8 @@ export function AnalyticsDashboard({
     view === "error"
       ? "usage unavailable"
       : loading || view === "loading"
-        ? "loading current usage"
-        : "usage unavailable";
+        ? "Loading current usage"
+        : "Usage unavailable";
   const cacheRate =
     summary !== undefined && summary.completedRequests > 0
       ? Math.round((summary.cacheHits / summary.completedRequests) * 100)

@@ -41,12 +41,10 @@ export function UsageTimeRangeControls({
   onBucketChange: (bucket: UsageBucket) => void;
 }): React.ReactElement {
   return (
-    <div className="space-y-4 bg-ink-800 p-4 shadow-edge">
+    <div className="space-y-4 bg-ink-800 p-4 shadow-edge rounded-lg">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
         <div className="space-y-2">
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-            time frame
-          </div>
+          <div className="text-xs text-bone-300">Time frame</div>
           <div className="flex flex-wrap gap-1" role="group" aria-label="Time frame">
             {PRESETS.map((item) => {
               const active = item.id === preset;
@@ -57,10 +55,10 @@ export function UsageTimeRangeControls({
                   aria-pressed={active}
                   onClick={() => onPresetChange(item.id)}
                   className={cn(
-                    "h-8 px-3 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors",
-                    "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500",
+                    "h-8 px-3 text-xs capitalize transition-colors",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                     active
-                      ? "bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
+                      ? "bg-ink-700 text-bone-900 shadow-edge"
                       : "bg-ink-700 text-bone-500 hover:bg-ink-600 hover:text-bone-900",
                   )}
                 >
@@ -72,9 +70,7 @@ export function UsageTimeRangeControls({
         </div>
 
         <div className="space-y-2">
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-            bucket
-          </div>
+          <div className="text-xs text-bone-300">Bucket</div>
           <div className="flex gap-1" role="group" aria-label="Bucket size">
             {(["hour", "day"] as const).map((option) => {
               const active = option === bucket;
@@ -85,10 +81,10 @@ export function UsageTimeRangeControls({
                   aria-pressed={active}
                   onClick={() => onBucketChange(option)}
                   className={cn(
-                    "h-8 px-3 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors",
-                    "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500",
+                    "h-8 px-3 text-xs capitalize transition-colors",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                     active
-                      ? "bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
+                      ? "bg-ink-700 text-bone-900 shadow-edge"
                       : "bg-ink-700 text-bone-500 hover:bg-ink-600 hover:text-bone-900",
                   )}
                 >
@@ -128,9 +124,7 @@ export function UsageTimeRangeControls({
       ) : null}
 
       <div className="border-t border-ink-500 pt-4">
-        <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-          personal counter
-        </div>
+        <div className="mb-2 text-xs text-bone-300">Personal counter</div>
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
           <Field label="Count from" id="usage-counter-start">
             <Input
@@ -148,7 +142,7 @@ export function UsageTimeRangeControls({
               size="md"
               onClick={() => onCounterStartChange(new Date().toISOString())}
             >
-              start now
+              Start now
             </Button>
             <Button
               type="button"
@@ -157,11 +151,11 @@ export function UsageTimeRangeControls({
               onClick={() => onCounterStartChange(undefined)}
               disabled={counterStart === undefined}
             >
-              clear
+              Clear
             </Button>
           </div>
         </div>
-        <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300">
+        <p className="mt-2 text-xs text-bone-300">
           {counterStart !== undefined
             ? `Counter floor applied · totals start at ${formatFriendly(counterStart)}`
             : "Optional · set any start time to reset your personal usage counter"}

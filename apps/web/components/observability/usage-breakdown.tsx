@@ -49,8 +49,8 @@ export function UsageBreakdownTable({
               : summary === undefined && loading
                 ? "loading route breakdown…"
                 : summary === undefined
-                  ? "loading route breakdown…"
-                  : "no route breakdown in this window"}
+                  ? "Loading route breakdown…"
+                  : "No route breakdown in this window"}
           </EmptyRow>
         ) : (
           rows.map((row) => (

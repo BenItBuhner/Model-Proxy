@@ -260,7 +260,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
 
       <div className="grid gap-6 xl:grid-cols-[minmax(280px,0.75fr)_minmax(0,1.25fr)]">
         <Panel
-          title="transcription request"
+          title="Transcription request"
           subtitle="OpenAI-compatible multipart input"
           className="overflow-hidden"
         >
@@ -268,7 +268,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
             <div className="overflow-hidden bg-ink-900 shadow-edge">
               <div className="flex items-center justify-between gap-4 border-b border-ink-500 px-4 py-3">
                 <div>
-                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-bone-500">
+                  <div className="flex items-center gap-2 text-xs text-bone-500">
                     <StatusDot
                       tone={
                         recordingState === "recording"
@@ -354,13 +354,11 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
                   >
                     Clear audio
                   </Button>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-300">
-                    {recordingStatus}
-                  </span>
+                  <span className="text-xs text-bone-300">{recordingStatus}</span>
                 </div>
 
                 {recordedUrl !== undefined ? (
-                  <audio controls src={recordedUrl} className="w-full accent-phosphor-500">
+                  <audio controls src={recordedUrl} className="w-full accent-bone-900">
                     <track kind="captions" />
                   </audio>
                 ) : null}
@@ -387,7 +385,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
                 }}
               />
               {file !== undefined ? (
-                <p className="mt-2 font-mono text-[11px] text-bone-300">
+                <p className="mt-2 text-xs text-bone-300">
                   {file.name} · {Math.ceil(file.size / 1024)} KB
                 </p>
               ) : null}
@@ -402,7 +400,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
                 disabled={models.length === 0}
-                className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 rounded-lg"
               >
                 {models.map((id) => (
                   <option key={id} value={id}>
@@ -419,7 +417,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
                   id="audio-format"
                   value={responseFormat}
                   onChange={(event) => setResponseFormat(event.target.value)}
-                  className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none"
+                  className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none rounded-lg"
                 >
                   {FORMATS.map((format) => (
                     <option key={format} value={format}>
@@ -462,7 +460,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
                   monospace
                 />
               </div>
-              <label className="flex min-w-36 cursor-pointer items-end gap-3 pb-2 font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500">
+              <label className="flex min-w-36 cursor-pointer items-end gap-3 pb-2 text-xs text-bone-500">
                 <input
                   type="checkbox"
                   checked={stream}
@@ -479,7 +477,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
               <Button type="button" variant="outline" onClick={stop} disabled={!busy}>
                 Stop
               </Button>
-              <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-bone-300">
+              <span className="flex items-center gap-2 text-xs text-bone-300">
                 <StatusDot
                   tone={busy ? "phosphor" : status.startsWith("error") ? "danger" : "muted"}
                 />
@@ -491,7 +489,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
 
         <div className="grid min-h-[620px] gap-6 xl:grid-rows-[minmax(320px,1fr)_260px]">
           <Panel
-            title="transcript"
+            title="Transcript"
             subtitle="Response body from the selected audio route"
             className="min-h-0"
             bodyClassName="min-h-0"
@@ -499,7 +497,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
             <div className="flex h-full min-h-0 flex-col gap-3">
               <div className="flex flex-wrap gap-2">
                 <Badge tone={result !== undefined && result.status < 400 ? "phosphor" : "muted"}>
-                  status {result?.status ?? "-"}
+                  Status {result?.status ?? "-"}
                 </Badge>
                 <Badge tone="muted">{result?.contentType || "no response yet"}</Badge>
               </div>
@@ -509,7 +507,7 @@ export function AudioBody({ embedded = false }: { embedded?: boolean }): React.R
             </div>
           </Panel>
 
-          <Panel title="events" className="min-h-0" bodyClassName="h-full p-0">
+          <Panel title="Events" className="min-h-0" bodyClassName="h-full p-0">
             <EventTimeline events={events} live={busy} onClear={() => setEvents([])} compact />
           </Panel>
         </div>

@@ -82,20 +82,20 @@ export default function SubscriptionsPage(): React.ReactElement {
       {error !== undefined ? <div className="font-mono text-xs text-alert-500">{error}</div> : null}
 
       <AccountGroup
-        title="chatgpt · codex"
+        title="ChatGPT · Codex"
         empty="No ChatGPT accounts yet. Sign in below."
         accounts={codex}
         onChange={reload}
       />
       <AccountGroup
-        title="claude · claude code only"
+        title="Claude · Claude Code only"
         empty="No Claude accounts yet. Paste a setup token below."
         accounts={claude}
         onChange={reload}
       />
 
       {other.length > 0 ? (
-        <AccountGroup title="other accounts" empty="" accounts={other} onChange={reload} />
+        <AccountGroup title="Other accounts" empty="" accounts={other} onChange={reload} />
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">
@@ -140,10 +140,10 @@ function AccountGroup({
 }
 
 function accountState(account: PoolAccount): { label: string; tone: BadgeTone } {
-  if (account.status === "disabled") return { label: "paused", tone: "muted" };
-  if (account.status === "error") return { label: "needs attention", tone: "danger" };
-  if (account.unavailable !== null) return { label: "benched", tone: "warning" };
-  return { label: "ready", tone: "phosphor" };
+  if (account.status === "disabled") return { label: "Paused", tone: "muted" };
+  if (account.status === "error") return { label: "Needs attention", tone: "danger" };
+  if (account.unavailable !== null) return { label: "Benched", tone: "warning" };
+  return { label: "Ready", tone: "phosphor" };
 }
 
 function AccountRow({
@@ -184,11 +184,11 @@ function AccountRow({
   return (
     <div className="space-y-4 p-5">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="font-mono text-sm text-bone-900">{account.label}</span>
+        <span className="text-sm font-medium text-bone-900">{account.label}</span>
         <Badge tone={state.tone}>{state.label}</Badge>
-        <Badge tone="bone">{account.plan_label ?? "plan not reported"}</Badge>
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          priority {account.priority}
+        <Badge tone="bone">{account.plan_label ?? "Plan not reported"}</Badge>
+        <span className="text-xs text-bone-300">
+          Priority {account.priority}
           {account.bound_sessions > 0
             ? ` · ${account.bound_sessions} live session${account.bound_sessions === 1 ? "" : "s"}`
             : ""}
@@ -197,7 +197,7 @@ function AccountRow({
       </div>
 
       {account.unavailable !== null ? (
-        <div className="font-mono text-[11px] text-[#FFB627]">
+        <div className="text-xs text-warn-500">
           {account.unavailable.reason}
           {account.unavailable.until !== null
             ? ` · back ${relative(account.unavailable.until)}`
@@ -205,7 +205,7 @@ function AccountRow({
         </div>
       ) : null}
       {account.status === "error" && account.last_error !== undefined ? (
-        <div className="font-mono text-[11px] text-alert-500">{account.last_error}</div>
+        <div className="text-xs text-alert-500">{account.last_error}</div>
       ) : null}
 
       {windows.length > 0 ? (
@@ -215,39 +215,44 @@ function AccountRow({
           ))}
         </div>
       ) : (
-        <div className="font-mono text-[11px] text-bone-300">
+        <div className="text-xs text-bone-300">
           No usage reading yet. Check usage, or send a request; the bars shown are whatever the
           provider reports for this plan.
         </div>
       )}
       {account.usage !== null ? (
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          read {relative(account.usage.observed_at)} from{" "}
-          {account.usage.source === "poll" ? "usage endpoint" : "response headers"}
+        <div className="text-xs text-bone-300">
+          Read {relative(account.usage.observed_at)} from{" "}
+          {account.usage.source === "poll" ? "the usage endpoint" : "response headers"}
         </div>
       ) : null}
 
       {account.can_manage ? (
-        <div className="flex flex-wrap items-end gap-3 border-t border-ink-500 pt-4">
-          <div className="w-[14ch]">
-            <Label htmlFor={`priority-${account.id}`} hint="higher first">
-              Priority
-            </Label>
-            <Input
-              id={`priority-${account.id}`}
-              monospace
-              value={priority}
-              onChange={(event) => setPriority(event.target.value)}
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy !== undefined}
-            onClick={() => void saveTuning()}
+        <div className="flex flex-wrap items-center gap-2 border-t border-ink-500 pt-3">
+          <label
+            htmlFor={`priority-${account.id}`}
+            className="text-xs text-bone-500"
+            title="Higher priority accounts are used first"
           >
-            save
-          </Button>
+            Priority
+          </label>
+          <Input
+            id={`priority-${account.id}`}
+            inputMode="numeric"
+            className="h-8 w-16 text-center tabular-nums"
+            value={priority}
+            onChange={(event) => setPriority(event.target.value)}
+          />
+          {priority !== String(account.priority) ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy !== undefined}
+              onClick={() => void saveTuning()}
+            >
+              Save
+            </Button>
+          ) : null}
           <span className="flex-1" />
           {account.family !== null ? (
             <Button
@@ -256,7 +261,7 @@ function AccountRow({
               disabled={busy !== undefined}
               onClick={() => void run("usage", () => poolAccountAction(account.id, "usage"))}
             >
-              {busy === "usage" ? "checking…" : "check usage"}
+              {busy === "usage" ? "Checking…" : "Check usage"}
             </Button>
           ) : null}
           {account.kind === "oauth" ? (
@@ -266,7 +271,7 @@ function AccountRow({
               disabled={busy !== undefined}
               onClick={() => void run("refresh", () => poolAccountAction(account.id, "refresh"))}
             >
-              {busy === "refresh" ? "refreshing…" : "refresh login"}
+              {busy === "refresh" ? "Refreshing…" : "Refresh login"}
             </Button>
           ) : null}
           {account.unavailable !== null ? (
@@ -278,7 +283,7 @@ function AccountRow({
                 void run("reset", () => poolAccountAction(account.id, "reset-cooldown"))
               }
             >
-              unbench
+              Unbench
             </Button>
           ) : null}
           <Button
@@ -293,7 +298,7 @@ function AccountRow({
               )
             }
           >
-            {account.status === "disabled" ? "resume" : "pause"}
+            {account.status === "disabled" ? "Resume" : "Pause"}
           </Button>
           <Button
             size="sm"
@@ -306,24 +311,22 @@ function AccountRow({
               }
             }}
           >
-            remove
+            Remove
           </Button>
         </div>
       ) : null}
-      {note !== undefined ? (
-        <div className="font-mono text-[11px] text-alert-500">{note}</div>
-      ) : null}
+      {note !== undefined ? <div className="text-xs text-alert-500">{note}</div> : null}
     </div>
   );
 }
 
 function WindowBar({ window: w }: { window: PoolWindow }): React.ReactElement {
   const used = Math.max(0, Math.min(100, w.used_percent));
-  const tone = used >= 100 ? "bg-alert-500" : used >= 80 ? "bg-[#FFB627]" : "bg-phosphor-500";
+  const tone = used >= 100 ? "bg-alert-500" : used >= 80 ? "bg-warn-500" : "bg-phosphor-500";
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between font-mono text-[10px] uppercase tracking-[0.16em]">
-        <span className="text-bone-700">{w.label}</span>
+      <div className="flex items-baseline justify-between text-xs">
+        <span className="inline-block text-bone-700 first-letter:uppercase">{w.label}</span>
         <span className="text-bone-300">
           {Math.round(100 - used)}% left
           {w.resets_at !== null ? ` · resets ${relative(w.resets_at)}` : ""}
@@ -415,7 +418,7 @@ function CodexLogin({
   }
 
   return (
-    <Panel title="add chatgpt account" subtitle={configured ?? "no codex provider configured"}>
+    <Panel title="Add ChatGPT account" subtitle={configured ?? "No Codex provider configured"}>
       <PanelBody className="space-y-4">
         <p className="text-sm text-bone-500">
           Sign in with the ChatGPT account you want to pool. A device code works from anywhere; the
@@ -428,7 +431,7 @@ function CodexLogin({
             disabled={configured === null || device !== undefined}
             onClick={() => void deviceLogin()}
           >
-            device code
+            Device code
           </Button>
           <Button
             size="sm"
@@ -436,7 +439,7 @@ function CodexLogin({
             disabled={configured === null}
             onClick={() => void browserLogin()}
           >
-            browser login
+            Browser login
           </Button>
           <Button
             size="sm"
@@ -444,13 +447,13 @@ function CodexLogin({
             disabled={configured === null}
             onClick={() => void importLocal()}
           >
-            import server login
+            Import server login
           </Button>
         </div>
         {device !== undefined ? (
-          <div className="space-y-2 bg-ink-700 p-4 shadow-edge">
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-              open{" "}
+          <div className="space-y-2 bg-ink-700 p-4 shadow-edge rounded-lg">
+            <div className="text-xs text-bone-300">
+              Open{" "}
               <a
                 className="text-phosphor-500 underline"
                 href={device.url}
@@ -462,9 +465,7 @@ function CodexLogin({
               and enter
             </div>
             <div className="font-mono text-2xl tracking-[0.3em] text-bone-900">{device.code}</div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-              waiting for approval…
-            </div>
+            <div className="text-xs text-bone-300">Waiting for approval…</div>
           </div>
         ) : null}
         {browser !== undefined ? (
@@ -484,14 +485,12 @@ function CodexLogin({
                 disabled={callback.trim() === ""}
                 onClick={() => void finishBrowser()}
               >
-                finish
+                Finish
               </Button>
             </div>
           </div>
         ) : null}
-        {note !== undefined ? (
-          <div className="font-mono text-[11px] text-bone-500">{note}</div>
-        ) : null}
+        {note !== undefined ? <div className="text-xs text-bone-500">{note}</div> : null}
       </PanelBody>
     </Panel>
   );
@@ -526,7 +525,7 @@ function ClaudeToken({
 
   return (
     <Panel
-      title="add claude account"
+      title="Add Claude account"
       subtitle={configured ?? "no claude-subscription provider configured"}
     >
       <PanelBody className="space-y-4">
@@ -567,11 +566,9 @@ function ClaudeToken({
           disabled={configured === null || token.trim() === ""}
           onClick={() => void submit()}
         >
-          add account
+          Add account
         </Button>
-        {note !== undefined ? (
-          <div className="font-mono text-[11px] text-bone-500">{note}</div>
-        ) : null}
+        {note !== undefined ? <div className="text-xs text-bone-500">{note}</div> : null}
       </PanelBody>
     </Panel>
   );
@@ -615,7 +612,7 @@ function OtherAccount({ onAdded }: { onAdded: () => void }): React.ReactElement 
   }
 
   return (
-    <Panel title="other accounts" subtitle="supergrok · provider tokens">
+    <Panel title="Other accounts" subtitle="SuperGrok · provider tokens">
       <PanelBody className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <Button
@@ -624,11 +621,11 @@ function OtherAccount({ onAdded }: { onAdded: () => void }): React.ReactElement 
             disabled={device !== undefined}
             onClick={() => void superGrok()}
           >
-            connect supergrok
+            Connect SuperGrok
           </Button>
           {device !== undefined ? (
-            <span className="font-mono text-[11px] text-bone-500">
-              open{" "}
+            <span className="text-xs text-bone-500">
+              Open{" "}
               <a
                 className="text-phosphor-500 underline"
                 href={device.url}
@@ -669,12 +666,10 @@ function OtherAccount({ onAdded }: { onAdded: () => void }): React.ReactElement 
             disabled={provider.trim() === "" || token.trim() === ""}
             onClick={() => void attach()}
           >
-            attach
+            Attach
           </Button>
         </div>
-        {note !== undefined ? (
-          <div className="font-mono text-[11px] text-bone-500">{note}</div>
-        ) : null}
+        {note !== undefined ? <div className="text-xs text-bone-500">{note}</div> : null}
       </PanelBody>
     </Panel>
   );
@@ -683,7 +678,7 @@ function OtherAccount({ onAdded }: { onAdded: () => void }): React.ReactElement 
 function SetupNotes(): React.ReactElement {
   const origin = typeof window === "undefined" ? "https://your-proxy" : window.location.origin;
   return (
-    <Panel title="using the pool">
+    <Panel title="Using the pool">
       <PanelBody className="space-y-3 text-sm text-bone-500">
         <p>
           Route a logical model to the <code className="font-mono text-bone-900">codex</code> or{" "}
@@ -692,7 +687,7 @@ function SetupNotes(): React.ReactElement {
           <code className="font-mono text-bone-900">claude-opus-5-5</code>).
         </p>
         <p>Point Claude Code at the proxy with your own proxy key:</p>
-        <pre className="overflow-x-auto bg-ink-700 p-4 font-mono text-xs text-bone-900 shadow-edge">
+        <pre className="overflow-x-auto bg-ink-700 p-4 font-mono text-xs text-bone-900 shadow-edge rounded-lg">
           {`export ANTHROPIC_BASE_URL=${origin}\nexport ANTHROPIC_AUTH_TOKEN=<your proxy API key>`}
         </pre>
         <p>

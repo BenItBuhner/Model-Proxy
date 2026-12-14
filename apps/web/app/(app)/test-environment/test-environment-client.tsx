@@ -44,9 +44,9 @@ export function TestEnvironmentClient(): React.ReactElement {
           type="button"
           onClick={() => setTab("env")}
           className={cn(
-            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            "border px-3 py-2 text-xs transition-colors",
             tab === "env"
-              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              ? "border-bone-900 bg-ink-700 text-bone-900"
               : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
           )}
         >
@@ -56,9 +56,9 @@ export function TestEnvironmentClient(): React.ReactElement {
           type="button"
           onClick={() => setTab("test")}
           className={cn(
-            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            "border px-3 py-2 text-xs transition-colors",
             tab === "test"
-              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              ? "border-bone-900 bg-ink-700 text-bone-900"
               : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
           )}
         >
@@ -68,9 +68,9 @@ export function TestEnvironmentClient(): React.ReactElement {
           type="button"
           onClick={() => setTab("audio")}
           className={cn(
-            "border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors",
+            "border px-3 py-2 text-xs transition-colors",
             tab === "audio"
-              ? "border-phosphor-500 bg-phosphor-50 text-bone-900"
+              ? "border-bone-900 bg-ink-700 text-bone-900"
               : "border-ink-500 text-bone-500 hover:border-ink-200 hover:bg-ink-700 hover:text-bone-900",
           )}
         >
