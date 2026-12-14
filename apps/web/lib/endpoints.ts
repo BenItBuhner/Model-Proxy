@@ -554,6 +554,10 @@ export async function discoverProxies(options: {
 
 export interface PoolWindow {
   id: string;
+  /** Derived from what the upstream reports, e.g. "weekly", "weekly · fable". */
+  label: string;
+  /** Model scope; null = applies to every model. */
+  scope: string | null;
   used_percent: number;
   resets_at: string | null;
   window_minutes: number | null;
@@ -566,11 +570,12 @@ export interface PoolAccount {
   kind: "oauth" | "token";
   label: string;
   email?: string;
-  plan?: string;
+  /** The upstream's own plan id, detected — never chosen by hand. */
+  plan: string | null;
+  /** Display form of `plan`. */
+  plan_label: string | null;
   status: "active" | "error" | "disabled";
   priority: number;
-  plan_weight: number;
-  plan_weight_override: number | null;
   last_error?: string;
   last_used_at?: string;
   expires_at?: string;
@@ -603,7 +608,6 @@ export async function getPoolStatus(): Promise<PoolStatus> {
 export async function addClaudeSetupToken(body: {
   access_token: string;
   label?: string;
-  plan_weight?: number;
 }): Promise<{ account: PoolAccount }> {
   return apiFetch("/v1/accounts/claude/token", { method: "POST", body });
 }
@@ -614,7 +618,6 @@ export async function patchPoolAccount(
     label?: string;
     status?: "active" | "disabled";
     priority?: number;
-    plan_weight?: number | null;
   },
 ): Promise<{ account: PoolAccount }> {
   return apiFetch(`/v1/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });

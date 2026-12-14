@@ -1,13 +1,21 @@
+import { providerConfigLoader } from "../config/provider-loader.ts";
 import { createLogger } from "../observability/logger.ts";
 import { envInt } from "../shared/utils.ts";
-import { listAccounts, type ProviderAccount } from "../storage/account-store.ts";
+import { listAccounts, patchAccount, type ProviderAccount } from "../storage/account-store.ts";
 import { refreshAccountOnce, resolveAccountContext } from "./account-auth.ts";
 import { recordSnapshot } from "./pool.ts";
-import { parseCodexUsagePayload, type QuotaSnapshot } from "./quota.ts";
+import {
+  parseClaudeProfilePlan,
+  parseClaudeUsagePayload,
+  parseCodexUsagePayload,
+  type QuotaSnapshot,
+} from "./quota.ts";
 
 const log = createLogger("accounts.usage");
 
 const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+const CLAUDE_API_ORIGIN = "https://api.anthropic.com";
+const CLAUDE_OAUTH_BETA = "oauth-2025-04-20";
 const POLL_INTERVAL_MS = envInt("POOL_USAGE_POLL_SECONDS", 600) * 1000;
 /** Refresh access tokens this long before they expire. */
 const REFRESH_LEAD_MS = envInt("POOL_TOKEN_REFRESH_LEAD_SECONDS", 3600) * 1000;
@@ -23,23 +31,57 @@ export function accountFamily(
 }
 
 /**
- * Read a Codex account's 5-hour / weekly windows directly. Claude has no
- * equivalent the proxy may call; its windows are learned from Claude Code's
- * own responses.
+ * Where a Claude account's provider talks to Anthropic. The OAuth usage and
+ * profile endpoints live on the same origin as `/v1/messages`, so a provider
+ * pointed at a relay (or a test upstream) is polled there too.
+ */
+function claudeApiOrigin(account: ProviderAccount): string {
+  try {
+    const base = providerConfigLoader.loadProvider(account.provider).endpoints.base_url;
+    if (typeof base === "string" && base.length > 0)
+      return base.replace(/\/v1\/?$/, "").replace(/\/$/, "");
+  } catch {
+    // fall through to the public API
+  }
+  return CLAUDE_API_ORIGIN;
+}
+
+/**
+ * Read an account's usage windows from the provider's own usage endpoint —
+ * the one its CLI shows (Codex `/status`, Claude Code `/usage`). Every window
+ * the endpoint reports is kept, so plans with different bars (no 5-hour bar,
+ * a separate per-model weekly bar, ...) need no code change.
  */
 export async function pollAccountUsage(
   account: ProviderAccount,
   fetcher: typeof fetch = fetch,
 ): Promise<QuotaSnapshot | undefined> {
-  if (accountFamily(account) !== "codex") return undefined;
   const ctx = await resolveAccountContext({
     apiKey: `account:${account.id}`,
     baseUrlOverride: undefined,
     timeoutSeconds: 20,
     signal: AbortSignal.timeout(20_000),
   });
+  const snapshot =
+    accountFamily(account) === "codex"
+      ? await pollCodex(account, ctx.apiKey, fetcher)
+      : await pollClaude(account, ctx.apiKey, fetcher);
+  if (snapshot !== undefined) {
+    recordSnapshot(account.id, snapshot);
+    if (snapshot.plan !== undefined && snapshot.plan !== account.plan) {
+      patchAccount(account.id, { plan: snapshot.plan });
+    }
+  }
+  return snapshot;
+}
+
+async function pollCodex(
+  account: ProviderAccount,
+  token: string,
+  fetcher: typeof fetch,
+): Promise<QuotaSnapshot | undefined> {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${ctx.apiKey}`,
+    Authorization: `Bearer ${token}`,
     Accept: "application/json",
     "OpenAI-Beta": "codex-1",
     originator: "codex_cli_rs",
@@ -49,19 +91,49 @@ export async function pollAccountUsage(
   if (!response.ok) {
     throw new Error(`Codex usage request failed (${response.status})`);
   }
-  const snapshot = parseCodexUsagePayload(await response.json());
-  if (snapshot !== undefined) recordSnapshot(account.id, snapshot);
-  return snapshot;
+  return parseCodexUsagePayload(await response.json());
+}
+
+async function pollClaude(
+  account: ProviderAccount,
+  token: string,
+  fetcher: typeof fetch,
+): Promise<QuotaSnapshot | undefined> {
+  const origin = claudeApiOrigin(account);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/json",
+    "anthropic-beta": CLAUDE_OAUTH_BETA,
+  };
+  const get = (path: string) =>
+    fetcher(`${origin}${path}`, { headers, signal: AbortSignal.timeout(20_000) });
+  const usage = await get("/api/oauth/usage");
+  if (!usage.ok) {
+    // Setup tokens are inference-only on some plans; the windows are then
+    // learned from response headers instead.
+    if (usage.status === 401 || usage.status === 403) return undefined;
+    throw new Error(`Claude usage request failed (${usage.status})`);
+  }
+  const snapshot = parseClaudeUsagePayload(await usage.json());
+  if (snapshot === undefined) return undefined;
+  let plan: string | undefined;
+  try {
+    const profile = await get("/api/oauth/profile");
+    if (profile.ok) plan = parseClaudeProfilePlan(await profile.json());
+  } catch {
+    // plan stays unknown
+  }
+  return { ...snapshot, plan: plan ?? snapshot.plan };
 }
 
 /**
- * Background upkeep: refresh Codex tokens ahead of expiry, give errored
- * accounts a periodic second chance, and keep Codex usage windows current so
- * idle accounts are scheduled on real numbers.
+ * Background upkeep: refresh OAuth tokens ahead of expiry, give errored
+ * accounts a periodic second chance, and keep usage windows current so idle
+ * accounts are scheduled on real numbers.
  */
 export async function runPoolMaintenance(nowMs = Date.now()): Promise<void> {
   for (const account of listAccounts()) {
-    if (account.status === "disabled" || accountFamily(account) !== "codex") continue;
+    if (account.status === "disabled") continue;
     try {
       const expiresAt = account.expiresAt !== undefined ? Date.parse(account.expiresAt) : undefined;
       const lastAttempt = Date.parse(account.updatedAt);
@@ -97,6 +169,21 @@ export function startPoolMaintenance(): void {
   timer = setInterval(tick, POLL_INTERVAL_MS);
   timer.unref?.();
   setTimeout(tick, 15_000).unref?.();
+}
+
+/**
+ * Read a newly attached account's plan and windows now rather than at the
+ * next tick. Only while background maintenance runs (so tests and
+ * maintenance-off deployments never call out).
+ */
+export function pollSoon(account: ProviderAccount): void {
+  if (timer === undefined) return;
+  void pollAccountUsage(account).catch((error: unknown) =>
+    log.warn("initial usage read failed", {
+      accountId: account.id,
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  );
 }
 
 export function stopPoolMaintenance(): void {

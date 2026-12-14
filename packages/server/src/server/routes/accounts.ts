@@ -10,12 +10,13 @@ import {
   type CodexDeviceFlow,
 } from "../../accounts/codex-oauth.ts";
 import { accountPoolView, clearAccountCooldown, forgetAccount } from "../../accounts/pool.ts";
+import { planLabel } from "../../accounts/quota.ts";
 import {
   beginSuperGrokDeviceFlow,
   pollSuperGrokDeviceFlow,
   type SuperGrokDeviceFlow,
 } from "../../accounts/supergrok-oauth.ts";
-import { accountFamily, pollAccountUsage } from "../../accounts/usage-poller.ts";
+import { accountFamily, pollAccountUsage, pollSoon } from "../../accounts/usage-poller.ts";
 import { providerRegistry } from "../../providers/registry.ts";
 import { providerConfigLoader } from "../../config/provider-loader.ts";
 import {
@@ -120,13 +121,13 @@ export function createAccountRoutes(): Hono {
       provider,
       kind: "token",
       label: optionalString(body["label"]) ?? "Claude subscription",
-      plan: optionalString(body["plan"]),
       accessToken: token,
       ownerUserId: actor.userId,
-      ...optionalWeight(body["plan_weight"]),
       metadata: { family: "claude", source: "setup-token" },
     });
     audit(actor, "provider_account.created", account);
+    // Learn the plan and windows now instead of at the next maintenance tick.
+    pollSoon(account);
     return c.json({ account: publicAccount(account, actor) }, 201);
   });
 
@@ -170,27 +171,11 @@ export function createAccountRoutes(): Hono {
     ) {
       return c.json({ error: "priority must be an integer between -1000 and 1000" }, 400);
     }
-    const weight = body["plan_weight"];
-    if (
-      weight !== undefined &&
-      weight !== null &&
-      (typeof weight !== "number" || !(weight > 0) || weight > 1000)
-    ) {
-      return c.json(
-        { error: "plan_weight must be a positive number (or null to derive from plan)" },
-        400,
-      );
-    }
     const updated = patchAccount(account.id, {
       label: optionalString(body["label"]),
       status:
         body["status"] === "active" || body["status"] === "disabled" ? body["status"] : undefined,
       ...(typeof priority === "number" ? { priority } : {}),
-      ...(weight === null
-        ? { planWeight: null }
-        : typeof weight === "number"
-          ? { planWeight: weight }
-          : {}),
     });
     audit(actor!, "provider_account.updated", account);
     return c.json({ account: publicAccount(updated!, actor) });
@@ -222,22 +207,23 @@ export function createAccountRoutes(): Hono {
     }
   });
 
-  /** Read usage windows now (Codex). Claude windows come from Claude Code's own traffic. */
+  /** Read usage windows now from the provider's own usage endpoint. */
   app.post("/v1/accounts/:accountId/usage", async (c) => {
     const actor = principal(c);
     const account = getAccount(c.req.param("accountId"));
     if (account === undefined) return c.json({ error: "Account not found" }, 404);
     if (!principalCanManageAccount(actor, account)) return c.json({ error: "Forbidden" }, 403);
-    if (accountFamily(account) !== "codex") {
-      return c.json(
-        {
-          error: "Claude usage is learned from Claude Code responses; send a request to update it.",
-        },
-        400,
-      );
-    }
     try {
-      await pollAccountUsage(account);
+      const snapshot = await pollAccountUsage(account);
+      if (snapshot === undefined && accountFamily(account) === "claude") {
+        return c.json(
+          {
+            error:
+              "This token cannot read Claude usage; the bars update from Claude Code responses instead.",
+          },
+          409,
+        );
+      }
       return c.json({ account: publicAccount(getAccount(account.id)!, actor) });
     } catch (error) {
       return c.json({ error: (error as Error).message }, 502);
@@ -400,12 +386,12 @@ function publicAccount(
     label: account.label,
     email: account.email,
     account_id: account.accountId,
-    plan: account.plan ?? pool.snapshot?.plan,
+    // Detected from the upstream (usage endpoint / response headers), never chosen by hand.
+    plan: pool.snapshot?.plan ?? account.plan ?? null,
+    plan_label: planLabel(pool.snapshot?.plan ?? account.plan) ?? null,
     owner_user_id: account.ownerUserId,
     status: account.status,
     priority: account.priority,
-    plan_weight: pool.planWeight,
-    plan_weight_override: account.planWeight ?? null,
     last_error: account.lastError,
     last_used_at: account.lastUsedAt,
     last_refreshed_at: account.lastRefreshedAt,
@@ -418,6 +404,8 @@ function publicAccount(
           limit_reached: pool.snapshot.limitReached,
           windows: pool.snapshot.windows.map((w) => ({
             id: w.id,
+            label: w.label,
+            scope: w.scope ?? null,
             used_percent: Math.round(w.usedPercent * 10) / 10,
             resets_at: w.resetsAtMs !== undefined ? new Date(w.resetsAtMs).toISOString() : null,
             window_minutes: w.windowMinutes ?? null,
@@ -455,8 +443,4 @@ function audit(actor: Principal, type: string, account: ProviderAccount): void {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function optionalWeight(value: unknown): { planWeight?: number } {
-  return typeof value === "number" && value > 0 && value <= 1000 ? { planWeight: value } : {};
 }

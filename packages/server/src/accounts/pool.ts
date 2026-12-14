@@ -10,9 +10,10 @@ import {
   governingWindows,
   isWindowSpent,
   longWindow,
+  normalizeSnapshot,
   parseClaudeQuotaHeaders,
   parseCodexQuotaHeaders,
-  shortWindow,
+  tightestWindow,
   type PoolFamily,
   type QuotaExhaustion,
   type QuotaSnapshot,
@@ -26,14 +27,16 @@ import {
  *      so hopping accounts mid-conversation re-pays every cache write);
  *   2. priority tier (explicit, per account);
  *   3. accounts with no fresh reading (so the pool learns their windows);
- *   4. soonest weekly reset ("soonest-reset-first": quota left when a window
- *      resets is wasted, so drain the window that expires first);
- *   5. lower weekly usage, then least recently used.
+ *   4. soonest reset of the longest gating window ("soonest-reset-first":
+ *      quota left when a window resets is wasted, so drain that one first);
+ *   5. lower usage of that window, then least recently used.
  *
- * Accounts that are cooling down, or whose governing window is spent, are
- * skipped entirely. Accounts whose 5-hour headroom falls under the reserve
- * (plan weight × % left < reserve) drop to the back of their tier, so a heavy
- * session does not run one account into the wall while others idle.
+ * "Gating windows" are whatever the upstream reports for this account and
+ * model (see quota.ts): no plan table, no assumed 5-hour or per-model bars.
+ * Accounts that are cooling down, or whose gating window is spent, are
+ * skipped entirely. Accounts whose tightest gating window has less than the
+ * reserve left drop to the back of their tier, so a heavy session does not
+ * run one account into the wall while others idle.
  */
 
 const log = createLogger("accounts.pool");
@@ -86,7 +89,7 @@ function hydrate(): void {
       const state = freshState();
       if (row.snapshotJson !== undefined) {
         try {
-          state.snapshot = JSON.parse(row.snapshotJson) as QuotaSnapshot;
+          state.snapshot = normalizeSnapshot(JSON.parse(row.snapshotJson) as QuotaSnapshot);
         } catch {
           // ignore a corrupt snapshot; the next response re-learns it
         }
@@ -309,30 +312,16 @@ export function unavailability(
   return undefined;
 }
 
-/** Default capacity weights by reported plan (relative to Plus/Pro = 1). */
-export function planWeightOf(
-  account: Pick<ProviderAccount, "planWeight" | "plan">,
-  snapshotPlan?: string,
-): number {
-  if (account.planWeight !== undefined && account.planWeight > 0) return account.planWeight;
-  const plan = (account.plan ?? snapshotPlan ?? "").toLowerCase();
-  if (plan.includes("pro")) return 20;
-  if (plan.includes("max") && plan.includes("20")) return 20;
-  if (plan.includes("max")) return 5;
-  if (plan.includes("team") || plan.includes("business") || plan.includes("enterprise")) return 2;
-  if (plan.includes("free")) return 0.25;
-  return 1;
-}
-
 export interface PoolOrderOptions {
   model: string | undefined;
   sessionKey: string | undefined;
   nowMs?: number;
 }
 
-export function orderPool<
-  T extends Pick<ProviderAccount, "id" | "priority" | "planWeight" | "plan">,
->(accounts: T[], options: PoolOrderOptions): T[] {
+export function orderPool<T extends Pick<ProviderAccount, "id" | "priority">>(
+  accounts: T[],
+  options: PoolOrderOptions,
+): T[] {
   const nowMs = options.nowMs ?? Date.now();
   const usable = accounts.filter((a) => unavailability(a.id, options.model, nowMs) === undefined);
 
@@ -340,11 +329,9 @@ export function orderPool<
     const state = stateOf(account.id);
     const snapshot = state.snapshot;
     const fresh = snapshot !== undefined && nowMs - snapshot.observedAtMs <= STALE_READING_MS;
-    const short = snapshot !== undefined ? shortWindow(snapshot) : undefined;
-    const long = snapshot !== undefined ? longWindow(snapshot) : undefined;
-    const weight = planWeightOf(account, snapshot?.plan);
-    const headroomOk =
-      short === undefined || weight * (100 - short.usedPercent) >= HEADROOM_RESERVE;
+    const tight = snapshot !== undefined ? tightestWindow(snapshot, options.model) : undefined;
+    const long = snapshot !== undefined ? longWindow(snapshot, options.model) : undefined;
+    const headroomOk = tight === undefined || 100 - tight.usedPercent >= HEADROOM_RESERVE;
     const longReset =
       long?.resetsAtMs !== undefined && long.resetsAtMs > nowMs
         ? long.resetsAtMs
@@ -374,7 +361,7 @@ export function orderPool<
   if (bound !== undefined) {
     const index = ordered.findIndex((a) => a.id === bound);
     const entry = index >= 0 ? scored.find((s) => s.account.id === bound) : undefined;
-    // A bound account keeps its session unless its 5h headroom is gone.
+    // A bound account keeps its session unless its headroom is gone.
     if (index > 0 && entry?.headroomOk === true) {
       const [hit] = ordered.splice(index, 1);
       ordered.unshift(hit!);
@@ -414,12 +401,11 @@ export function bindSession(
 export interface AccountPoolView {
   snapshot: QuotaSnapshot | undefined;
   unavailable: Unavailability | undefined;
-  planWeight: number;
   boundSessions: number;
 }
 
 export function accountPoolView(
-  account: Pick<ProviderAccount, "id" | "planWeight" | "plan">,
+  account: Pick<ProviderAccount, "id">,
   nowMs = Date.now(),
 ): AccountPoolView {
   const state = stateOf(account.id);
@@ -430,7 +416,6 @@ export function accountPoolView(
   return {
     snapshot: state.snapshot,
     unavailable: unavailability(account.id, undefined, nowMs),
-    planWeight: planWeightOf(account, state.snapshot?.plan),
     boundSessions,
   };
 }

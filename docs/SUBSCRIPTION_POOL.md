@@ -14,16 +14,25 @@ The pool is part of the legacy layer: it is on by default and switched off, with
 
 For each request the pool orders the caller's active accounts for the provider:
 
-1. the account this conversation is already bound to, while its 5-hour headroom lasts (prompt caches are per account);
+1. the account this conversation is already bound to, while it has headroom (prompt caches are per account);
 2. higher `priority` first;
-3. accounts whose 5-hour headroom (plan weight × % left) is below `POOL_HEADROOM_RESERVE` go last;
+3. accounts whose tightest gating window has less than `POOL_HEADROOM_RESERVE` percent left go last;
 4. accounts with no fresh reading go first, so the pool learns their windows;
-5. soonest weekly reset first, so quota that is about to expire gets used;
-6. lower weekly use, then least recently used.
+5. soonest reset of the longest gating window first, so quota that is about to expire gets used;
+6. lower use of that window, then least recently used.
 
-The pool skips accounts that are paused, benched, or out of a governing window. Claude's per-model weekly windows (`7d_opus`, `7d_sonnet`) apply only to that model family.
+The pool skips accounts that are paused, benched, or out of a gating window.
 
-Usage readings come from response headers: `x-codex-primary/secondary-*`, and `anthropic-ratelimit-unified-*` for Claude. For Codex they also come from `GET chatgpt.com/backend-api/wham/usage`, polled every `POOL_USAGE_POLL_SECONDS`. A usage-limit error benches the account until the reset time in the error (plus up to 15 s of jitter). Without a reset time, the bench backs off exponentially from 1 minute to 30 minutes. Ordinary transient 429s keep the normal cooldown handling. Benches and readings are stored in `provider_account_quota` and survive restarts.
+### Plans and windows are discovered, not configured
+
+The proxy has no table of plans, multipliers or windows. Providers change these often: Claude plans differ in whether they have a 5-hour bar, some models get their own weekly bar, and ChatGPT keeps adding Pro tiers. So the pool reads whatever the upstream reports:
+
+- **Windows.** Each `anthropic-ratelimit-unified-<claim>-*` header with a time-shaped claim (`5h`, `7d`, `7d_<model>`), and each key of Claude's `/api/oauth/usage` (`five_hour`, `seven_day`, `seven_day_<model>`, …), is a window. Null keys are windows the plan does not have, so they do not appear. Codex follows `codex-rs`: `x-codex-primary/secondary-*`, any other `x-<limit>-primary-*` family (additional per-model limits, named by `x-<limit>-limit-name`), and `rate_limit` plus `additional_rate_limits[]` from `chatgpt.com/backend-api/wham/usage`.
+- **Scope.** A window name's suffix (`fable` in `7d_fable`), or a Codex additional limit's name, is its scope. A scoped window gates only models whose id contains it. Unscoped windows gate every model. A spent per-model bar benches that model on that account, not the whole account.
+- **Plan.** The plan is the provider's own id: Codex `plan_type` (`plus`, `prolite`, `pro`, `promax`, …), Claude's `organization.rate_limit_tier` from `/api/oauth/profile`. The UI shows it title-cased (`default_claude_max_5x` → "Max 5x"). When a token cannot read the profile (setup tokens are often inference-only), the plan shows as "not reported" and the windows are learned from response headers.
+- **Capacity.** Headroom is compared as percent of each account's own windows, so there are no plan weights to keep up to date.
+
+Both families' usage endpoints are polled every `POOL_USAGE_POLL_SECONDS`, and right after a Claude account is attached. A usage-limit error benches the account until the reset time in the error (plus up to 15 s of jitter). Without a reset time, the bench backs off exponentially from 1 minute to 30 minutes. Ordinary transient 429s keep the normal cooldown handling. Benches and readings are stored in `provider_account_quota` and survive restarts.
 
 A conversation is identified, in order of preference, by:
 
@@ -62,13 +71,11 @@ A conversation is identified, in order of preference, by:
 
 | Variable                          | Default | Meaning                                           |
 | --------------------------------- | ------- | ------------------------------------------------- |
-| `POOL_HEADROOM_RESERVE`           | 10      | Minimum plan weight × % of the 5-hour window left |
+| `POOL_HEADROOM_RESERVE`           | 10      | Minimum % left in the tightest gating window      |
 | `POOL_STALE_READING_SECONDS`      | 3600    | Older readings count as unknown                   |
 | `POOL_SESSION_AFFINITY_SECONDS`   | 3600    | How long a conversation stays bound to an account |
-| `POOL_USAGE_POLL_SECONDS`         | 600     | Codex usage poll and token-refresh interval       |
+| `POOL_USAGE_POLL_SECONDS`         | 600     | Usage poll and token-refresh interval             |
 | `POOL_TOKEN_REFRESH_LEAD_SECONDS` | 3600    | Refresh Codex logins this long before they expire |
-
-Plan weights default from the reported plan (Pro or Max 20x = 20, Max = 5, Team = 2, Free = 0.25, otherwise 1). Override them per account.
 
 ## Known limits
 

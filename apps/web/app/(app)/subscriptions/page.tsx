@@ -27,19 +27,6 @@ import {
   type PoolWindow,
 } from "@/lib/endpoints";
 
-const WINDOW_LABELS: Record<string, string> = {
-  "5h": "5-hour",
-  "7d": "weekly",
-  "7d_opus": "weekly · opus",
-  "7d_sonnet": "weekly · sonnet",
-};
-
-const CLAUDE_PLANS = [
-  { label: "Pro", weight: 1 },
-  { label: "Max 5x", weight: 5 },
-  { label: "Max 20x", weight: 20 },
-] as const;
-
 export default function SubscriptionsPage(): React.ReactElement {
   const [accounts, setAccounts] = useState<PoolAccount[]>([]);
   const [status, setStatus] = useState<PoolStatus | undefined>();
@@ -169,9 +156,6 @@ function AccountRow({
   const [busy, setBusy] = useState<string | undefined>();
   const [note, setNote] = useState<string | undefined>();
   const [priority, setPriority] = useState(String(account.priority));
-  const [weight, setWeight] = useState(
-    account.plan_weight_override !== null ? String(account.plan_weight_override) : "",
-  );
   const state = accountState(account);
 
   async function run(label: string, action: () => Promise<unknown>): Promise<void> {
@@ -189,14 +173,11 @@ function AccountRow({
 
   async function saveTuning(): Promise<void> {
     const p = Number(priority);
-    const w = weight.trim() === "" ? null : Number(weight);
-    if (!Number.isInteger(p) || (w !== null && !(w > 0))) {
-      setNote(
-        "Priority must be a whole number; weight must be positive (or blank for the plan default).",
-      );
+    if (!Number.isInteger(p)) {
+      setNote("Priority must be a whole number.");
       return;
     }
-    await run("save", () => patchPoolAccount(account.id, { priority: p, plan_weight: w }));
+    await run("save", () => patchPoolAccount(account.id, { priority: p }));
   }
 
   const windows = account.usage?.windows ?? [];
@@ -205,9 +186,9 @@ function AccountRow({
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-sm text-bone-900">{account.label}</span>
         <Badge tone={state.tone}>{state.label}</Badge>
-        {account.plan !== undefined ? <Badge tone="bone">{account.plan}</Badge> : null}
+        <Badge tone="bone">{account.plan_label ?? "plan not reported"}</Badge>
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          weight {account.plan_weight} · priority {account.priority}
+          priority {account.priority}
           {account.bound_sessions > 0
             ? ` · ${account.bound_sessions} live session${account.bound_sessions === 1 ? "" : "s"}`
             : ""}
@@ -235,10 +216,8 @@ function AccountRow({
         </div>
       ) : (
         <div className="font-mono text-[11px] text-bone-300">
-          No usage reading yet.{" "}
-          {account.family === "codex"
-            ? "Check usage, or send a request."
-            : "It appears after the next Claude Code request."}
+          No usage reading yet. Check usage, or send a request; the bars shown are whatever the
+          provider reports for this plan.
         </div>
       )}
       {account.usage !== null ? (
@@ -261,18 +240,6 @@ function AccountRow({
               onChange={(event) => setPriority(event.target.value)}
             />
           </div>
-          <div className="w-[14ch]">
-            <Label htmlFor={`weight-${account.id}`} hint="blank = plan">
-              Weight
-            </Label>
-            <Input
-              id={`weight-${account.id}`}
-              monospace
-              placeholder={String(account.plan_weight)}
-              value={weight}
-              onChange={(event) => setWeight(event.target.value)}
-            />
-          </div>
           <Button
             size="sm"
             variant="outline"
@@ -282,7 +249,7 @@ function AccountRow({
             save
           </Button>
           <span className="flex-1" />
-          {account.family === "codex" ? (
+          {account.family !== null ? (
             <Button
               size="sm"
               variant="ghost"
@@ -356,7 +323,7 @@ function WindowBar({ window: w }: { window: PoolWindow }): React.ReactElement {
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between font-mono text-[10px] uppercase tracking-[0.16em]">
-        <span className="text-bone-700">{WINDOW_LABELS[w.id] ?? w.id}</span>
+        <span className="text-bone-700">{w.label}</span>
         <span className="text-bone-300">
           {Math.round(100 - used)}% left
           {w.resets_at !== null ? ` · resets ${relative(w.resets_at)}` : ""}
@@ -365,7 +332,7 @@ function WindowBar({ window: w }: { window: PoolWindow }): React.ReactElement {
       <div
         className="h-1.5 w-full bg-ink-500"
         role="meter"
-        aria-label={`${WINDOW_LABELS[w.id] ?? w.id} usage`}
+        aria-label={`${w.label} usage`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={used}
@@ -539,7 +506,6 @@ function ClaudeToken({
 }): React.ReactElement {
   const [token, setToken] = useState("");
   const [label, setLabel] = useState("");
-  const [weight, setWeight] = useState<number>(5);
   const [note, setNote] = useState<string | undefined>();
 
   async function submit(): Promise<void> {
@@ -548,7 +514,6 @@ function ClaudeToken({
       await addClaudeSetupToken({
         access_token: token.trim(),
         ...(label.trim() !== "" ? { label: label.trim() } : {}),
-        plan_weight: weight,
       });
       setToken("");
       setLabel("");
@@ -593,24 +558,10 @@ function ClaudeToken({
               onChange={(event) => setLabel(event.target.value)}
             />
           </div>
-          <div>
-            <Label htmlFor="claude-plan">Plan</Label>
-            <div id="claude-plan" className="flex gap-2 pt-1" role="radiogroup">
-              {CLAUDE_PLANS.map((plan) => (
-                <Button
-                  key={plan.label}
-                  size="sm"
-                  variant={weight === plan.weight ? "primary" : "outline"}
-                  role="radio"
-                  aria-checked={weight === plan.weight}
-                  onClick={() => setWeight(plan.weight)}
-                >
-                  {plan.label}
-                </Button>
-              ))}
-            </div>
-          </div>
         </div>
+        <p className="text-xs text-bone-300">
+          The plan and its usage bars are read from Anthropic once the account is added.
+        </p>
         <Button
           size="sm"
           disabled={configured === null || token.trim() === ""}

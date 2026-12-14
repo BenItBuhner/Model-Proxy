@@ -12,7 +12,6 @@ import {
   observeResponseHeaders,
   observeUpstreamError,
   orderPool,
-  planWeightOf,
   recordSnapshot,
   resetPoolStateForTests,
   unavailability,
@@ -20,12 +19,20 @@ import {
 import {
   classifyQuotaError,
   epochMs,
+  governingWindows,
+  normalizeSnapshot,
+  parseClaudeProfilePlan,
   parseClaudeQuotaHeaders,
+  parseClaudeUsagePayload,
   parseCodexQuotaHeaders,
   parseCodexUsagePayload,
+  parseWindowName,
+  planLabel,
+  type QuotaSnapshot,
 } from "../src/accounts/quota.ts";
 import { deriveSessionKey, isClaudeCodeClient } from "../src/accounts/session-key.ts";
-import { createAccount } from "../src/storage/account-store.ts";
+import { pollAccountUsage } from "../src/accounts/usage-poller.ts";
+import { createAccount, getAccount } from "../src/storage/account-store.ts";
 import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
 
@@ -47,20 +54,19 @@ afterEach(() => {
   rmWithRetry(root, { recursive: true, force: true });
 });
 
-function account(
-  id: string,
-  extra: { priority?: number; planWeight?: number; plan?: string } = {},
-) {
-  return { id, priority: extra.priority ?? 0, planWeight: extra.planWeight, plan: extra.plan };
+function account(id: string, extra: { priority?: number } = {}) {
+  return { id, priority: extra.priority ?? 0 };
 }
 
 function snapshot(
-  windows: Array<{ id: string; used: number; resetInHours?: number }>,
+  windows: Array<{ id: string; used: number; resetInHours?: number; scope?: string }>,
   observedAtMs = NOW,
-) {
+): QuotaSnapshot {
   return {
     windows: windows.map((w) => ({
       id: w.id,
+      label: w.id,
+      scope: w.scope,
       usedPercent: w.used,
       resetsAtMs: w.resetInHours !== undefined ? NOW + w.resetInHours * HOUR : undefined,
       windowMinutes: w.id === "5h" ? 300 : 10080,
@@ -80,7 +86,7 @@ describe("quota parsing", () => {
     expect(epochMs(inOneHour, NOW)).toBe(inOneHour);
     expect(epochMs(new Date(inOneHour).toISOString(), NOW)).toBe(inOneHour);
     expect(epochMs(NOW - 3 * 24 * HOUR, NOW)).toBeUndefined();
-    expect(epochMs(NOW + 30 * 24 * HOUR, NOW)).toBeUndefined();
+    expect(epochMs(NOW + 40 * 24 * HOUR, NOW)).toBeUndefined();
     expect(epochMs("0", NOW)).toBeUndefined();
   });
 
@@ -102,6 +108,8 @@ describe("quota parsing", () => {
     expect(snap?.windows).toEqual([
       {
         id: "5h",
+        label: "5-hour",
+        scope: undefined,
         usedPercent: 42.5,
         resetsAtMs: NOW + 600_000,
         windowMinutes: 300,
@@ -109,6 +117,8 @@ describe("quota parsing", () => {
       },
       {
         id: "7d",
+        label: "weekly",
+        scope: undefined,
         usedPercent: 100,
         resetsAtMs: NOW + 2 * HOUR,
         windowMinutes: 10080,
@@ -217,14 +227,200 @@ describe("quota parsing", () => {
   });
 });
 
-describe("pool scheduling", () => {
-  test("plan weights follow the reported plan unless overridden", () => {
-    expect(planWeightOf({ planWeight: undefined, plan: "pro" })).toBe(20);
-    expect(planWeightOf({ planWeight: undefined, plan: "max_5x" })).toBe(5);
-    expect(planWeightOf({ planWeight: undefined, plan: undefined }, "plus")).toBe(1);
-    expect(planWeightOf({ planWeight: 3, plan: "pro" })).toBe(3);
+describe("adaptive window and plan discovery", () => {
+  test("window names parse in compact and spelled-out forms, with scopes", () => {
+    expect(parseWindowName("5h")).toEqual({ minutes: 300, scope: undefined });
+    expect(parseWindowName("7d_fable")).toEqual({ minutes: 10080, scope: "fable" });
+    expect(parseWindowName("seven_day")).toEqual({ minutes: 10080, scope: undefined });
+    expect(parseWindowName("seven_day_fable")).toEqual({ minutes: 10080, scope: "fable" });
+    expect(parseWindowName("five_hour")).toEqual({ minutes: 300, scope: undefined });
+    expect(parseWindowName("overage")).toBeUndefined();
+    expect(parseWindowName("grace_status")).toBeUndefined();
   });
 
+  test("Claude headers: only the bars the plan reports, per-model bars scoped", () => {
+    // A plan with no 5-hour bar and a separate Fable weekly bar.
+    const snap = parseClaudeQuotaHeaders(
+      new Headers({
+        "anthropic-ratelimit-unified-status": "allowed",
+        "anthropic-ratelimit-unified-7d-utilization": "0.4",
+        "anthropic-ratelimit-unified-7d-reset": String((NOW + 50 * HOUR) / 1000),
+        "anthropic-ratelimit-unified-7d_fable-utilization": "0.97",
+        "anthropic-ratelimit-unified-7d_fable-reset": String((NOW + 20 * HOUR) / 1000),
+        "anthropic-ratelimit-unified-overage-status": "rejected",
+        "anthropic-ratelimit-unified-grace-7d-utilization": "0",
+      }),
+      NOW,
+    )!;
+    expect(snap.windows.map((w) => [w.id, w.label, w.scope, w.usedPercent])).toEqual([
+      ["7d", "weekly", undefined, 40],
+      ["7d_fable", "weekly · fable", "fable", 97],
+    ]);
+    // Opus is not capped separately: only the account-wide bar governs it.
+    expect(governingWindows(snap, "claude-opus-5-5").map((w) => w.id)).toEqual(["7d"]);
+    expect(governingWindows(snap, "claude-fable-5-2").map((w) => w.id)).toEqual(["7d", "7d_fable"]);
+  });
+
+  test("a spent per-model bar benches that model only, and not the account", () => {
+    const headers = {
+      "anthropic-ratelimit-unified-status": "rejected",
+      "anthropic-ratelimit-unified-representative-claim": "7d_fable",
+      "anthropic-ratelimit-unified-7d_fable-status": "rejected",
+      "anthropic-ratelimit-unified-7d_fable-utilization": "1",
+      "anthropic-ratelimit-unified-7d_fable-reset": String((NOW + 6 * HOUR) / 1000),
+      "anthropic-ratelimit-unified-7d-utilization": "0.3",
+    };
+    expect(parseClaudeQuotaHeaders(headers, NOW)?.limitReached).toBe(false);
+    expect(classifyQuotaError("claude", 429, headers, undefined, NOW)).toEqual({
+      resetAtMs: NOW + 6 * HOUR,
+      reason: "claude_7d_fable_limit",
+      scope: "model",
+    });
+    recordSnapshot("fab", parseClaudeQuotaHeaders(headers, NOW)!);
+    expect(unavailability("fab", "claude-fable-5-2", NOW)?.reason).toContain("7d_fable");
+    expect(unavailability("fab", "claude-opus-5-5", NOW)).toBeUndefined();
+  });
+
+  test("the Claude usage endpoint: every non-null window, plan from the profile", () => {
+    const snap = parseClaudeUsagePayload(
+      {
+        five_hour: null,
+        seven_day: { utilization: 12, resets_at: new Date(NOW + 30 * HOUR).toISOString() },
+        seven_day_opus: null,
+        seven_day_fable: { utilization: 64, resets_at: new Date(NOW + 9 * HOUR).toISOString() },
+        extra_usage: { is_enabled: false },
+      },
+      NOW,
+    )!;
+    expect(snap.source).toBe("poll");
+    expect(snap.windows.map((w) => [w.id, w.scope, w.usedPercent])).toEqual([
+      ["7d", undefined, 12],
+      ["7d_fable", "fable", 64],
+    ]);
+    expect(
+      parseClaudeProfilePlan({ organization: { rate_limit_tier: "default_claude_ultra" } }),
+    ).toBe("default_claude_ultra");
+    expect(parseClaudeProfilePlan({ organization: { organization_type: "claude_max" } })).toBe(
+      "claude_max",
+    );
+    expect(parseClaudeProfilePlan({})).toBeUndefined();
+  });
+
+  test("Codex additional limits (headers and usage payload) are scoped to their model", () => {
+    const headers = new Headers({
+      "x-codex-primary-used-percent": "20",
+      "x-codex-primary-window-minutes": "300",
+      "x-codex-bengalfox-primary-used-percent": "100",
+      "x-codex-bengalfox-primary-window-minutes": "10080",
+      "x-codex-bengalfox-limit-name": "GPT-5.3-Codex-Spark",
+      "x-codex-plan-type": "prolite",
+    });
+    const snap = parseCodexQuotaHeaders(headers, NOW)!;
+    expect(snap.plan).toBe("prolite");
+    // A spent per-model limit does not mark the whole account as limited.
+    expect(snap.limitReached).toBe(false);
+    expect(snap.windows.map((w) => [w.id, w.scope])).toEqual([
+      ["5h", undefined],
+      ["codex_bengalfox:7d", "GPT-5.3-Codex-Spark"],
+    ]);
+    expect(governingWindows(snap, "gpt-5.3-codex-spark").length).toBe(2);
+    expect(governingWindows(snap, "gpt-5.5").length).toBe(1);
+
+    const polled = parseCodexUsagePayload(
+      {
+        plan_type: "promax",
+        rate_limit: {
+          primary_window: { used_percent: 5, limit_window_seconds: 604800 },
+        },
+        additional_rate_limits: [
+          {
+            limit_name: "GPT-5.3-Codex-Spark",
+            metered_feature: "codex_bengalfox",
+            rate_limit: { primary_window: { used_percent: 33, limit_window_seconds: 18000 } },
+          },
+        ],
+      },
+      NOW,
+    )!;
+    expect(polled.windows.map((w) => [w.id, w.label])).toEqual([
+      ["7d", "weekly"],
+      ["codex_bengalfox:5h", "5-hour · GPT 5.3 Codex Spark"],
+    ]);
+  });
+
+  test("polling a Claude account reads its windows and detected plan", async () => {
+    const acct = createAccount({
+      provider: "claude-subscription",
+      kind: "token",
+      label: "claude",
+      accessToken: `sk-ant-oat01-${"p".repeat(30)}`,
+      metadata: { family: "claude" },
+    });
+    const seen: string[] = [];
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      seen.push(url);
+      expect(new Headers(init?.headers).get("anthropic-beta")).toContain("oauth-2025-04-20");
+      if (url.endsWith("/api/oauth/usage")) {
+        return Response.json({
+          five_hour: null,
+          seven_day: { utilization: 41, resets_at: new Date(Date.now() + 9 * HOUR).toISOString() },
+          seven_day_fable: { utilization: 88, resets_at: null },
+        });
+      }
+      return Response.json({ organization: { rate_limit_tier: "default_claude_ultra" } });
+    }) as typeof fetch;
+    const snap = await pollAccountUsage(acct, fetcher);
+    expect(seen.map((u) => new URL(u).pathname)).toEqual([
+      "/api/oauth/usage",
+      "/api/oauth/profile",
+    ]);
+    expect(snap?.plan).toBe("default_claude_ultra");
+    expect(snap?.windows.map((w) => w.id)).toEqual(["7d", "7d_fable"]);
+    expect(getAccount(acct.id)?.plan).toBe("default_claude_ultra");
+
+    // A token without the usage scope: no reading, no error.
+    const denied = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
+    expect(await pollAccountUsage(acct, denied)).toBeUndefined();
+  });
+
+  test("plan ids display as the upstream names them", () => {
+    expect(planLabel("default_claude_max_5x")).toBe("Max 5x");
+    expect(planLabel("default_claude_ultra")).toBe("Ultra");
+    expect(planLabel("claude_pro")).toBe("Pro");
+    expect(planLabel("prolite")).toBe("Pro Lite");
+    expect(planLabel("promax")).toBe("Pro Max");
+    expect(planLabel("plus")).toBe("Plus");
+    expect(planLabel("some_future_plan")).toBe("Some Future Plan");
+    expect(planLabel(undefined)).toBeUndefined();
+  });
+
+  test("snapshots persisted by older builds gain labels and scopes", () => {
+    const old = {
+      windows: [
+        { id: "7d", usedPercent: 1, resetsAtMs: undefined, windowMinutes: 10080, rejected: false },
+        {
+          id: "7d_opus",
+          usedPercent: 100,
+          resetsAtMs: undefined,
+          windowMinutes: 10080,
+          rejected: true,
+        },
+      ],
+      plan: undefined,
+      limitReached: false,
+      observedAtMs: NOW,
+      source: "headers",
+    } as unknown as QuotaSnapshot;
+    const normalized = normalizeSnapshot(old);
+    expect(normalized.windows.map((w) => [w.label, w.scope])).toEqual([
+      ["weekly", undefined],
+      ["weekly · opus", "opus"],
+    ]);
+  });
+});
+
+describe("pool scheduling", () => {
   test("soonest weekly reset goes first, unknown readings before that", () => {
     recordSnapshot(
       "late",
@@ -248,7 +444,7 @@ describe("pool scheduling", () => {
     expect(ordered.map((a) => a.id)).toEqual(["unknown", "soon", "late"]);
   });
 
-  test("priority tiers beat everything; low 5h headroom drops to the back", () => {
+  test("priority tiers beat everything; low headroom drops to the back", () => {
     recordSnapshot(
       "tight",
       snapshot([
@@ -279,13 +475,6 @@ describe("pool scheduling", () => {
       },
     );
     expect(ordered.map((a) => a.id)).toEqual(["vip", "roomy", "tight"]);
-    // A Pro-sized weight keeps the same 95% reading above the reserve.
-    const weighted = orderPool([account("tight", { planWeight: 20 }), account("roomy")], {
-      model: undefined,
-      sessionKey: undefined,
-      nowMs: NOW,
-    });
-    expect(weighted.map((a) => a.id)).toEqual(["tight", "roomy"]);
   });
 
   test("a session stays on its account while that account has headroom", () => {

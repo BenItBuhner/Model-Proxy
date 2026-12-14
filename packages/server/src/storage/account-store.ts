@@ -273,6 +273,8 @@ export function patchAccount(
     status?: AccountStatus;
     priority?: number;
     planWeight?: number | null;
+    /** The plan as the upstream reports it. */
+    plan?: string;
   },
 ): ProviderAccount | undefined {
   const existing = getAccount(id);
@@ -282,7 +284,7 @@ export function patchAccount(
     .query(
       `UPDATE provider_accounts
        SET label = $label, status = $status, priority = $priority,
-           plan_weight = $plan_weight, updated_at = $now
+           plan_weight = $plan_weight, plan = $plan, updated_at = $now
        WHERE id = $id`,
     )
     .run({
@@ -291,6 +293,7 @@ export function patchAccount(
       $plan_weight:
         patch.planWeight === null ? null : (patch.planWeight ?? existing.planWeight ?? null),
       $status: patch.status ?? existing.status,
+      $plan: patch.plan ?? existing.plan ?? null,
       $now: now,
       $id: id,
     });
