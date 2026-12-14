@@ -91,8 +91,8 @@ export function Thread(props: ThreadProps): React.ReactElement {
           <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
             <p className="text-xs text-bone-500">No messages yet</p>
             <p className="max-w-[36ch] text-sm leading-relaxed text-bone-500">
-              Type in the field below and send to start. OpenAI: use + system to prepend a system
-              turn.
+              Type in the field below and send to start. OpenAI: use "Add system turn" to prepend a
+              system turn.
             </p>
           </div>
         ) : null}
@@ -116,7 +116,7 @@ export function Thread(props: ThreadProps): React.ReactElement {
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {protocol === "openai" ? (
             <Button variant="ghost" size="sm" onClick={addSystemMessage} disabled={busy}>
-              + system
+              Add system turn
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" onClick={handleResetThread} disabled={busy}>
@@ -151,14 +151,14 @@ export function Thread(props: ThreadProps): React.ReactElement {
                     : "Message the model…"
               }
               disabled={busy}
-              className="min-h-[44px] max-h-[160px] min-w-0 flex-1 resize-y rounded-sm border border-ink-500 bg-ink-800 px-3 py-2.5 font-mono text-[13px] leading-snug text-bone-900 placeholder:text-bone-300 shadow-inner focus:border-phosphor-500/60 focus:outline-none focus:ring-1 focus:ring-phosphor-500/40 disabled:opacity-50"
+              className="min-h-[44px] max-h-[160px] min-w-0 flex-1 resize-y rounded-lg border border-ink-500 bg-transparent px-3 py-2.5 text-sm leading-snug text-bone-900 placeholder:text-bone-300 focus:border-phosphor-500/60 focus:outline-none focus:ring-1 focus:ring-phosphor-500/40 disabled:opacity-50"
             />
             <Button
               className="h-[44px] shrink-0 self-end px-5"
               onClick={submitChat}
               disabled={!canSend}
             >
-              {busy ? "…" : "send"}
+              {busy ? "…" : "Send"}
             </Button>
           </div>
         )}

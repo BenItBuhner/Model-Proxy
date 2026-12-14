@@ -47,7 +47,7 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
           Tools sent with the request ({props.tools.length})
         </div>
         <Button variant="outline" size="sm" onClick={addTool}>
-          + add tool
+          Add tool
         </Button>
       </div>
       {props.tools.length === 0 ? (
