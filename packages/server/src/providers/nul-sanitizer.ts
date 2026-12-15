@@ -8,7 +8,7 @@
 
 export function stripNulCharacters<T>(value: T): T {
   if (typeof value === "string") {
-    return (value.includes("\u0000") ? value.replace(/\u0000/g, "") : value) as T;
+    return (value.includes("\u0000") ? value.replaceAll("\u0000", "") : value) as T;
   }
   if (Array.isArray(value)) {
     let changed = false;
