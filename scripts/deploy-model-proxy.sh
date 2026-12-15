@@ -109,9 +109,19 @@ EOF
   mv "$tmp" "$ACTIVE_FILE"
 }
 
+# Start the frontdoor only if it is not already running. Recreating a running
+# frontdoor (or one owned by another compose project) would drop traffic.
+ensure_frontdoor() {
+  if ! frontdoor_running; then
+    compose up -d frontdoor
+  fi
+}
+
 reload_frontdoor() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if compose exec -T frontdoor caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+    # docker exec by container name: the frontdoor may have been created by a
+    # different compose project label than the backends.
+    if docker exec model-proxy-frontdoor caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
       return
     fi
     sleep 1
@@ -299,7 +309,7 @@ After that first cutover, future 'deploy' runs switch blue/green without the por
 EOF
     exit 1
   fi
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$active"
   write_state "$active" "$image" "$(other_color "$active")" ""
@@ -335,7 +345,7 @@ cmd_deploy() {
 
   echo "switching frontdoor to proxy-$inactive"
   write_active_upstream "$inactive"
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$inactive"
 
@@ -377,7 +387,7 @@ cmd_rollback() {
   wait_ready "$target" "$ready_timeout"
 
   write_active_upstream "$target"
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$target"
 
