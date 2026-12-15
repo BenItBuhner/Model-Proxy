@@ -119,15 +119,42 @@ export function isSessionValid(c: Context): boolean {
   return authenticateSession(c) !== undefined;
 }
 
-/** Peer address for throttling; "local" when there is no socket (tests, in-process calls). */
+function isPrivateAddress(address: string): boolean {
+  const a = address.replace(/^::ffff:/, "");
+  return (
+    a === "::1" ||
+    a.startsWith("127.") ||
+    a.startsWith("10.") ||
+    a.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(a) ||
+    /^f[cd][0-9a-f]{2}:/i.test(a) ||
+    a.startsWith("fe80:")
+  );
+}
+
+/**
+ * Client address for throttling; "local" when there is no socket (tests,
+ * in-process calls). Forwarding headers are only believed when the socket
+ * peer is a loopback/private address, i.e. the request came through our own
+ * frontdoor (Caddy, cloudflared) rather than straight from the internet.
+ */
 export function clientAddress(c: Context): string {
+  let peer: string | undefined;
   try {
     const server = c.env as
       { requestIP?: (req: Request) => { address: string } | null } | undefined;
-    return server?.requestIP?.(c.req.raw)?.address ?? "local";
+    peer = server?.requestIP?.(c.req.raw)?.address;
   } catch {
-    return "local";
+    peer = undefined;
   }
+  if (peer === undefined || isPrivateAddress(peer)) {
+    const forwarded =
+      c.req.header("cf-connecting-ip")?.trim() ||
+      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
+      c.req.header("x-real-ip")?.trim();
+    if (forwarded) return forwarded.slice(0, 64);
+  }
+  return peer ?? "local";
 }
 
 export function principal(c: Context): Principal | undefined {

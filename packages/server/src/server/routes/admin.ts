@@ -86,6 +86,7 @@ import {
   clearLoginFailures,
   loginRetryAfter,
   recordLoginFailure,
+  allowAccountMail,
   sendPasswordResetEmail,
   sendVerificationEmail,
 } from "../../auth/account-flows.ts";
@@ -396,12 +397,27 @@ export function createAdminRoutes(): Hono {
           401,
         );
       }
-      if (viaSetupCode && consumeAuthToken("owner_setup", setupCode) === undefined) {
-        return c.json({ error: "That setup link was already used.", code: "setup_code_used" }, 409);
-      }
     }
+    // Check the email before spending a one-time setup code, so a typo'd or
+    // taken address doesn't burn the link until the next restart.
     if (findUserByEmail(email) !== undefined) {
       return c.json({ error: "An account with that email already exists." }, 409);
+    }
+    if (!bootstrappingOwner && !allowAccountMail(clientAddress(c), email)) {
+      c.header("Retry-After", "3600");
+      return c.json(
+        { error: "Too many signups from here. Try again later.", code: "throttled" },
+        429,
+      );
+    }
+    if (
+      bootstrappingOwner &&
+      isAuthConfigured() &&
+      setupCode.length > 0 &&
+      peekAuthToken("owner_setup", setupCode) &&
+      consumeAuthToken("owner_setup", setupCode) === undefined
+    ) {
+      return c.json({ error: "That setup link was already used.", code: "setup_code_used" }, 409);
     }
 
     try {
@@ -494,7 +510,12 @@ export function createAdminRoutes(): Hono {
     const body = await readJsonObject(c);
     const email = typeof body["email"] === "string" ? body["email"].trim() : "";
     const user = email.length > 0 ? findUserByEmail(email) : undefined;
-    if (user !== undefined && !user.emailVerified && user.status === "active") {
+    if (
+      user !== undefined &&
+      !user.emailVerified &&
+      user.status === "active" &&
+      allowAccountMail(clientAddress(c), email)
+    ) {
       await sendVerificationEmail(user, c.req.url);
     }
     return c.json({ ok: true, delivery: mailDelivery() });
@@ -504,7 +525,12 @@ export function createAdminRoutes(): Hono {
     const body = await readJsonObject(c);
     const email = typeof body["email"] === "string" ? body["email"].trim() : "";
     const user = email.length > 0 ? findUserByEmail(email) : undefined;
-    if (user !== undefined && user.status === "active" && user.email !== SYSTEM_OWNER_EMAIL) {
+    if (
+      user !== undefined &&
+      user.status === "active" &&
+      user.email !== SYSTEM_OWNER_EMAIL &&
+      allowAccountMail(clientAddress(c), email)
+    ) {
       await sendPasswordResetEmail(user, c.req.url);
     }
     return c.json({ ok: true, delivery: mailDelivery() });
@@ -700,7 +726,9 @@ export function createAdminRoutes(): Hono {
   // links), for installs without SMTP_URL.
   protectedApp.get("/v1/admin/mail-outbox", (c) => {
     const p = principal(c);
-    if (p === undefined) return c.json({ error: "Forbidden" }, 403);
+    // Owner only: the outbox holds live verification and password-reset links,
+    // so an admin reading it could reset the owner's password.
+    if (p === undefined || !p.isOwner) return c.json({ error: "Forbidden" }, 403);
     return c.json({
       delivery: mailDelivery(),
       messages: listOutbox().map((m) => ({

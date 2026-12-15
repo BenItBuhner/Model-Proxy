@@ -94,38 +94,87 @@ export function announceOwnerSetup(baseUrl: string): string | undefined {
 // -- Login throttling ------------------------------------------------------------
 
 const WINDOW_MS = 15 * 60 * 1000;
+/** Wrong passwords for one email from one address. */
 const MAX_FAILURES = 10;
+/** Wrong passwords from one address across all emails (password spraying). */
+const MAX_ADDRESS_FAILURES = 50;
 const failures = new Map<string, { count: number; firstAtMs: number }>();
 
 function throttleKey(ip: string, email: string): string {
   return `${ip}|${email.trim().toLowerCase()}`;
 }
 
-/** Seconds until another attempt is allowed, or 0. */
-export function loginRetryAfter(ip: string, email: string, nowMs = Date.now()): number {
-  const entry = failures.get(throttleKey(ip, email));
+function addressKey(ip: string): string {
+  return `${ip}|*`;
+}
+
+function retryFor(key: string, max: number, nowMs: number): number {
+  const entry = failures.get(key);
   if (entry === undefined || nowMs - entry.firstAtMs > WINDOW_MS) return 0;
-  if (entry.count < MAX_FAILURES) return 0;
+  if (entry.count < max) return 0;
   return Math.ceil((entry.firstAtMs + WINDOW_MS - nowMs) / 1000);
 }
 
-export function recordLoginFailure(ip: string, email: string, nowMs = Date.now()): void {
-  const key = throttleKey(ip, email);
-  const entry = failures.get(key);
-  if (entry === undefined || nowMs - entry.firstAtMs > WINDOW_MS) {
-    failures.set(key, { count: 1, firstAtMs: nowMs });
+function bump(
+  map: Map<string, { count: number; firstAtMs: number }>,
+  key: string,
+  nowMs: number,
+  windowMs: number,
+): void {
+  const entry = map.get(key);
+  if (entry === undefined || nowMs - entry.firstAtMs > windowMs) {
+    map.set(key, { count: 1, firstAtMs: nowMs });
   } else {
     entry.count += 1;
   }
-  if (failures.size > 50_000) {
-    for (const [k, v] of failures) if (nowMs - v.firstAtMs > WINDOW_MS) failures.delete(k);
+  if (map.size > 50_000) {
+    for (const [k, v] of map) if (nowMs - v.firstAtMs > windowMs) map.delete(k);
   }
+}
+
+/** Seconds until another attempt is allowed, or 0. */
+export function loginRetryAfter(ip: string, email: string, nowMs = Date.now()): number {
+  return Math.max(
+    retryFor(throttleKey(ip, email), MAX_FAILURES, nowMs),
+    retryFor(addressKey(ip), MAX_ADDRESS_FAILURES, nowMs),
+  );
+}
+
+export function recordLoginFailure(ip: string, email: string, nowMs = Date.now()): void {
+  bump(failures, throttleKey(ip, email), nowMs, WINDOW_MS);
+  bump(failures, addressKey(ip), nowMs, WINDOW_MS);
 }
 
 export function clearLoginFailures(ip: string, email: string): void {
   failures.delete(throttleKey(ip, email));
 }
 
+// -- Mail throttling -------------------------------------------------------------
+
+const MAIL_WINDOW_MS = 60 * 60 * 1000;
+const MAIL_PER_EMAIL = 5;
+const MAIL_PER_ADDRESS = 20;
+const mailSends = new Map<string, { count: number; firstAtMs: number }>();
+
+/**
+ * Reserve one outgoing account email (verification or reset) for this
+ * address and recipient. Returns false when either is over its hourly budget,
+ * so signup/resend/forgot cannot be used to spam an inbox or the mail server.
+ */
+export function allowAccountMail(ip: string, email: string, nowMs = Date.now()): boolean {
+  const recipient = `mail|${email.trim().toLowerCase()}`;
+  const address = `mail-ip|${ip}`;
+  const over = (key: string, max: number) => {
+    const entry = mailSends.get(key);
+    return entry !== undefined && nowMs - entry.firstAtMs <= MAIL_WINDOW_MS && entry.count >= max;
+  };
+  if (over(recipient, MAIL_PER_EMAIL) || over(address, MAIL_PER_ADDRESS)) return false;
+  bump(mailSends, recipient, nowMs, MAIL_WINDOW_MS);
+  bump(mailSends, address, nowMs, MAIL_WINDOW_MS);
+  return true;
+}
+
 export function resetLoginThrottleForTests(): void {
   failures.clear();
+  mailSends.clear();
 }

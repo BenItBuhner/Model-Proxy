@@ -84,7 +84,25 @@ function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): Pr
   return ctx;
 }
 
-function openaiArgsFromRequest(request: Record<string, unknown>, model: string): OpenAICallArgs {
+// Upstream hard caps on output tokens. Requests above these are rejected with
+// HTTP 400 (e.g. Groq: "max_completion_tokens must be <= 65536"), so clamp
+// instead of failing every key and falling through to slower routes.
+const PROVIDER_MAX_OUTPUT_TOKENS: Record<string, number> = { groq: 65536 };
+
+export function clampOutputTokens(
+  value: unknown,
+  provider: string | undefined,
+): number | undefined {
+  if (typeof value !== "number") return undefined;
+  const cap = provider !== undefined ? PROVIDER_MAX_OUTPUT_TOKENS[provider] : undefined;
+  return cap !== undefined && value > cap ? cap : value;
+}
+
+function openaiArgsFromRequest(
+  request: Record<string, unknown>,
+  model: string,
+  provider?: string,
+): OpenAICallArgs {
   return {
     model,
     messages: (request["messages"] as unknown[]) ?? [],
@@ -93,8 +111,8 @@ function openaiArgsFromRequest(request: Record<string, unknown>, model: string):
     n: request["n"] as number | undefined,
     stream: Boolean(request["stream"]),
     stop: request["stop"] as string | string[] | undefined,
-    max_tokens: request["max_tokens"] as number | undefined,
-    max_completion_tokens: request["max_completion_tokens"] as number | undefined,
+    max_tokens: clampOutputTokens(request["max_tokens"], provider),
+    max_completion_tokens: clampOutputTokens(request["max_completion_tokens"], provider),
     presence_penalty: request["presence_penalty"] as number | undefined,
     frequency_penalty: request["frequency_penalty"] as number | undefined,
     logit_bias: request["logit_bias"] as Record<string, number> | undefined,
@@ -812,7 +830,10 @@ async function callProviderWithContext(
   if (provider.callOpenAI === undefined) {
     throw new Error(`Provider '${provider.providerName}' does not support OpenAI protocol`);
   }
-  return await provider.callOpenAI(openaiArgsFromRequest(request, route.model), ctx);
+  return await provider.callOpenAI(
+    openaiArgsFromRequest(request, route.model, route.provider),
+    ctx,
+  );
 }
 
 async function* streamProvider(
@@ -884,7 +905,7 @@ async function* streamProviderWithContext(
   if (provider.streamOpenAI === undefined) {
     throw new Error(`Provider '${provider.providerName}' does not support OpenAI streaming`);
   }
-  yield* provider.streamOpenAI(openaiArgsFromRequest(request, route.model), ctx);
+  yield* provider.streamOpenAI(openaiArgsFromRequest(request, route.model, route.provider), ctx);
 }
 
 export async function execute({

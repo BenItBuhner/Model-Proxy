@@ -3,11 +3,13 @@ import { createLogger } from "../observability/logger.ts";
 import { envInt } from "../shared/utils.ts";
 import { listAccounts, patchAccount, type ProviderAccount } from "../storage/account-store.ts";
 import { refreshAccountOnce, resolveAccountContext } from "./account-auth.ts";
-import { recordSnapshot } from "./pool.ts";
+import { leaseHolder, PROCESS_LEASE_HOLDER, releaseLease, tryAcquireLease } from "./lease.ts";
+import { poolFamilyOf, recordSnapshot } from "./pool.ts";
 import {
   parseClaudeProfilePlan,
   parseClaudeUsagePayload,
   parseCodexUsagePayload,
+  type PoolFamily,
   type QuotaSnapshot,
 } from "./quota.ts";
 
@@ -22,12 +24,31 @@ const REFRESH_LEAD_MS = envInt("POOL_TOKEN_REFRESH_LEAD_SECONDS", 3600) * 1000;
 /** Retry accounts parked in `error` (failed refresh) at most this often. */
 const ERROR_RETRY_MS = 30 * 60 * 1000;
 
+/** Only one process sharing the database runs background maintenance. */
+export const MAINTENANCE_LEASE = "pool-maintenance";
+
+/**
+ * The pool family an account belongs to, or undefined for accounts that are
+ * not pooled subscriptions (e.g. SuperGrok). Only pooled accounts have a usage
+ * endpoint; anything else must never have its token sent to chatgpt.com or
+ * the Claude OAuth endpoints.
+ */
 export function accountFamily(
   account: Pick<ProviderAccount, "provider" | "metadata">,
-): "codex" | "claude" {
+): PoolFamily | undefined {
+  let type: string | undefined;
+  try {
+    type = providerConfigLoader.loadProvider(account.provider).type;
+  } catch {
+    type = undefined;
+  }
+  const byProvider = poolFamilyOf(type, account.provider);
+  if (byProvider !== undefined) return byProvider;
+  // A provider config can be gone or renamed; the family recorded at attach
+  // time still identifies the account, but only for known pool families.
   const family = account.metadata["family"];
-  if (family === "claude" || account.provider === "claude-subscription") return "claude";
-  return "codex";
+  if (type === undefined && (family === "codex" || family === "claude")) return family;
+  return undefined;
 }
 
 /**
@@ -56,6 +77,8 @@ export async function pollAccountUsage(
   account: ProviderAccount,
   fetcher: typeof fetch = fetch,
 ): Promise<QuotaSnapshot | undefined> {
+  const family = accountFamily(account);
+  if (family === undefined) return undefined;
   const ctx = await resolveAccountContext({
     apiKey: `account:${account.id}`,
     baseUrlOverride: undefined,
@@ -63,7 +86,7 @@ export async function pollAccountUsage(
     signal: AbortSignal.timeout(20_000),
   });
   const snapshot =
-    accountFamily(account) === "codex"
+    family === "codex"
       ? await pollCodex(account, ctx.apiKey, fetcher)
       : await pollClaude(account, ctx.apiKey, fetcher);
   if (snapshot !== undefined) {
@@ -147,7 +170,9 @@ export async function runPoolMaintenance(nowMs = Date.now()): Promise<void> {
       if (due) {
         await refreshAccountOnce(account);
       }
-      if (account.status === "active" || due) await pollAccountUsage(account);
+      if ((account.status === "active" || due) && accountFamily(account) !== undefined) {
+        await pollAccountUsage(account);
+      }
     } catch (error) {
       log.warn("pool maintenance failed for account", {
         accountId: account.id,
@@ -159,10 +184,33 @@ export async function runPoolMaintenance(nowMs = Date.now()): Promise<void> {
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
+/** Lease TTL: comfortably longer than a tick so the holder keeps it between ticks. */
+function maintenanceLeaseMs(): number {
+  return Math.max(POLL_INTERVAL_MS * 2, 60_000) + 60_000;
+}
+
+/**
+ * One maintenance tick, run only by the process holding the maintenance
+ * lease. Returns whether this process ran it.
+ */
+export async function runPoolMaintenanceIfLeader(
+  holder: string = PROCESS_LEASE_HOLDER,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  if (!tryAcquireLease(MAINTENANCE_LEASE, maintenanceLeaseMs(), holder, nowMs)) {
+    log.debug("pool maintenance skipped: another instance holds the lease", {
+      holder: leaseHolder(MAINTENANCE_LEASE, nowMs),
+    });
+    return false;
+  }
+  await runPoolMaintenance(nowMs);
+  return true;
+}
+
 export function startPoolMaintenance(): void {
   if (timer !== undefined || POLL_INTERVAL_MS <= 0) return;
   const tick = () => {
-    void runPoolMaintenance().catch((error: unknown) =>
+    void runPoolMaintenanceIfLeader().catch((error: unknown) =>
       log.warn("pool maintenance tick failed", { error: String(error) }),
     );
   };
@@ -177,7 +225,7 @@ export function startPoolMaintenance(): void {
  * maintenance-off deployments never call out).
  */
 export function pollSoon(account: ProviderAccount): void {
-  if (timer === undefined) return;
+  if (timer === undefined || accountFamily(account) === undefined) return;
   void pollAccountUsage(account).catch((error: unknown) =>
     log.warn("initial usage read failed", {
       accountId: account.id,
@@ -187,6 +235,10 @@ export function pollSoon(account: ProviderAccount): void {
 }
 
 export function stopPoolMaintenance(): void {
-  if (timer !== undefined) clearInterval(timer);
+  if (timer !== undefined) {
+    clearInterval(timer);
+    // Hand maintenance to the other color right away instead of after the TTL.
+    releaseLease(MAINTENANCE_LEASE);
+  }
   timer = undefined;
 }

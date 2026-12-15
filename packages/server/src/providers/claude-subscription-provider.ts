@@ -33,6 +33,8 @@ const BLOCKED = new Set(["anthropic-api-key", "authorization", "x-api-key", "coo
 export class ClaudeSubscriptionProvider extends AnthropicProvider {
   /** Ask the executor for the client's full request body, not a reduced copy. */
   readonly passthroughAnthropic = true;
+  /** Subscription usage is flat-rate; the client's options pass through. */
+  protected override readonly meteredCredentials = false;
 
   constructor(providerName = "claude-subscription") {
     super(providerName);

@@ -15,6 +15,7 @@ import {
   syncRevocations,
   type ControlPlaneClient,
 } from "../src/hosted/control-plane.ts";
+import { setClerkForTests } from "../src/hosted/clerk.ts";
 import { createApp } from "../src/server/app.ts";
 import {
   apiKeyHash,
@@ -22,6 +23,7 @@ import {
   createUser,
   createUserApiKey,
   deleteUserApiKey,
+  findUserByExternalId,
 } from "../src/storage/identity-store.ts";
 import { closeOperationalDbForTests } from "../src/storage/operational-db.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
@@ -107,11 +109,12 @@ describe("hosted profile: Clerk sign-in", () => {
     expect(body["clerk_publishable_key"]).toBe("pk_test_placeholder");
   });
 
-  test("first sign-in becomes the owner, gets a session and a generated key", async () => {
+  test("a listed owner email becomes the owner, gets a session and a generated key", async () => {
+    process.env.MODEL_PROXY_OWNER_EMAILS = "owner@example.test";
     const app = createApp();
     const first = await exchange(
       app,
-      clerkToken({ sub: "user_owner", email: "Owner@Example.test" }),
+      clerkToken({ sub: "user_owner", email: "Owner@Example.test", email_verified: true }),
     );
     expect(first.status).toBe(200);
     const body = (await first.json()) as {
@@ -135,7 +138,7 @@ describe("hosted profile: Clerk sign-in", () => {
     // Signing in again maps to the same row and does not mint another key.
     const again = await exchange(
       app,
-      clerkToken({ sub: "user_owner", email: "owner@example.test" }),
+      clerkToken({ sub: "user_owner", email: "owner@example.test", email_verified: true }),
     );
     const againBody = (await again.json()) as { created: boolean; api_key: unknown };
     expect(againBody.created).toBe(false);
@@ -143,16 +146,23 @@ describe("hosted profile: Clerk sign-in", () => {
   });
 
   test("later sign-ups follow the proxy's signup policy", async () => {
+    process.env.MODEL_PROXY_OWNER_EMAILS = "owner@example.test";
     const app = createApp();
-    await exchange(app, clerkToken({ sub: "user_owner", email: "owner@example.test" }));
-    const stranger = await exchange(app, clerkToken({ sub: "user_x", email: "x@example.test" }));
+    await exchange(
+      app,
+      clerkToken({ sub: "user_owner", email: "owner@example.test", email_verified: true }),
+    );
+    const stranger = await exchange(
+      app,
+      clerkToken({ sub: "user_x", email: "x@example.test", email_verified: true }),
+    );
     expect(stranger.status).toBe(403);
     expect(((await stranger.json()) as { code: string }).code).toBe("signup_closed");
 
-    process.env.MODEL_PROXY_OWNER_EMAILS = "cofounder@example.test";
+    process.env.MODEL_PROXY_OWNER_EMAILS = "owner@example.test,cofounder@example.test";
     const listed = await exchange(
       app,
-      clerkToken({ sub: "user_y", email: "cofounder@example.test" }),
+      clerkToken({ sub: "user_y", email: "cofounder@example.test", email_verified: true }),
     );
     expect(listed.status).toBe(200);
     expect(((await listed.json()) as { user: { role: string } }).user.role).toBe("owner");
@@ -164,11 +174,65 @@ describe("hosted profile: Clerk sign-in", () => {
     createUserApiKey({ userId: existing.id, label: "old key" });
     const response = await exchange(
       app,
-      clerkToken({ sub: "user_legacy", email: "legacy@example.test" }),
+      clerkToken({ sub: "user_legacy", email: "legacy@example.test", email_verified: true }),
     );
     const body = (await response.json()) as { user: { id: string }; api_key: unknown };
     expect(body.user.id).toBe(existing.id);
     expect(body.api_key).toBeNull();
+  });
+
+  test("with no owner list, the first sign-in is not promoted to owner", async () => {
+    const app = createApp();
+    const first = await exchange(
+      app,
+      clerkToken({ sub: "user_first", email: "first@example.test", email_verified: true }),
+    );
+    expect(first.status).toBe(403);
+    expect(((await first.json()) as { code: string }).code).toBe("signup_closed");
+  });
+
+  test("an unverified email never links to an existing account or signs up", async () => {
+    process.env.MODEL_PROXY_OWNER_EMAILS = "owner@example.test";
+    const app = createApp();
+    const owner = createUser({ email: "owner@example.test", password: "password123" });
+    // Email claim present but not verified, and the Backend API agrees.
+    setClerkForTests({ email: async () => undefined });
+    try {
+      for (const claims of [
+        { sub: "user_evil", email: "owner@example.test" },
+        { sub: "user_evil", email: "owner@example.test", email_verified: false },
+        { sub: "user_evil", email: "owner@example.test", email_verified: "unverified" },
+      ]) {
+        const response = await exchange(app, clerkToken(claims));
+        expect(response.status).toBe(403);
+        expect(((await response.json()) as { code: string }).code).toBe("email_unverified");
+      }
+      expect(findUserByExternalId("user_evil")).toBeUndefined();
+
+      // A verified address from the Backend API is accepted.
+      setClerkForTests({ email: async () => "owner@example.test" });
+      const ok = await exchange(app, clerkToken({ sub: "user_real", email: "owner@example.test" }));
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { user: { id: string } }).user.id).toBe(owner.id);
+    } finally {
+      setClerkForTests();
+    }
+  });
+
+  test("a Clerk outage during the email lookup is a 502, not a link", async () => {
+    const app = createApp();
+    setClerkForTests({
+      email: async () => {
+        throw new Error("clerk down");
+      },
+    });
+    try {
+      const response = await exchange(app, clerkToken({ sub: "user_z" }));
+      expect(response.status).toBe(502);
+      expect(((await response.json()) as { code: string }).code).toBe("clerk_unavailable");
+    } finally {
+      setClerkForTests();
+    }
   });
 
   test("rejects expired, forged and foreign-origin tokens", async () => {
@@ -177,18 +241,23 @@ describe("hosted profile: Clerk sign-in", () => {
       (
         await exchange(
           app,
-          clerkToken({ sub: "user_a", email: "a@example.test" }, { expired: true }),
+          clerkToken(
+            { sub: "user_a", email: "a@example.test", email_verified: true },
+            { expired: true },
+          ),
         )
       ).status,
     ).toBe(401);
-    const forged = clerkToken({ sub: "user_a", email: "a@example.test" }).replace(
-      /\.[^.]+$/,
-      ".AAAA",
-    );
+    const forged = clerkToken({
+      sub: "user_a",
+      email: "a@example.test",
+      email_verified: true,
+    }).replace(/\.[^.]+$/, ".AAAA");
     expect((await exchange(app, forged)).status).toBe(401);
     const foreign = clerkToken({
       sub: "user_a",
       email: "a@example.test",
+      email_verified: true,
       azp: "https://evil.test",
     });
     expect((await exchange(app, foreign)).status).toBe(401);
@@ -221,10 +290,16 @@ function fakeConvex() {
   const users = new Map<string, Record<string, unknown>>();
   const usage: Array<Record<string, unknown>> = [];
   let failNext = 0;
+  let failQueries = 0;
+  let pageSize = Number.POSITIVE_INFINITY;
   const calls: string[] = [];
   const client: ControlPlaneClient = {
     async query(name, args) {
       calls.push(name);
+      if (failQueries > 0) {
+        failQueries -= 1;
+        throw new Error("convex unreachable");
+      }
       if (name === "apiKeys:byHash") {
         const key = [...keys.values()].find((row) => row["keyHash"] === args["keyHash"]);
         if (key === undefined) return null;
@@ -235,6 +310,8 @@ function fakeConvex() {
           .filter(
             (row) => typeof row["revokedAt"] === "string" && row["revokedAt"] >= args["since"]!,
           )
+          .sort((a, b) => String(a["revokedAt"]).localeCompare(String(b["revokedAt"])))
+          .slice(0, pageSize)
           .map((row) => ({ keyId: row["id"], revokedAt: row["revokedAt"] }));
       }
       throw new Error(`unexpected query ${name}`);
@@ -274,6 +351,8 @@ function fakeConvex() {
     usage,
     calls,
     failNextMutations: (n: number) => (failNext = n),
+    failNextQueries: (n: number) => (failQueries = n),
+    setPageSize: (n: number) => (pageSize = n),
   };
 }
 
@@ -380,6 +459,59 @@ describe("hosted profile: Convex control plane", () => {
       timestamp: "2026-12-14T10:00:01.000Z",
     });
     expect(queuedUsageForTests()).toHaveLength(0);
+  });
+
+  test("keys revoked while this instance was down are revoked on the first sync", async () => {
+    const convex = fakeConvex();
+    const user = createUser({ email: "a@example.test", password: "password123" });
+    const keys = [0, 1, 2].map((i) => createUserApiKey({ userId: user.id, label: `k${i}` }));
+    // Revoked elsewhere an hour ago, while this instance was offline.
+    const past = Date.now() - 3_600_000;
+    keys.forEach((key, i) => {
+      convex.keys.set(key.id, {
+        id: key.id,
+        keyHash: apiKeyHash(key.key),
+        status: "revoked",
+        revokedAt: new Date(past + i).toISOString(),
+        userId: user.id,
+      });
+    });
+    convex.setPageSize(2); // forces paging through the feed
+    startControlPlane({ client: convex.client, settings: SETTINGS, timer: false });
+    for (const key of keys) expect(authenticateApiKey(key.key)).toBeDefined();
+    expect(await syncRevocations()).toBe(3);
+    for (const key of keys) expect(authenticateApiKey(key.key)).toBeUndefined();
+  });
+
+  test("a failed directory lookup is cached briefly instead of retried per request", async () => {
+    const convex = fakeConvex();
+    startControlPlane({ client: convex.client, settings: SETTINGS, timer: false });
+    const app = createApp();
+    const unknown = "mpu_" + "u".repeat(43);
+    convex.failNextQueries(1);
+    const headers = { authorization: `Bearer ${unknown}` };
+    expect((await app.request("/v1/auth/me", { headers })).status).toBe(401);
+    expect((await app.request("/v1/auth/me", { headers })).status).toBe(401);
+    expect(convex.calls.filter((name) => name === "apiKeys:byHash")).toHaveLength(1);
+  });
+
+  test("shutdown flush keeps going past a failed batch", async () => {
+    const convex = fakeConvex();
+    startControlPlane({ client: convex.client, settings: SETTINGS, timer: false });
+    const record = {
+      requestId: "req",
+      timestamp: "2026-12-14T10:00:00.000Z",
+      endpoint: "/v1/chat/completions",
+      method: "POST",
+      requestedModel: "gpt-x",
+      state: "completed",
+    } as unknown as Parameters<typeof enqueueUsage>[0];
+    // 450 rows = batches of 200, 200 and 50; the first batch fails.
+    for (let i = 0; i < 450; i += 1) enqueueUsage({ ...record, requestId: `req-${i}` });
+    convex.failNextMutations(1);
+    await stopControlPlane();
+    expect(convex.usage).toHaveLength(250);
+    expect(convex.calls.filter((name) => name === "usage:ingest")).toHaveLength(3);
   });
 
   test("stays off when CONVEX_URL is not set", () => {

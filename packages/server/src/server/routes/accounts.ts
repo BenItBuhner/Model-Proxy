@@ -381,7 +381,7 @@ function publicAccount(
   return {
     id: account.id,
     provider: account.provider,
-    family: accountFamily(account),
+    family: accountFamily(account) ?? null,
     kind: account.kind,
     label: account.label,
     email: account.email,

@@ -9,6 +9,7 @@ import {
   classifyQuotaError,
   governingWindows,
   isWindowSpent,
+  windowSpentUntil,
   longWindow,
   normalizeSnapshot,
   parseClaudeQuotaHeaders,
@@ -300,9 +301,11 @@ export function unavailability(
   }
   const snapshot = state.snapshot;
   if (snapshot !== undefined) {
-    const spent = governingWindows(snapshot, model).filter((w) => isWindowSpent(w, nowMs));
+    const spent = governingWindows(snapshot, model).filter((w) =>
+      isWindowSpent(w, nowMs, snapshot.observedAtMs),
+    );
     if (spent.length > 0) {
-      const until = Math.max(...spent.map((w) => w.resetsAtMs ?? 0));
+      const until = Math.max(...spent.map((w) => windowSpentUntil(w, snapshot.observedAtMs)));
       return {
         until: until > 0 ? until : undefined,
         reason: `${spent.map((w) => w.id).join("+")} window spent`,

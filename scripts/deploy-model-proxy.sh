@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="${MODEL_PROXY_ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.bluegreen.yml"
 ACTIVE_FILE="$ROOT_DIR/deploy/caddy/upstreams/active.caddy"
 STATE_FILE="$ROOT_DIR/deploy/bluegreen-state.env"
@@ -26,6 +26,10 @@ Commands:
 
 Environment:
   MODEL_PROXY_IMAGE_TAG         Override the image tag built during deploy.
+  MODEL_PROXY_ROOT_DIR          Deployment directory (compose file, data, config);
+                                defaults to this script's checkout.
+  MODEL_PROXY_PREBUILT_IMAGE    Deploy this existing image instead of building one
+                                (e.g. built and tested from a clean checkout).
   MODEL_PROXY_READY_TIMEOUT     Seconds to wait for readiness (default: 120).
   MODEL_PROXY_STOP_TIMEOUT      Seconds to let the old color drain (default: 300).
 EOF
@@ -307,14 +311,22 @@ cmd_deploy() {
   active="$(read_active_color)"
   inactive="$(other_color "$active")"
   old_image="$(container_image "$active")"
-  id="$(build_id)"
-  new_image="${MODEL_PROXY_IMAGE_TAG:-model-proxy:$id}"
+  id="${MODEL_PROXY_BUILD_ID:-$(build_id)}"
+  new_image="${MODEL_PROXY_PREBUILT_IMAGE:-${MODEL_PROXY_IMAGE_TAG:-model-proxy:$id}}"
   ready_timeout="${MODEL_PROXY_READY_TIMEOUT:-$DEFAULT_READY_TIMEOUT_SECONDS}"
   stop_timeout="${MODEL_PROXY_STOP_TIMEOUT:-$DEFAULT_STOP_TIMEOUT_SECONDS}"
 
   echo "active color: $active"
   echo "deploying new image $new_image to proxy-$inactive"
-  docker build -t "$new_image" "$ROOT_DIR"
+  if [[ -n "${MODEL_PROXY_PREBUILT_IMAGE:-}" ]]; then
+    if ! docker image inspect "$new_image" >/dev/null 2>&1; then
+      echo "prebuilt image $new_image not found" >&2
+      exit 1
+    fi
+    echo "using prebuilt image $new_image (no build)"
+  else
+    docker build -t "$new_image" "$ROOT_DIR"
+  fi
 
   MODEL_PROXY_IMAGE="$new_image" MODEL_PROXY_BUILD_ID="$id" \
     compose up -d --no-deps --force-recreate "proxy-$inactive"

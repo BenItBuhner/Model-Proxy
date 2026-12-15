@@ -16,7 +16,6 @@ import {
   findUserByEmail,
   findUserByExternalId,
   linkExternalIdentity,
-  ownerUserExists,
   readSignupSettings,
   type StoredUser,
 } from "../storage/identity-store.ts";
@@ -27,6 +26,11 @@ const log = createLogger("clerk");
 export interface ClerkIdentity {
   /** Clerk user id (`user_…`). */
   userId: string;
+  /**
+   * The primary email, set only when the token itself says it is verified
+   * (custom session-token claims `email` + `email_verified`). Otherwise the
+   * server asks the Backend API, which reports verification status.
+   */
   email: string | undefined;
 }
 
@@ -46,7 +50,7 @@ export async function verifyClerkSessionToken(token: string): Promise<ClerkIdent
   if (verifierOverride !== undefined) return verifierOverride(token);
   const settings = clerkSettings();
   if (settings === undefined) return undefined;
-  let claims: { sub?: unknown; email?: unknown };
+  let claims: { sub?: unknown; email?: unknown; email_verified?: unknown };
   try {
     claims = await verifyToken(token, {
       ...(settings.jwtKey === undefined ? {} : { jwtKey: settings.jwtKey }),
@@ -66,10 +70,15 @@ export async function verifyClerkSessionToken(token: string): Promise<ClerkIdent
     throw err;
   }
   if (typeof claims.sub !== "string" || claims.sub.length === 0) return undefined;
-  // A custom session-token claim (`"email": "{{user.primary_email_address}}"`)
-  // saves the Backend API lookup below.
+  // Custom session-token claims (`"email": "{{user.primary_email_address}}"`,
+  // `"email_verified": "{{user.email_verified}}"`) save the Backend API lookup
+  // below. An email claim without a positive verification claim is ignored:
+  // an unverified address must never claim or link to an account.
+  const verified = claims.email_verified === true || claims.email_verified === "true";
   const email =
-    typeof claims.email === "string" && claims.email.includes("@") ? claims.email : undefined;
+    verified && typeof claims.email === "string" && claims.email.includes("@")
+      ? claims.email
+      : undefined;
   return { userId: claims.sub, email };
 }
 
@@ -89,7 +98,7 @@ async function lookupEmail(clerkUserId: string): Promise<string | undefined> {
 
 export type ClerkLinkResult =
   | { ok: true; user: StoredUser; created: boolean }
-  | { ok: false; status: 403 | 422; code: string; message: string };
+  | { ok: false; status: 403 | 502; code: string; message: string };
 
 /**
  * Map a Clerk identity to the local user row: by Clerk id, then by email (an
@@ -105,11 +114,26 @@ export async function linkClerkUser(identity: ClerkIdentity): Promise<ClerkLinkR
     return { ok: true, user: linked, created: false };
   }
 
-  const email = (identity.email ?? (await lookupEmail(identity.userId)))?.toLowerCase();
+  let email = identity.email?.toLowerCase();
+  if (email === undefined) {
+    try {
+      email = (await lookupEmail(identity.userId))?.toLowerCase();
+    } catch (err) {
+      log.warn("clerk email lookup failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        code: "clerk_unavailable",
+        message: "Could not confirm your email with Clerk. Try again shortly.",
+      };
+    }
+  }
   if (email === undefined) {
     return {
       ok: false,
-      status: 422,
+      status: 403,
       code: "email_unverified",
       message: "Your Clerk account has no verified email address",
     };
@@ -124,10 +148,12 @@ export async function linkClerkUser(identity: ClerkIdentity): Promise<ClerkLinkR
     return { ok: true, user: { ...existing, externalId: identity.userId }, created: false };
   }
 
-  const owners = ownerEmails();
-  const listedOwner = owners.includes(email);
-  const firstOwner = !ownerUserExists() && (owners.length === 0 || listedOwner);
-  if (!listedOwner && !firstOwner && !readSignupSettings().openSignupEnabled) {
+  // Only an email listed in MODEL_PROXY_OWNER_EMAILS ever becomes owner
+  // through Clerk. With no list, nobody is promoted automatically: on a
+  // public instance "first sign-in wins" would hand the server to whoever
+  // finds it first.
+  const listedOwner = ownerEmails().includes(email);
+  if (!listedOwner && !readSignupSettings().openSignupEnabled) {
     return {
       ok: false,
       status: 403,
@@ -138,7 +164,7 @@ export async function linkClerkUser(identity: ClerkIdentity): Promise<ClerkLinkR
   const user = createExternalUser({
     email,
     externalId: identity.userId,
-    role: listedOwner || firstOwner ? "owner" : "user",
+    role: listedOwner ? "owner" : "user",
   });
   log.info("clerk user linked", { userId: user.id, role: user.role });
   return { ok: true, user, created: true };

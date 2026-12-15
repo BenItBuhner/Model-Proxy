@@ -10,9 +10,13 @@
  *   (`apiKeys:upsert` / `apiKeys:revoke`). A key this instance has never
  *   seen is looked up once (`apiKeys:byHash`), copied into the local
  *   database with its user, and served locally from then on. Unknown hashes
- *   are cached negatively so a bad key can't make every request call out.
+ *   are cached negatively so a bad key can't make every request call out;
+ *   a failed lookup (Convex unreachable) is cached briefly for the same
+ *   reason.
  * - **Revocation sync** — revocations made on other instances are pulled on
- *   the same timer (`apiKeys:revokedSince`).
+ *   the same timer (`apiKeys:revokedSince`). The first sync after start
+ *   reads the whole feed, so keys revoked while this instance was down are
+ *   revoked here too before the cursor moves forward.
  *
  * Only metadata crosses the wire: token counts, cost, model, status, and
  * SHA-256 key hashes. Prompts, completions and raw keys never leave.
@@ -90,6 +94,12 @@ const FLUSH_INTERVAL_MS = 5_000;
 const MAX_BATCH = 200;
 const MAX_QUEUE = 10_000;
 const NEGATIVE_TTL_MS = 60_000;
+/** A lookup that failed (Convex down) is not retried for this long. */
+const ERROR_TTL_MS = 15_000;
+/** Time `stopControlPlane` spends flushing before it gives up on the queue. */
+const SHUTDOWN_FLUSH_MS = 4_000;
+/** Start of the revocation feed: a fresh instance reads all of it once. */
+const FEED_START = new Date(0).toISOString();
 const MAX_NEGATIVE = 10_000;
 
 interface State {
@@ -131,7 +141,7 @@ export function startControlPlane(
     dropped: 0,
     negative: new Map(),
     inflightLookups: new Map(),
-    revokedCursor: new Date().toISOString(),
+    revokedCursor: FEED_START,
     timer: undefined,
     unsubscribe,
     flushing: undefined,
@@ -139,6 +149,9 @@ export function startControlPlane(
   if (options.timer !== false) {
     state.timer = setInterval(() => void tick(), FLUSH_INTERVAL_MS);
     state.timer.unref?.();
+    // Catch up on revocations made while this instance was down, now rather
+    // than at the first tick.
+    void syncRevocations();
   }
   log.info("convex control plane on", { instance: settings.instance });
   return true;
@@ -150,7 +163,11 @@ export async function stopControlPlane(): Promise<void> {
   if (current === undefined) return;
   if (current.timer !== undefined) clearInterval(current.timer);
   current.unsubscribe();
-  await flushUsage();
+  await flushUsage({ deadlineMs: Date.now() + SHUTDOWN_FLUSH_MS });
+  const lost = current.queue.length + current.dropped;
+  if (lost > 0) {
+    log.warn("usage rows not delivered to convex before shutdown", { dropped: lost });
+  }
   state = undefined;
 }
 
@@ -191,14 +208,25 @@ export function enqueueUsage(record: RequestLogRecord): void {
   }
 }
 
-/** Send queued usage in batches; rows that fail go back to the front of the queue. */
-export async function flushUsage(): Promise<void> {
+/**
+ * Send queued usage in batches; rows that fail go back to the front of the
+ * queue. On the timer a failure ends the flush (the next tick retries). With
+ * a `deadlineMs` (shutdown) every remaining batch still gets one attempt
+ * while time is left, so one failed batch doesn't strand the rest.
+ */
+export async function flushUsage(options: { deadlineMs?: number } = {}): Promise<void> {
   const current = state;
   if (current === undefined) return;
-  if (current.flushing !== undefined) return current.flushing;
+  if (current.flushing !== undefined) {
+    await current.flushing;
+    if (options.deadlineMs === undefined || current.queue.length === 0) return;
+  }
+  const deadline = options.deadlineMs;
   current.flushing = (async () => {
+    const failed: UsageEvent[] = [];
     try {
       while (current.queue.length > 0) {
+        if (deadline !== undefined && Date.now() >= deadline) break;
         const batch = current.queue.splice(0, MAX_BATCH);
         try {
           await current.client.mutation("usage:ingest", {
@@ -206,12 +234,15 @@ export async function flushUsage(): Promise<void> {
             events: batch,
           });
         } catch (err) {
-          current.queue.unshift(...batch);
           log.warn("usage flush failed; will retry", {
-            queued: current.queue.length,
+            queued: current.queue.length + failed.length + batch.length,
             error: err instanceof Error ? err.message : String(err),
           });
-          return;
+          if (deadline === undefined) {
+            current.queue.unshift(...batch);
+            return;
+          }
+          failed.push(...batch);
         }
       }
       if (current.dropped > 0) {
@@ -219,6 +250,7 @@ export async function flushUsage(): Promise<void> {
         current.dropped = 0;
       }
     } finally {
+      if (failed.length > 0) current.queue.unshift(...failed);
       current.flushing = undefined;
     }
   })();
@@ -313,6 +345,7 @@ export async function resolveRemoteApiKey(presented: string): Promise<boolean> {
       log.warn("api key lookup failed", {
         error: err instanceof Error ? err.message : String(err),
       });
+      rememberMiss(current, hash, ERROR_TTL_MS);
       return false;
     } finally {
       current.inflightLookups.delete(hash);
@@ -322,12 +355,12 @@ export async function resolveRemoteApiKey(presented: string): Promise<boolean> {
   return lookup;
 }
 
-function rememberMiss(current: State, hash: string): void {
+function rememberMiss(current: State, hash: string, ttlMs = NEGATIVE_TTL_MS): void {
   if (current.negative.size >= MAX_NEGATIVE) {
     const oldest = current.negative.keys().next().value;
     if (oldest !== undefined) current.negative.delete(oldest);
   }
-  current.negative.set(hash, Date.now() + NEGATIVE_TTL_MS);
+  current.negative.set(hash, Date.now() + ttlMs);
 }
 
 /** Find or create the local row for a user minted on another instance. */
@@ -359,25 +392,37 @@ function ensureReplicatedUser(remote: RemoteApiKey["user"]): string {
   }).id;
 }
 
-/** Pull keys revoked elsewhere since the last sync and revoke them here. */
+/**
+ * Pull keys revoked elsewhere since the last sync and revoke them here. Pages
+ * through the feed until it is drained, so the first sync after start (cursor
+ * at the beginning of the feed) applies every revocation made while this
+ * instance was down. The cursor only advances past rows already applied.
+ */
 export async function syncRevocations(): Promise<number> {
   const current = state;
   if (current === undefined) return 0;
+  let applied = 0;
   try {
-    const revoked = (await current.client.query("apiKeys:revokedSince", {
-      secret: current.settings.secret,
-      since: current.revokedCursor,
-    })) as Array<{ keyId: string; revokedAt: string }>;
-    let applied = 0;
-    for (const item of revoked) {
-      if (revokeReplicatedApiKey(item.keyId)) applied += 1;
-      if (item.revokedAt > current.revokedCursor) current.revokedCursor = item.revokedAt;
+    for (;;) {
+      const since = current.revokedCursor;
+      const revoked = (await current.client.query("apiKeys:revokedSince", {
+        secret: current.settings.secret,
+        since,
+      })) as Array<{ keyId: string; revokedAt: string }>;
+      for (const item of revoked) {
+        if (revokeReplicatedApiKey(item.keyId)) applied += 1;
+        if (item.revokedAt > current.revokedCursor) current.revokedCursor = item.revokedAt;
+      }
+      // The feed is `revokedAt >= since` and paged on the server, so keep
+      // reading while pages move the cursor; a page that doesn't (empty, or
+      // only rows already applied) means the feed is drained.
+      if (current.revokedCursor === since) break;
     }
     return applied;
   } catch (err) {
     log.warn("revocation sync failed", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return 0;
+    return applied;
   }
 }

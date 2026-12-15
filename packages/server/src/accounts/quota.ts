@@ -656,10 +656,29 @@ export function governingWindows(
   return snapshot.windows.filter((w) => scopeMatchesModel(w.scope, model));
 }
 
-/** A window that is spent and has not reset yet. */
-export function isWindowSpent(w: QuotaWindow, nowMs: number): boolean {
+/**
+ * How long a spent window with no reported reset time keeps an account out.
+ * Without a bound such an account would stay benched forever: it gets no
+ * traffic, so no fresh headers ever arrive to clear the reading. After this
+ * the account is retried; a still-spent upstream answers with new headers
+ * (and the error path benches it again with exponential backoff).
+ */
+export const NO_RESET_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * A window that is spent and has not reset yet. `observedAtMs` is when the
+ * reading was taken; with it, a spent window lacking a reset time counts as
+ * spent only for {@link NO_RESET_RETRY_MS} after the reading.
+ */
+export function isWindowSpent(w: QuotaWindow, nowMs: number, observedAtMs?: number): boolean {
   if (!(w.rejected || w.usedPercent >= 100)) return false;
-  return w.resetsAtMs === undefined || w.resetsAtMs > nowMs;
+  if (w.resetsAtMs !== undefined) return w.resetsAtMs > nowMs;
+  return observedAtMs === undefined || nowMs < observedAtMs + NO_RESET_RETRY_MS;
+}
+
+/** When a spent window stops gating: its reset, or the no-reset retry point. */
+export function windowSpentUntil(w: QuotaWindow, observedAtMs: number): number {
+  return w.resetsAtMs ?? observedAtMs + NO_RESET_RETRY_MS;
 }
 
 /** The shortest window that gates the model (the session-style bar, if the plan has one). */

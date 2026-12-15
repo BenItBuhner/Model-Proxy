@@ -32,7 +32,13 @@ usage between instances that use local auth.
     copied into the local database. From then on it is served locally.
   - Unknown keys are cached as misses for 60 s, so a bad key can't make
     every request call out.
-  - Revocations made on other instances are pulled every 5 s.
+  - Revocations made on other instances are pulled every 5 s. The first
+    sync after a start reads the whole revocation feed, so keys revoked while
+    an instance was down stop working there as soon as it comes back.
+  - A key lookup that fails because Convex is unreachable is not retried for
+    15 s; unknown keys are cached as misses for 60 s.
+  - On shutdown, queued usage gets about 4 s to flush. A failed batch does not
+    stop later batches; anything still undelivered is logged as dropped.
 
 Only metadata crosses to Convex: token counts, cost, model, status, timing,
 user and key ids, and SHA-256 key hashes. Prompts, completions, passwords and
@@ -43,9 +49,11 @@ raw keys never leave the instance.
 1. Create a Clerk application. Under **User & authentication → Email**,
    enable **Email address** (required, verify at sign-up) and **Password**.
 2. **Sessions → Customize session token**: add
-   `{"email": "{{user.primary_email_address}}"}`. This is optional: without
-   it, the server looks the email up through the Backend API on each user's
-   first sign-in.
+   `{"email": "{{user.primary_email_address}}", "email_verified": "{{user.email_verified}}"}`.
+   This is optional: without it, the server looks the email up through the
+   Backend API (`CLERK_SECRET_KEY`) on each user's first sign-in. An `email`
+   claim without `email_verified: true` is ignored, and an address Clerk has
+   not verified never links to or creates an account (`403 email_unverified`).
 3. **API keys**: copy the publishable key, the secret key and the **JWT public
    key (PEM)**.
 4. **Restrictions** (optional): an allowlist or invitations for who may sign
@@ -59,15 +67,18 @@ Environment for the proxy:
 | `CLERK_SECRET_KEY`         | Backend API: email lookup and the JWKS fetch.                                                                     |
 | `CLERK_JWT_KEY`            | PEM public key, for networkless token verification (recommended). `\n` escapes are accepted.                      |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated origins allowed to mint tokens (`azp`), e.g. `https://proxy.example.com`. Set this in production. |
-| `MODEL_PROXY_OWNER_EMAILS` | Comma-separated emails that become owners on first sign-in.                                                       |
+| `MODEL_PROXY_OWNER_EMAILS` | Comma-separated emails that become owners on first sign-in. Required while no owner exists.                       |
 
 Set `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, or both. The server refuses to start
-with a publishable key but neither of those.
+with a publishable key but neither of those. It also refuses to start in Clerk
+mode when no owner exists and `MODEL_PROXY_OWNER_EMAILS` is empty, since
+nobody could ever become owner.
 
 ### Who gets in
 
-1. The first Clerk sign-in becomes the **owner** when no owner exists. If
-   `MODEL_PROXY_OWNER_EMAILS` is set, this applies only to a listed email.
+1. A sign-in whose verified email is listed in `MODEL_PROXY_OWNER_EMAILS`
+   becomes an **owner**. Nobody else is ever promoted automatically: "first
+   sign-in wins" would hand a public instance to whoever finds it first.
 2. A local account with the same verified email is **linked**, not
    duplicated. It keeps its keys, limits and history. This is how a local
    install moves to Clerk.
@@ -131,18 +142,22 @@ behave as described above:
 - `packages/server/tests/hosted-profile.test.ts` covers the Clerk side. It
   uses real RS256 session tokens checked by `@clerk/backend`'s networkless
   path:
-  - owner bootstrap and the one-time generated key;
+  - owner bootstrap from `MODEL_PROXY_OWNER_EMAILS` and the one-time
+    generated key, and no promotion without the list;
   - signup policy;
-  - linking an existing account by email;
+  - linking an existing account by verified email, and refusing unverified
+    emails (token claim or Backend API) and Clerk outages;
   - rejection of expired, forged and wrong-`azp` tokens;
   - the closed local flows.
 - The same file covers the control plane against an in-memory Convex
   stand-in:
   - key mirroring;
   - lookup on miss, then local serving;
-  - negative caching;
-  - revocation sync;
-  - usage batching across an outage.
+  - negative caching, including failed lookups;
+  - revocation sync, including catch-up of revocations made while an
+    instance was down (paged);
+  - usage batching across an outage, and the shutdown flush continuing past
+    a failed batch.
 - The Convex functions were also exercised against a real local Convex
   backend: cross-instance key resolution, revocation propagation, daily
   rollups, and rejection of a wrong secret.
