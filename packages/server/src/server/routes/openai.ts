@@ -27,6 +27,7 @@ import {
   createResponsesSseAggregateState,
   finalizeAggregatedResponses,
 } from "../../format/responses.ts";
+import { compactEndpointOutput } from "../../format/compaction.ts";
 import {
   getGlobalResponseStore,
   previousResponseNotFoundError,
@@ -522,7 +523,20 @@ export function createOpenAIRoutes(): Hono {
     handleChatCompletions(c, "/v1/chat/completions/stream", { forceStream: true }),
   );
 
-  app.post("/v1/responses", async (c) => handleResponsesNative(c, "/v1/responses"));
+  // Inside the request context so the request log records the serving
+  // route and the verbose trace sees every attempt (as chat completions do).
+  app.post("/v1/responses", async (c) =>
+    runWithRequestContext(c.get("requestId"), () => handleResponsesNative(c, "/v1/responses")),
+  );
+
+  // Standalone compaction (OpenAI's `/v1/responses/compact`, Codex remote
+  // compaction v1). Runs as a compaction-trigger turn: native routes compact
+  // server-side, every other route gets the proxy's summary.
+  app.post("/v1/responses/compact", async (c) =>
+    runWithRequestContext(c.get("requestId"), () =>
+      handleResponsesNative(c, "/v1/responses/compact", { compact: true }),
+    ),
+  );
 
   app.get("/v1/responses/:responseId", (c) => {
     const responseId = c.req.param("responseId");
@@ -549,7 +563,11 @@ export function createOpenAIRoutes(): Hono {
 
 /** First-class Responses route. The router may use native Responses upstreams or
  * convert the request through the existing OpenAI/Anthropic provider paths. */
-async function handleResponsesNative(c: Context, endpointPath: string): Promise<Response> {
+async function handleResponsesNative(
+  c: Context,
+  endpointPath: string,
+  options: { compact?: boolean } = {},
+): Promise<Response> {
   const requestId = c.get("requestId");
   const p = principal(c);
   let body: unknown;
@@ -597,6 +615,19 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     return c.json(formatOpenAIError(400, "model is required", "invalid_request_error"), 400);
   }
   const requestDict = { ...effectiveRequest };
+  let compactSource: Record<string, unknown> | undefined;
+  if (options.compact === true) {
+    compactSource = { ...requestDict };
+    const input = requestDict["input"];
+    const items = Array.isArray(input)
+      ? [...(input as unknown[])]
+      : input === undefined || input === null
+        ? []
+        : [typeof input === "string" ? { type: "message", role: "user", content: input } : input];
+    requestDict["input"] = [...items, { type: "compaction_trigger" }];
+    requestDict["stream"] = false;
+    requestDict["store"] = false;
+  }
   const isStream = requestDict["stream"] === true;
   try {
     assertCanUseLogicalModel(p, model);
@@ -829,7 +860,11 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       ...(signal !== undefined ? { signal } : {}),
       ...(p !== undefined ? { principal: p } : {}),
     });
-    if (storeEnabled && typeof response["id"] === "string") {
+    const compactBody =
+      compactSource !== undefined
+        ? compactEndpointResponse(compactSource, normalizeResponsesResponse(response))
+        : undefined;
+    if (storeEnabled && compactBody === undefined && typeof response["id"] === "string") {
       const chatRequest = responsesRequestToChat(requestDict);
       const chatResponse = responsesResponseToChatResponse(response);
       getGlobalResponseStore().set({
@@ -871,7 +906,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       status: 200,
       totalMs: Math.round(performance.now() - started),
     });
-    return c.json(normalized);
+    return c.json(compactBody ?? normalized);
   } catch (err) {
     const resolved =
       err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
@@ -904,6 +939,36 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
       raHeaders,
     );
   }
+}
+
+/** `/v1/responses/compact` body: retained user turns plus the compaction item. */
+function compactEndpointResponse(
+  request: Record<string, unknown>,
+  response: Record<string, unknown>,
+): Record<string, unknown> {
+  const output = Array.isArray(response["output"]) ? (response["output"] as unknown[]) : [];
+  const compaction = output.find(
+    (item): item is Record<string, unknown> =>
+      typeof item === "object" &&
+      item !== null &&
+      (item as Record<string, unknown>)["type"] === "compaction",
+  );
+  if (compaction === undefined) {
+    throw new RouteExecutionError("upstream returned no compaction item", { statusCode: 502 });
+  }
+  return {
+    id:
+      typeof response["id"] === "string"
+        ? response["id"]
+        : `resp_${crypto.randomUUID().replace(/-/g, "")}`,
+    object: "response.compaction",
+    created_at:
+      typeof response["created_at"] === "number"
+        ? response["created_at"]
+        : Math.floor(Date.now() / 1000),
+    output: compactEndpointOutput(request, compaction),
+    ...(response["usage"] !== undefined ? { usage: response["usage"] } : {}),
+  };
 }
 
 /** Run the existing fusion engine on its canonical chat representation while

@@ -10,7 +10,7 @@ export function Panel({
   title,
   subtitle,
   badge,
-  accent = false,
+  accent: _accent = false,
   toolbar,
 }: {
   children: React.ReactNode;
@@ -20,22 +20,23 @@ export function Panel({
   title?: string;
   subtitle?: React.ReactNode;
   badge?: React.ReactNode;
+  /** Kept for compatibility; panels no longer carry a decorative accent. */
   accent?: boolean;
   toolbar?: React.ReactNode;
 }): React.ReactElement {
   return (
-    <section className={cn("relative bg-ink-800 shadow-edge", accent && "corners", className)}>
+    <section
+      className={cn("relative overflow-hidden rounded-xl bg-ink-800 shadow-edge", className)}
+    >
       {(title !== undefined || toolbar !== undefined) && (
-        <header className="flex items-center justify-between gap-4 border-b border-ink-500 px-5 py-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-ink-500 px-5 py-3.5">
+          <div className="flex min-w-0 items-center gap-3">
             {title !== undefined ? (
-              <h2 className="font-mono text-[11px] uppercase tracking-[0.2em] text-bone-700">
-                {title}
-              </h2>
+              <h2 className="text-sm font-semibold text-bone-900">{title}</h2>
             ) : null}
             {badge !== undefined ? <span>{badge}</span> : null}
             {subtitle !== undefined ? (
-              <span className="truncate font-mono text-[11px] text-bone-300">{subtitle}</span>
+              <span className="truncate text-[13px] text-bone-500">{subtitle}</span>
             ) : null}
           </div>
           {toolbar !== undefined ? <div className="flex items-center gap-2">{toolbar}</div> : null}

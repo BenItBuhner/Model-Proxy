@@ -43,12 +43,12 @@ export function UsageTrendChart({
 
   if (loading || error !== undefined || data.length === 0) {
     return (
-      <div className="flex h-[280px] items-center justify-center font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
+      <div className="flex h-[280px] items-center justify-center text-xs text-bone-300">
         {loading
           ? "loading usage trend…"
           : error !== undefined
-            ? "usage trend unavailable"
-            : "no usage in this window"}
+            ? "Usage trend unavailable"
+            : "No usage in this window"}
       </div>
     );
   }
@@ -76,7 +76,7 @@ export function UsageTrendChart({
             tick={{
               fill: "rgb(var(--color-bone-300))",
               fontSize: 10,
-              fontFamily: "JetBrains Mono, monospace",
+              fontFamily: "inherit",
             }}
             tickLine={false}
             axisLine={{ stroke: "rgb(var(--color-ink-400))" }}
@@ -88,7 +88,7 @@ export function UsageTrendChart({
               tick={{
                 fill: "rgb(var(--color-bone-300))",
                 fontSize: 10,
-                fontFamily: "JetBrains Mono, monospace",
+                fontFamily: "inherit",
               }}
               tickLine={false}
               axisLine={false}
@@ -103,7 +103,7 @@ export function UsageTrendChart({
               tick={{
                 fill: "rgb(var(--color-bone-300))",
                 fontSize: 10,
-                fontFamily: "JetBrains Mono, monospace",
+                fontFamily: "inherit",
               }}
               tickLine={false}
               axisLine={false}
@@ -117,9 +117,9 @@ export function UsageTrendChart({
           />
           <Legend
             wrapperStyle={{
-              fontFamily: "JetBrains Mono, monospace",
+              fontFamily: "inherit",
               fontSize: 10,
-              textTransform: "uppercase",
+              textTransform: "",
               letterSpacing: "0.14em",
               color: "rgb(var(--color-bone-500))",
             }}
@@ -187,10 +187,8 @@ function UsageTooltip({
 
   return (
     <div className="min-w-[220px] border border-ink-300 bg-ink-850 px-3 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor-500">
-        {point.fullLabel}
-      </div>
-      <div className="mt-3 space-y-1.5 font-mono text-[11px] text-bone-700">
+      <div className="text-xs text-phosphor-500">{point.fullLabel}</div>
+      <div className="mt-3 space-y-1.5 text-xs text-bone-700">
         <TooltipRow label="Requests" value={formatCount(point.requests)} />
         <TooltipRow label="Tokens" value={formatCount(point.totalTokens)} />
         <TooltipRow
@@ -208,7 +206,7 @@ function UsageTooltip({
 function TooltipRow({ label, value }: { label: string; value: string }): React.ReactElement {
   return (
     <div className="flex items-center justify-between gap-6">
-      <span className="uppercase tracking-[0.12em] text-bone-300">{label}</span>
+      <span className="text-bone-300">{label}</span>
       <span className="text-bone-900">{value}</span>
     </div>
   );

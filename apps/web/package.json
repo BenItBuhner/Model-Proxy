@@ -10,8 +10,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@clerk/clerk-react": "5.61.12",
     "@model-proxy/contracts": "workspace:*",
     "clsx": "^2.1.1",
+    "lucide-react": "1.88.0",
     "next": "^15.5.28",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

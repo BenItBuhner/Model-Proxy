@@ -1,4 +1,4 @@
-import { rmWithRetry } from "./support.ts";
+import { rmWithRetry, signupAndVerify } from "./support.ts";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +60,7 @@ describe("provider account routes", () => {
     const created = await app.request("/v1/accounts/claude/token", {
       method: "POST",
       headers: jsonHeaders(owner),
-      body: JSON.stringify({ label: "Max 20x", access_token: secret, plan_weight: 20 }),
+      body: JSON.stringify({ label: "Claude", access_token: secret }),
     });
     expect(created.status).toBe(201);
     const createdText = await created.text();
@@ -69,14 +69,15 @@ describe("provider account routes", () => {
       account: {
         id: string;
         family: string;
-        plan_weight: number;
+        plan: string | null;
         usage: unknown;
         can_use: boolean;
       };
     };
     expect(createdBody.account).toMatchObject({
       family: "claude",
-      plan_weight: 20,
+      // Detected from Anthropic later, never taken from the request.
+      plan: null,
       usage: null,
       can_use: true,
     });
@@ -102,19 +103,19 @@ describe("provider account routes", () => {
     const patched = await app.request(`/v1/accounts/${createdBody.account.id}`, {
       method: "PATCH",
       headers: jsonHeaders(owner),
-      body: JSON.stringify({ priority: 2, plan_weight: null }),
+      body: JSON.stringify({ priority: 2 }),
     });
     expect(patched.status).toBe(200);
     expect(((await patched.json()) as { account: Record<string, unknown> }).account).toMatchObject({
       priority: 2,
-      plan_weight_override: null,
     });
 
+    // Usage reads go to the provider; covered with a fake upstream in subscription-pool.test.ts.
     const usage = await app.request(`/v1/accounts/${createdBody.account.id}/usage`, {
       method: "POST",
-      headers: jsonHeaders(owner),
+      headers: { cookie: user, "content-type": "application/json" },
     });
-    expect(usage.status).toBe(400);
+    expect(usage.status).toBe(403);
   });
 });
 
@@ -124,8 +125,7 @@ async function signup(
   extraHeaders: Record<string, string> = {},
   inviteToken?: string,
 ): Promise<string> {
-  const response = await app.request("/v1/auth/signup", {
-    method: "POST",
+  const response = await signupAndVerify(app, {
     headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify({
       email,
@@ -133,7 +133,8 @@ async function signup(
       invite_token: inviteToken,
     }),
   });
-  expect(response.status).toBe(201);
+  // The owner signs up directly (201); invited users confirm their email (200).
+  expect([200, 201]).toContain(response.status);
   return response.headers.get("set-cookie") ?? "";
 }
 

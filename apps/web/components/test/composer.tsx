@@ -51,9 +51,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
       <div className="min-h-0 flex-1 overflow-auto p-5 space-y-5">
         {/* Protocol */}
         <fieldset>
-          <legend className="pb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
-            Wire protocol
-          </legend>
+          <legend className="pb-1.5 text-xs text-bone-500">Wire protocol</legend>
           <div className="grid grid-cols-2 gap-2">
             {(["openai", "anthropic"] as const).map((p) => {
               const active = props.protocol === p;
@@ -65,8 +63,8 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   onClick={() => props.onProtocolChange(p)}
                   className={
                     active
-                      ? "h-9 font-mono text-[11px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
-                      : "h-9 font-mono text-[11px] uppercase tracking-[0.14em] bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900"
+                      ? "h-9 text-xs bg-ink-700 text-bone-900 shadow-edge"
+                      : "h-9 text-xs bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900 rounded-lg"
                   }
                 >
                   {p === "openai" ? "OpenAI /v1/chat" : "Anthropic /v1/messages"}
@@ -88,7 +86,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
             id="test-logical-model"
             value={props.logicalModel}
             onChange={(e) => props.onLogicalModelChange(e.target.value)}
-            className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+            className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
           >
             {props.logicalModel.length === 0 ? <option value="">- pick a model -</option> : null}
             {models.map((m) => (
@@ -103,12 +101,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
 
         {/* Parameters */}
         <div className="space-y-3">
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-            Sampling
-          </div>
+          <div className="text-xs text-bone-300">Sampling</div>
           <div className="grid grid-cols-2 gap-3">
             <ParamInput
-              label="temperature"
+              label="Temperature"
               value={props.params.temperature}
               step={0.05}
               min={0}
@@ -132,7 +128,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               int
             />
             <ParamInput
-              label="presence"
+              label="Presence"
               value={props.params.presence_penalty}
               step={0.1}
               min={-2}
@@ -141,7 +137,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               hideOnAnthropic={props.protocol === "anthropic"}
             />
             <ParamInput
-              label="frequency"
+              label="Frequency"
               value={props.params.frequency_penalty}
               step={0.1}
               min={-2}
@@ -172,13 +168,13 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   e.target.value === "" ? undefined : (e.target.value as ReasoningEffort),
                 )
               }
-              className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+              className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
             >
-              <option value="">default (not sent)</option>
-              <option value="minimal">minimal</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
+              <option value="">Default (not sent)</option>
+              <option value="minimal">Minimal</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
             </select>
           </div>
         </div>
@@ -198,7 +194,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   .filter((s) => s.length > 0),
               )
             }
-            className="max-h-28 min-h-[4.5rem] w-full resize-y bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+            className="max-h-28 min-h-[4.5rem] w-full resize-y bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
           />
         </div>
 
@@ -210,7 +206,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               rows={3}
               value={props.params.system ?? ""}
               onChange={(e) => updateParam("system", e.target.value)}
-              className="w-full bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+              className="w-full bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
             />
           </div>
         ) : null}
@@ -230,17 +226,17 @@ export function Composer(props: ComposerProps): React.ReactElement {
             <Switch
               id="test-response-format-json"
               label="response_format = json_object"
-              hint="some providers require 'json' in prompt"
+              hint="Some providers require 'json' in prompt"
               checked={props.params.response_format_json === true}
               onChange={(v) => updateParam("response_format_json", v)}
             />
           ) : null}
 
           <div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500 pb-1.5 flex items-center justify-between">
+            <div className="text-xs text-bone-500 pb-1.5 flex items-center justify-between">
               <span>Enforce tool-call (this request)</span>
               {props.params.enforceOverride !== "default" ? (
-                <Badge tone="phosphor">override</Badge>
+                <Badge tone="phosphor">Override</Badge>
               ) : null}
             </div>
             <div
@@ -264,8 +260,8 @@ export function Composer(props: ComposerProps): React.ReactElement {
                     onClick={() => updateParam("enforceOverride", opt.key)}
                     className={
                       active
-                        ? "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
-                        : "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900"
+                        ? "h-8 text-xs bg-ink-700 text-bone-900 shadow-edge"
+                        : "h-8 text-xs bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900 rounded-lg"
                     }
                   >
                     {opt.label}

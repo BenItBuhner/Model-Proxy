@@ -24,6 +24,10 @@ export interface StoredUser {
   role: UserRole;
   status: UserStatus;
   completionLoggingEnabled: boolean;
+  /** The address was confirmed through an emailed (or console-printed) link. */
+  emailVerified: boolean;
+  /** Identity-provider user id (Clerk) when the hosted profile manages sign-in. */
+  externalId?: string;
   createdAt: string;
   updatedAt: string;
   lastLoginAt: string | undefined;
@@ -84,6 +88,8 @@ interface UserRow {
   role: UserRole;
   status: UserStatus;
   completion_logging_enabled: number;
+  email_verified_at?: string | null;
+  external_id?: string | null;
   created_at: string;
   updated_at: string;
   last_login_at: string | null;
@@ -175,24 +181,31 @@ export function createUser(input: {
   password: string;
   role?: UserRole;
   completionLoggingEnabled?: boolean;
+  /** Defaults to true for callers that predate verification (admin tooling, tests). */
+  emailVerified?: boolean;
+  /** Keep an id minted elsewhere (replicated users); new rows get a fresh UUID. */
+  id?: string;
 }): StoredUser {
   const now = new Date().toISOString();
   const row = {
-    id: randomUUID(),
+    id: input.id ?? randomUUID(),
     email: normalizeEmail(input.email),
     password_hash: hashPassword(input.password),
     role: input.role ?? "user",
     status: "active",
     completion_logging_enabled: input.completionLoggingEnabled === true ? 1 : 0,
+    email_verified_at: input.emailVerified === false ? null : now,
     created_at: now,
     updated_at: now,
   };
   getOperationalDb()
     .query(
       `INSERT INTO users (
-        id, email, password_hash, role, status, completion_logging_enabled, created_at, updated_at
+        id, email, password_hash, role, status, completion_logging_enabled, email_verified_at,
+        created_at, updated_at
       ) VALUES (
-        $id, $email, $password_hash, $role, $status, $completion_logging_enabled, $created_at, $updated_at
+        $id, $email, $password_hash, $role, $status, $completion_logging_enabled, $email_verified_at,
+        $created_at, $updated_at
       )`,
     )
     .run({
@@ -202,17 +215,151 @@ export function createUser(input: {
       $role: row.role,
       $status: row.status,
       $completion_logging_enabled: row.completion_logging_enabled,
+      $email_verified_at: row.email_verified_at,
       $created_at: row.created_at,
       $updated_at: row.updated_at,
     });
   return userFromRow({ ...row, last_login_at: null } as UserRow);
 }
 
+export function findUserByEmail(email: string): StoredUser | undefined {
+  const row = getOperationalDb()
+    .query("SELECT * FROM users WHERE email = $email")
+    .get({ $email: normalizeEmail(email) }) as UserRow | null;
+  return row === null ? undefined : userFromRow(row);
+}
+
+export function getUser(id: string): StoredUser | undefined {
+  const row = getOperationalDb()
+    .query("SELECT * FROM users WHERE id = $id")
+    .get({ $id: id }) as UserRow | null;
+  return row === null ? undefined : userFromRow(row);
+}
+
+export function markEmailVerified(userId: string): void {
+  const now = new Date().toISOString();
+  getOperationalDb()
+    .query(
+      `UPDATE users SET email_verified_at = COALESCE(email_verified_at, $now), updated_at = $now
+       WHERE id = $id`,
+    )
+    .run({ $now: now, $id: userId });
+}
+
+/** The local row linked to an identity-provider user (hosted profile). */
+export function findUserByExternalId(externalId: string): StoredUser | undefined {
+  const row = getOperationalDb()
+    .query("SELECT * FROM users WHERE external_id = $external_id")
+    .get({ $external_id: externalId }) as UserRow | null;
+  return row === null ? undefined : userFromRow(row);
+}
+
+/** Link a local row to its identity-provider user; the provider has verified the email. */
+export function linkExternalIdentity(userId: string, externalId: string): void {
+  const now = new Date().toISOString();
+  getOperationalDb()
+    .query(
+      `UPDATE users SET external_id = $external_id, updated_at = $now,
+         email_verified_at = COALESCE(email_verified_at, $now)
+       WHERE id = $id`,
+    )
+    .run({ $external_id: externalId, $now: now, $id: userId });
+}
+
+/**
+ * A user whose sign-in is handled by an identity provider. The password is a
+ * random secret nobody knows, so the local email/password path stays closed.
+ */
+export function createExternalUser(input: {
+  email: string;
+  externalId: string;
+  role?: UserRole;
+  id?: string;
+}): StoredUser {
+  const user = createUser({
+    email: input.email,
+    password: randomSecret(32),
+    role: input.role,
+    emailVerified: true,
+    ...(input.id === undefined ? {} : { id: input.id }),
+  });
+  linkExternalIdentity(user.id, input.externalId);
+  return { ...user };
+}
+
+/** SHA-256 of an API key, the form keys are stored and replicated in. */
+export function apiKeyHash(key: string): string {
+  return hashSecret(key.trim());
+}
+
+/** A key minted on another instance, copied here after the control plane vouched for it. */
+export function importReplicatedApiKey(input: {
+  id: string;
+  keyHash: string;
+  keyPrefix: string;
+  keyLastFour: string;
+  userId: string;
+  label: string;
+  scopes: string[];
+  createdAt: string;
+}): void {
+  getOperationalDb()
+    .query(
+      `INSERT OR IGNORE INTO api_keys (
+        id, key_hash, key_prefix, key_last_four, user_id, label, scopes, created_at
+      ) VALUES (
+        $id, $key_hash, $key_prefix, $key_last_four, $user_id, $label, $scopes, $created_at
+      )`,
+    )
+    .run({
+      $id: input.id,
+      $key_hash: input.keyHash,
+      $key_prefix: input.keyPrefix,
+      $key_last_four: input.keyLastFour,
+      $user_id: input.userId,
+      $label: input.label,
+      $scopes: JSON.stringify(input.scopes),
+      $created_at: input.createdAt,
+    });
+}
+
+/** Revoke a key by id on this instance (another instance revoked it). */
+export function revokeReplicatedApiKey(keyId: string): boolean {
+  const result = getOperationalDb()
+    .query(
+      "UPDATE api_keys SET status = 'revoked', revoked_at = $now WHERE id = $id AND status = 'active'",
+    )
+    .run({ $now: new Date().toISOString(), $id: keyId });
+  return result.changes > 0;
+}
+
+/** Set a new password and sign the user out everywhere. */
+export function setUserPassword(userId: string, password: string): void {
+  const now = new Date().toISOString();
+  const db = getOperationalDb();
+  db.transaction(() => {
+    db.query("UPDATE users SET password_hash = $hash, updated_at = $now WHERE id = $id").run({
+      $hash: hashPassword(password),
+      $now: now,
+      $id: userId,
+    });
+    db.query(
+      "UPDATE sessions SET revoked_at = $now WHERE user_id = $id AND revoked_at IS NULL",
+    ).run({ $now: now, $id: userId });
+  })();
+}
+
+/** Spent on unknown emails so a failed login takes as long as a wrong password. */
+const DUMMY_PASSWORD_HASH = hashPassword(randomSecret(16));
+
 export function verifyEmailPassword(email: string, password: string): StoredUser | undefined {
   const row = getOperationalDb()
     .query("SELECT * FROM users WHERE email = $email")
     .get({ $email: normalizeEmail(email) }) as (UserRow & { password_hash: string }) | null;
-  if (row === null || row.status !== "active") return undefined;
+  if (row === null || row.status !== "active") {
+    verifyPassword(password, DUMMY_PASSWORD_HASH);
+    return undefined;
+  }
   if (!verifyPassword(password, row.password_hash)) return undefined;
   const now = new Date().toISOString();
   getOperationalDb()
@@ -291,6 +438,38 @@ export function revokeSessionToken(token: string | undefined): void {
     .run({ $now: new Date().toISOString(), $token_hash: hashSecret(token) });
 }
 
+/** Key lifecycle events, so the hosted control plane can mirror keys across instances. */
+export type ApiKeyChange =
+  | {
+      type: "created";
+      id: string;
+      keyHash: string;
+      keyPrefix: string;
+      keyLastFour: string;
+      userId: string;
+      label: string;
+      scopes: string[];
+      createdAt: string;
+    }
+  | { type: "revoked"; id: string };
+
+const apiKeyListeners = new Set<(change: ApiKeyChange) => void>();
+
+export function onApiKeyChange(listener: (change: ApiKeyChange) => void): () => void {
+  apiKeyListeners.add(listener);
+  return () => apiKeyListeners.delete(listener);
+}
+
+function emitApiKeyChange(change: ApiKeyChange): void {
+  for (const listener of apiKeyListeners) {
+    try {
+      listener(change);
+    } catch {
+      // A mirror failure must never break key management locally.
+    }
+  }
+}
+
 export function createUserApiKey(input: {
   userId: string;
   label?: string;
@@ -319,6 +498,17 @@ export function createUserApiKey(input: {
       $scopes: JSON.stringify(input.scopes ?? ["inference"]),
       $created_at: now,
     });
+  emitApiKeyChange({
+    type: "created",
+    id,
+    keyHash: hashSecret(raw),
+    keyPrefix,
+    keyLastFour,
+    userId: input.userId,
+    label: input.label?.trim() || "Default key",
+    scopes: input.scopes ?? ["inference"],
+    createdAt: now,
+  });
   return { id, key: raw, keyPrefix, keyLastFour };
 }
 
@@ -351,6 +541,7 @@ export function deleteUserApiKey(userId: string, keyId: string): boolean {
        WHERE id = $key_id AND user_id = $user_id`,
     )
     .run({ $key_id: keyId, $user_id: userId });
+  if (result.changes > 0) emitApiKeyChange({ type: "revoked", id: keyId });
   return result.changes > 0;
 }
 
@@ -632,6 +823,8 @@ function userFromRow(row: UserRow): StoredUser {
     role: row.role,
     status: row.status,
     completionLoggingEnabled: row.completion_logging_enabled === 1,
+    emailVerified: row.email_verified_at !== null && row.email_verified_at !== undefined,
+    ...(row.external_id ? { externalId: row.external_id } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastLoginAt: row.last_login_at ?? undefined,

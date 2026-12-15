@@ -1,8 +1,7 @@
 import { createLogger } from "../observability/logger.ts";
-import { AnthropicProvider } from "./anthropic-provider.ts";
+import { AnthropicProvider, sseFrames } from "./anthropic-provider.ts";
 import type { AnthropicCallArgs, ProviderCallContext } from "./base.ts";
 import { ProviderAPIError } from "./errors.ts";
-import { readSSELines } from "./openai-provider.ts";
 import { upstreamFetch } from "./upstream-fetch.ts";
 
 const log = createLogger("provider.claude-subscription");
@@ -34,6 +33,8 @@ const BLOCKED = new Set(["anthropic-api-key", "authorization", "x-api-key", "coo
 export class ClaudeSubscriptionProvider extends AnthropicProvider {
   /** Ask the executor for the client's full request body, not a reduced copy. */
   readonly passthroughAnthropic = true;
+  /** Subscription usage is flat-rate; the client's options pass through. */
+  protected override readonly meteredCredentials = false;
 
   constructor(providerName = "claude-subscription") {
     super(providerName);
@@ -117,10 +118,7 @@ export class ClaudeSubscriptionProvider extends AnthropicProvider {
           provider: this.providerName,
         });
       }
-      for await (const line of readSSELines(response.body)) {
-        if (line.length === 0) continue;
-        yield `${line}\n\n`;
-      }
+      yield* sseFrames(response.body);
     } catch (error) {
       log.debug("subscription stream failed", { error: String(error) });
       throw error;

@@ -70,17 +70,17 @@ function InvitesBody(): React.ReactElement {
         description="One-time account creation links and signup modes."
       />
       {error !== undefined ? <div className="text-alert-500">{error}</div> : null}
-      <Panel title="signup mode">
+      <Panel title="Signup mode">
         <PanelBody className="flex flex-wrap items-center gap-3">
           <div className="font-mono text-xs text-bone-500">
-            invite signup is {settings?.inviteSignupEnabled ? "enabled" : "disabled"}
+            Invite signup is {settings?.inviteSignupEnabled ? "Enabled" : "Disabled"}
           </div>
           <Button onClick={toggleInviteMode}>
-            {settings?.inviteSignupEnabled ? "disable" : "enable"} invite signup
+            {settings?.inviteSignupEnabled ? "Disable" : "Enable"} invite signup
           </Button>
         </PanelBody>
       </Panel>
-      <Panel title="create invite">
+      <Panel title="Create invite">
         <PanelBody className="space-y-4">
           <div>
             <Label htmlFor="invite-email">Email, optional</Label>
@@ -90,17 +90,17 @@ function InvitesBody(): React.ReactElement {
               onChange={(event) => setEmail(event.target.value)}
             />
           </div>
-          <Button onClick={() => void createInvite()}>create invite</Button>
+          <Button onClick={() => void createInvite()}>Create invite</Button>
           {lastToken !== undefined ? (
             <pre className="overflow-auto bg-ink-900 p-3 text-xs text-bone-900">{`${window.location.origin}/signup?invite_token=${lastToken}`}</pre>
           ) : null}
         </PanelBody>
       </Panel>
-      <Panel title="existing invites" bodyClassName="divide-y divide-ink-500">
+      <Panel title="Existing invites" bodyClassName="divide-y divide-ink-500">
         {invites.map((invite) => (
-          <div key={invite.id} className="p-5 font-mono text-xs text-bone-500">
+          <div key={invite.id} className="p-5 text-sm text-bone-500">
             {invite.email ?? "any email"} · expires {new Date(invite.expiresAt).toLocaleString()} ·{" "}
-            {invite.usedAt ? "used" : "unused"}
+            {invite.usedAt ? "Used" : "Unused"}
           </div>
         ))}
         {invites.length === 0 ? <PanelBody>No invites yet.</PanelBody> : null}

@@ -21,7 +21,7 @@ export default function DocsPage(): React.ReactElement {
         text={`baseURL: "${baseUrl}"\napiKey: "mpu_..."\nmodel: "your-allowed-model"`}
       />
       <Snippet
-        title="curl smoke test"
+        title="Curl smoke test"
         text={`curl ${baseUrl}/models \\\n  -H "Authorization: Bearer mpu_..."`}
       />
       <Snippet

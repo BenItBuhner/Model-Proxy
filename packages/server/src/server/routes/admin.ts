@@ -47,7 +47,13 @@ import {
   consumeInvite,
   createInvite,
   ensureSystemOwnerUser,
+  findUserByEmail,
+  getUser,
   isInviteUsable,
+  markEmailVerified,
+  setUserPassword,
+  SYSTEM_OWNER_EMAIL,
+  type ApiKeyCreation,
   listUserApiKeys,
   listInvites,
   listUsers,
@@ -77,7 +83,21 @@ import {
   recentRequestLogs,
 } from "../request-log.ts";
 import {
+  clearLoginFailures,
+  loginRetryAfter,
+  recordLoginFailure,
+  allowAccountMail,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+} from "../../auth/account-flows.ts";
+import { listOutbox, mailDelivery } from "../../auth/mailer.ts";
+import { linkClerkUser, verifyClerkSessionToken } from "../../hosted/clerk.ts";
+import { authProvider, clerkSettings } from "../../hosted/profile.ts";
+import { consumeAuthToken, peekAuthToken } from "../../storage/auth-token-store.ts";
+import {
   authenticateRequest,
+  clientAddress,
+  hasAdminKey,
   isAuthConfigured,
   isSessionValid,
   requireAuth,
@@ -220,12 +240,22 @@ export function createAdminRoutes(): Hono {
   // -- Auth routes (public — they ESTABLISH the session) ---------------------
 
   app.get("/v1/auth/status", (c) => {
+    const settings = readSignupSettings();
+    const setup = {
+      needs_owner: !ownerUserExists(),
+      open_signup: settings.openSignupEnabled,
+      invite_signup: settings.inviteSignupEnabled,
+      mail_delivery: mailDelivery(),
+      auth_provider: authProvider(),
+      clerk_publishable_key: authProvider() === "clerk" ? clerkSettings()?.publishableKey : null,
+    };
     if (!isAuthConfigured()) {
       return c.json({
         authenticated: true,
         reason: "no-auth-configured",
         header_authenticated: true,
         session_authenticated: true,
+        ...setup,
       });
     }
     const headerAuthenticated = verifyClientApiKey(c);
@@ -235,6 +265,7 @@ export function createAdminRoutes(): Hono {
         authenticated: true,
         header_authenticated: headerAuthenticated,
         session_authenticated: sessionAuthenticated,
+        ...setup,
       });
     }
     return c.json(
@@ -242,9 +273,91 @@ export function createAdminRoutes(): Hono {
         authenticated: false,
         header_authenticated: false,
         session_authenticated: false,
+        ...setup,
       },
       401,
     );
+  });
+
+  // Sign up with email + password.
+  //
+  // - The first account on a server with no owner becomes the owner. It must
+  //   present the one-time setup code printed at startup (or, on installs
+  //   that still have one, the break-glass admin key). The owner is verified
+  //   by that proof of console access and gets a session and a first API key.
+  // - Everyone else signs up through open signup or an invite, and must
+  //   confirm their email before they can sign in.
+  // With Clerk managing sign-in, the local email/password flows are closed;
+  // Clerk's own components handle sign-up, verification and resets.
+  const managedByClerk = (c: Parameters<typeof setCookie>[0]) =>
+    c.json(
+      {
+        error: "Sign-in on this proxy is handled by Clerk.",
+        code: "managed_by_clerk",
+      },
+      409,
+    );
+  for (const path of [
+    "/v1/auth/signup",
+    "/v1/auth/verify",
+    "/v1/auth/verify/resend",
+    "/v1/auth/password/forgot",
+    "/v1/auth/password/reset",
+  ]) {
+    app.post(path, async (c, next) => {
+      if (authProvider() === "clerk") return managedByClerk(c);
+      await next();
+      return;
+    });
+  }
+
+  // Trade a Clerk session token (Authorization: Bearer) for this server's
+  // session cookie. The first exchange for a new user creates their account
+  // row and returns a freshly generated API key, shown once.
+  app.post("/v1/auth/clerk/exchange", async (c) => {
+    if (authProvider() !== "clerk") {
+      return c.json({ error: "Clerk sign-in is not enabled on this proxy." }, 404);
+    }
+    const header = c.req.header("authorization") ?? "";
+    const token = /^Bearer\s+(.+)$/i.exec(header.trim())?.[1]?.trim();
+    if (token === undefined || token.length === 0) {
+      return c.json({ error: "Missing Clerk session token." }, 401);
+    }
+    let identity;
+    try {
+      identity = await verifyClerkSessionToken(token);
+    } catch (err) {
+      log.warn("clerk verification failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return c.json({ error: "Could not verify the Clerk session." }, 502);
+    }
+    if (identity === undefined) {
+      return c.json({ error: "Invalid or expired Clerk session." }, 401);
+    }
+    const linked = await linkClerkUser(identity);
+    if (!linked.ok) {
+      return c.json({ error: linked.message, code: linked.code }, linked.status);
+    }
+    const session = createSession(linked.user.id);
+    setSessionCookie(c, session.token);
+    const firstKey =
+      listUserApiKeys(linked.user.id).length === 0
+        ? createUserApiKey({ userId: linked.user.id, label: "Default key" })
+        : undefined;
+    if (linked.created) {
+      recordAuditEvent({
+        actorUserId: linked.user.id,
+        eventType: "user.created_via_clerk",
+        targetType: "user",
+        targetId: linked.user.id,
+      });
+    }
+    return c.json({
+      user: linked.user,
+      created: linked.created,
+      api_key: firstKey !== undefined ? publicNewKey(firstKey) : null,
+    });
   });
 
   app.post("/v1/auth/signup", async (c) => {
@@ -252,6 +365,7 @@ export function createAdminRoutes(): Hono {
     const email = typeof body["email"] === "string" ? body["email"].trim() : "";
     const password = typeof body["password"] === "string" ? body["password"] : "";
     const inviteToken = typeof body["invite_token"] === "string" ? body["invite_token"].trim() : "";
+    const setupCode = typeof body["setup_code"] === "string" ? body["setup_code"].trim() : "";
     if (!isValidSignupInput(email, password)) {
       return c.json(
         { error: "Email and password are required; password must be at least 8 characters." },
@@ -270,13 +384,40 @@ export function createAdminRoutes(): Hono {
         return c.json({ error: "Signup requires a valid invite." }, 403);
       }
     }
-    if (bootstrappingOwner && !usingInvite && isAuthConfigured() && !verifyClientApiKey(c)) {
-      // The admin key can also be presented via an established owner session
-      // (the UI logs in with the key first and never stores it afterwards).
-      const actor = authenticateRequest(c, { allowSession: true });
-      if (actor === undefined || !actor.isOwner) {
-        return c.json({ error: "Owner bootstrap requires the admin API key." }, 401);
+    if (bootstrappingOwner && isAuthConfigured()) {
+      const viaSetupCode = setupCode.length > 0 && peekAuthToken("owner_setup", setupCode);
+      const viaAdminKey = hasAdminKey() && verifyClientApiKey(c);
+      const viaOwnerSession = authenticateRequest(c, { allowSession: true })?.isOwner === true;
+      if (!viaSetupCode && !viaAdminKey && !viaOwnerSession) {
+        return c.json(
+          {
+            error: "Creating the owner account needs the setup link printed in the server console.",
+            code: "setup_code_required",
+          },
+          401,
+        );
       }
+    }
+    // Check the email before spending a one-time setup code, so a typo'd or
+    // taken address doesn't burn the link until the next restart.
+    if (findUserByEmail(email) !== undefined) {
+      return c.json({ error: "An account with that email already exists." }, 409);
+    }
+    if (!bootstrappingOwner && !allowAccountMail(clientAddress(c), email)) {
+      c.header("Retry-After", "3600");
+      return c.json(
+        { error: "Too many signups from here. Try again later.", code: "throttled" },
+        429,
+      );
+    }
+    if (
+      bootstrappingOwner &&
+      isAuthConfigured() &&
+      setupCode.length > 0 &&
+      peekAuthToken("owner_setup", setupCode) &&
+      consumeAuthToken("owner_setup", setupCode) === undefined
+    ) {
+      return c.json({ error: "That setup link was already used.", code: "setup_code_used" }, 409);
     }
 
     try {
@@ -285,6 +426,7 @@ export function createAdminRoutes(): Hono {
         password,
         role: bootstrappingOwner ? "owner" : "user",
         completionLoggingEnabled: false,
+        emailVerified: bootstrappingOwner,
       });
       const invite = usingInvite ? consumeInvite(inviteToken, user.id, email) : undefined;
       if (usingInvite && invite === undefined)
@@ -305,25 +447,134 @@ export function createAdminRoutes(): Hono {
         ]);
         setUserEntitlements(user.id, entitlements);
       }
+      if (!bootstrappingOwner) {
+        const mail = await sendVerificationEmail(user, c.req.url);
+        return c.json(
+          {
+            user,
+            invite,
+            verification_required: true,
+            delivery: mail.delivery,
+            delivery_ok: mail.ok,
+          },
+          202,
+        );
+      }
       const session = createSession(user.id);
       setSessionCookie(c, session.token);
-      return c.json({ user, invite, bootstrap_owner: bootstrappingOwner }, 201);
+      const key = createUserApiKey({ userId: user.id, label: "Default key" });
+      recordAuditEvent({
+        actorUserId: user.id,
+        eventType: "owner.created",
+        targetType: "user",
+        targetId: user.id,
+      });
+      return c.json({ user, invite, bootstrap_owner: true, api_key: publicNewKey(key) }, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }
   });
 
-  // One login endpoint: accepts the admin API key ({ api_key }) or account
-  // credentials ({ email, password }). Both establish the same DB-backed
-  // session cookie.
+  // Confirm an email address from the emailed link. Signs the user in and,
+  // on their first confirmation, generates their first API key (shown once).
+  app.post("/v1/auth/verify", async (c) => {
+    const body = await readJsonObject(c);
+    const token = typeof body["token"] === "string" ? body["token"] : "";
+    const spent = consumeAuthToken("verify_email", token);
+    if (spent === undefined || spent.userId === null) {
+      return c.json(
+        { error: "This confirmation link is invalid or has expired.", code: "invalid_token" },
+        400,
+      );
+    }
+    markEmailVerified(spent.userId);
+    const user = getUser(spent.userId);
+    if (user === undefined || user.status !== "active") {
+      return c.json({ error: "This account is disabled." }, 403);
+    }
+    const session = createSession(user.id);
+    setSessionCookie(c, session.token);
+    const firstKey =
+      listUserApiKeys(user.id).length === 0
+        ? createUserApiKey({ userId: user.id, label: "Default key" })
+        : undefined;
+    return c.json({
+      user,
+      api_key: firstKey !== undefined ? publicNewKey(firstKey) : null,
+    });
+  });
+
+  // Send a fresh confirmation link. Always answers the same way, so it
+  // cannot be used to find out which emails have accounts.
+  app.post("/v1/auth/verify/resend", async (c) => {
+    const body = await readJsonObject(c);
+    const email = typeof body["email"] === "string" ? body["email"].trim() : "";
+    const user = email.length > 0 ? findUserByEmail(email) : undefined;
+    if (
+      user !== undefined &&
+      !user.emailVerified &&
+      user.status === "active" &&
+      allowAccountMail(clientAddress(c), email)
+    ) {
+      await sendVerificationEmail(user, c.req.url);
+    }
+    return c.json({ ok: true, delivery: mailDelivery() });
+  });
+
+  app.post("/v1/auth/password/forgot", async (c) => {
+    const body = await readJsonObject(c);
+    const email = typeof body["email"] === "string" ? body["email"].trim() : "";
+    const user = email.length > 0 ? findUserByEmail(email) : undefined;
+    if (
+      user !== undefined &&
+      user.status === "active" &&
+      user.email !== SYSTEM_OWNER_EMAIL &&
+      allowAccountMail(clientAddress(c), email)
+    ) {
+      await sendPasswordResetEmail(user, c.req.url);
+    }
+    return c.json({ ok: true, delivery: mailDelivery() });
+  });
+
+  app.post("/v1/auth/password/reset", async (c) => {
+    const body = await readJsonObject(c);
+    const token = typeof body["token"] === "string" ? body["token"] : "";
+    const password = typeof body["password"] === "string" ? body["password"] : "";
+    if (password.length < 8) {
+      return c.json({ error: "Password must be at least 8 characters." }, 400);
+    }
+    const spent = consumeAuthToken("reset_password", token);
+    if (spent === undefined || spent.userId === null) {
+      return c.json(
+        { error: "This reset link is invalid or has expired.", code: "invalid_token" },
+        400,
+      );
+    }
+    setUserPassword(spent.userId, password);
+    // The link arrived by email, so the address is confirmed too.
+    markEmailVerified(spent.userId);
+    recordAuditEvent({
+      actorUserId: spent.userId,
+      eventType: "user.password_reset",
+      targetType: "user",
+      targetId: spent.userId,
+    });
+    return c.json({ ok: true });
+  });
+
+  // Sign in with email + password. Installs that still have the legacy
+  // break-glass admin key can also exchange it ({ api_key }) for an owner
+  // session; the UI no longer offers that.
   app.post("/v1/auth/login", async (c) => {
     const body = await readJsonObject(c);
     const apiKey = typeof body["api_key"] === "string" ? body["api_key"] : "";
     const email = typeof body["email"] === "string" ? body["email"] : "";
     const password = typeof body["password"] === "string" ? body["password"] : "";
 
+    if (authProvider() === "clerk" && apiKey.length === 0 && email.length > 0) {
+      return managedByClerk(c);
+    }
     if (apiKey.length > 0 || (email.length === 0 && password.length === 0)) {
-      // Admin-key login (explicit body key, or Authorization header fallback).
       const keyOk = apiKey.length > 0 ? verifyApiKeyString(apiKey) : verifyClientApiKey(c);
       if (!keyOk) return c.json({ authenticated: false }, 401);
       if (!isAuthConfigured()) {
@@ -335,8 +586,31 @@ export function createAdminRoutes(): Hono {
       return c.json({ authenticated: true });
     }
 
+    const ip = clientAddress(c);
+    const retryAfter = loginRetryAfter(ip, email);
+    if (retryAfter > 0) {
+      c.header("Retry-After", String(retryAfter));
+      return c.json(
+        { authenticated: false, error: "Too many attempts. Try again later.", code: "throttled" },
+        429,
+      );
+    }
     const user = verifyEmailPassword(email, password);
-    if (user === undefined) return c.json({ authenticated: false }, 401);
+    if (user === undefined) {
+      recordLoginFailure(ip, email);
+      return c.json({ authenticated: false, error: "Wrong email or password." }, 401);
+    }
+    clearLoginFailures(ip, email);
+    if (!user.emailVerified) {
+      return c.json(
+        {
+          authenticated: false,
+          error: "Confirm your email first. We can send a new link.",
+          code: "email_not_verified",
+        },
+        403,
+      );
+    }
     const session = createSession(user.id);
     setSessionCookie(c, session.token);
     return c.json({ authenticated: true, user });
@@ -446,6 +720,27 @@ export function createAdminRoutes(): Hono {
       details: { ...limits },
     });
     return c.json({ limits });
+  });
+
+  // Offline mail: what the server would have emailed (verification and reset
+  // links), for installs without SMTP_URL.
+  protectedApp.get("/v1/admin/mail-outbox", (c) => {
+    const p = principal(c);
+    // Owner only: the outbox holds live verification and password-reset links,
+    // so an admin reading it could reset the owner's password.
+    if (p === undefined || !p.isOwner) return c.json({ error: "Forbidden" }, 403);
+    return c.json({
+      delivery: mailDelivery(),
+      messages: listOutbox().map((m) => ({
+        id: m.id,
+        recipient: m.recipient,
+        subject: m.subject,
+        body: m.body,
+        delivery: m.delivery,
+        error: m.error,
+        created_at: m.createdAt,
+      })),
+    });
   });
 
   protectedApp.get("/v1/admin/invites", (c) => {
@@ -1047,6 +1342,10 @@ function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string): vo
  */
 export function shouldUseSecureSessionCookie(request: Request): boolean {
   return envFlag("MODEL_PROXY_SECURE_COOKIES") ?? new URL(request.url).protocol === "https:";
+}
+
+function publicNewKey(key: ApiKeyCreation): Record<string, string> {
+  return { id: key.id, key: key.key, key_prefix: key.keyPrefix, key_last_four: key.keyLastFour };
 }
 
 function isValidSignupInput(email: string, password: string): boolean {

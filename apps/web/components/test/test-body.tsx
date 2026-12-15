@@ -224,10 +224,8 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
 
   const statusActions = (
     <div className="flex items-center gap-2">
-      {hasPending ? <Badge tone="warning">tool calls pending</Badge> : null}
-      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300">
-        {statusText}
-      </span>
+      {hasPending ? <Badge tone="warning">Tool calls pending</Badge> : null}
+      <span className="text-xs text-bone-300">{statusText}</span>
       <StatusDot tone={busy ? "phosphor" : "muted"} />
     </div>
   );
@@ -248,7 +246,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,9fr)]">
         <div className="flex min-h-0 flex-col gap-5">
           <Panel
-            title="composer"
+            title="Composer"
             accent
             className="flex h-[520px] shrink-0 flex-col overflow-hidden"
             bodyClassName="min-h-0 flex-1 flex flex-col overflow-hidden"
@@ -264,12 +262,12 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
             />
           </Panel>
 
-          <Panel title="tools" accent className="min-h-0 shrink-0 overflow-hidden">
+          <Panel title="Tools" accent className="min-h-0 shrink-0 overflow-hidden">
             <ToolsPanel tools={session.tools} onChange={setTools} />
           </Panel>
 
           <Panel
-            title="events"
+            title="Events"
             accent
             className="flex h-[220px] min-h-0 shrink-0 flex-col overflow-hidden"
             bodyClassName="min-h-0 flex-1 flex flex-col overflow-hidden"
@@ -280,7 +278,7 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
 
         <div className="space-y-5">
           <Panel
-            title="thread"
+            title="Thread"
             accent
             className="flex h-[520px] flex-col overflow-hidden"
             bodyClassName="min-h-0 flex-1 flex flex-col overflow-hidden"
@@ -300,8 +298,8 @@ export function TestBody({ embedded = false }: { embedded?: boolean }): React.Re
           </Panel>
 
           {lastResult !== undefined ? (
-            <Panel title="raw response" accent subtitle={`HTTP ${lastResult.status}`}>
-              <pre className="max-h-[300px] overflow-auto bg-ink-700 p-3 font-mono text-[11px] text-bone-700 shadow-edge">
+            <Panel title="Raw response" accent subtitle={`HTTP ${lastResult.status}`}>
+              <pre className="max-h-[300px] overflow-auto bg-ink-700 p-3 text-xs text-bone-700 shadow-edge rounded-lg">
                 {JSON.stringify(lastResult.body, null, 2)}
               </pre>
             </Panel>

@@ -117,10 +117,92 @@ export function getSetupStatus(): Promise<{
 }
 
 // -------- Auth --------
-export async function login(apiKey: string): Promise<void> {
-  await apiFetch("/v1/auth/login", {
+export interface AuthStatus {
+  authenticated: boolean;
+  reason?: string;
+  header_authenticated?: boolean;
+  session_authenticated?: boolean;
+  /** No owner account yet: the first visitor with the console setup link creates it. */
+  needs_owner?: boolean;
+  open_signup?: boolean;
+  invite_signup?: boolean;
+  /** "console" = offline: mail is printed to the server console and the admin outbox. */
+  mail_delivery?: "smtp" | "console";
+  /** "clerk" = hosted profile: Clerk's components handle sign-up and sign-in. */
+  auth_provider?: "local" | "clerk";
+  clerk_publishable_key?: string | null;
+}
+
+/** Auth state, including when signed out (the server answers 401 with the same shape). */
+export async function authStatus(): Promise<AuthStatus> {
+  try {
+    return await apiFetch<AuthStatus>("/v1/auth/status");
+  } catch (err) {
+    if (err instanceof ApiException && err.status === 401 && typeof err.body === "object") {
+      return err.body as AuthStatus;
+    }
+    throw err;
+  }
+}
+
+/** A newly generated API key. `key` is shown once and never retrievable again. */
+export interface NewApiKey {
+  id: string;
+  key: string;
+  key_prefix: string;
+  key_last_four: string;
+}
+
+export function errorCode(err: unknown): string | undefined {
+  if (!(err instanceof ApiException) || typeof err.body !== "object" || err.body === null) {
+    return undefined;
+  }
+  const code = (err.body as Record<string, unknown>)["code"];
+  return typeof code === "string" ? code : undefined;
+}
+
+export async function signIn(email: string, password: string): Promise<void> {
+  await apiFetch("/v1/auth/login", { method: "POST", body: { email, password } });
+}
+
+export function signUp(body: {
+  email: string;
+  password: string;
+  invite_token?: string;
+  setup_code?: string;
+}): Promise<{
+  verification_required?: boolean;
+  delivery?: "smtp" | "console";
+  delivery_ok?: boolean;
+  bootstrap_owner?: boolean;
+  api_key?: NewApiKey;
+}> {
+  return apiFetch("/v1/auth/signup", { method: "POST", body });
+}
+
+export function verifyEmail(token: string): Promise<{ api_key: NewApiKey | null }> {
+  return apiFetch("/v1/auth/verify", { method: "POST", body: { token } });
+}
+
+export function resendVerification(email: string): Promise<{ delivery: "smtp" | "console" }> {
+  return apiFetch("/v1/auth/verify/resend", { method: "POST", body: { email } });
+}
+
+export function forgotPassword(email: string): Promise<{ delivery: "smtp" | "console" }> {
+  return apiFetch("/v1/auth/password/forgot", { method: "POST", body: { email } });
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await apiFetch("/v1/auth/password/reset", { method: "POST", body: { token, password } });
+}
+
+/** Trade a Clerk session token for this server's session (and a first API key). */
+export async function clerkExchange(
+  clerkToken: string,
+): Promise<{ created: boolean; api_key: NewApiKey | null }> {
+  return apiFetch("/v1/auth/clerk/exchange", {
     method: "POST",
-    body: { api_key: apiKey },
+    headers: { authorization: `Bearer ${clerkToken}` },
   });
 }
 
@@ -128,18 +210,19 @@ export async function logout(): Promise<void> {
   await apiFetch("/v1/auth/logout", { method: "POST" });
 }
 
-export async function authStatus(): Promise<{
-  authenticated: boolean;
-  reason?: string;
-  header_authenticated?: boolean;
-  session_authenticated?: boolean;
+export function getMailOutbox(): Promise<{
+  delivery: "smtp" | "console";
+  messages: Array<{
+    id: string;
+    recipient: string;
+    subject: string;
+    body: string;
+    delivery: "smtp" | "console";
+    error: string | null;
+    created_at: string;
+  }>;
 }> {
-  return apiFetch<{
-    authenticated: boolean;
-    reason?: string;
-    header_authenticated?: boolean;
-    session_authenticated?: boolean;
-  }>("/v1/auth/status");
+  return apiFetch("/v1/admin/mail-outbox");
 }
 
 // -------- Observability --------
@@ -554,6 +637,10 @@ export async function discoverProxies(options: {
 
 export interface PoolWindow {
   id: string;
+  /** Derived from what the upstream reports, e.g. "weekly", "weekly · fable". */
+  label: string;
+  /** Model scope; null = applies to every model. */
+  scope: string | null;
   used_percent: number;
   resets_at: string | null;
   window_minutes: number | null;
@@ -566,11 +653,12 @@ export interface PoolAccount {
   kind: "oauth" | "token";
   label: string;
   email?: string;
-  plan?: string;
+  /** The upstream's own plan id, detected — never chosen by hand. */
+  plan: string | null;
+  /** Display form of `plan`. */
+  plan_label: string | null;
   status: "active" | "error" | "disabled";
   priority: number;
-  plan_weight: number;
-  plan_weight_override: number | null;
   last_error?: string;
   last_used_at?: string;
   expires_at?: string;
@@ -603,7 +691,6 @@ export async function getPoolStatus(): Promise<PoolStatus> {
 export async function addClaudeSetupToken(body: {
   access_token: string;
   label?: string;
-  plan_weight?: number;
 }): Promise<{ account: PoolAccount }> {
   return apiFetch("/v1/accounts/claude/token", { method: "POST", body });
 }
@@ -614,7 +701,6 @@ export async function patchPoolAccount(
     label?: string;
     status?: "active" | "disabled";
     priority?: number;
-    plan_weight?: number | null;
   },
 ): Promise<{ account: PoolAccount }> {
   return apiFetch(`/v1/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });

@@ -89,12 +89,10 @@ export function Thread(props: ThreadProps): React.ReactElement {
       <div className="min-h-0 flex-1 overflow-auto p-5 space-y-3">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-bone-500">
-              No messages yet
-            </p>
-            <p className="max-w-[28ch] font-mono text-[10px] leading-relaxed text-bone-300">
-              Type in the field below and send to start. OpenAI: use + system to prepend a system
-              turn.
+            <p className="text-xs text-bone-500">No messages yet</p>
+            <p className="max-w-[36ch] text-sm leading-relaxed text-bone-500">
+              Type in the field below and send to start. OpenAI: use "Add system turn" to prepend a
+              system turn.
             </p>
           </div>
         ) : null}
@@ -118,19 +116,19 @@ export function Thread(props: ThreadProps): React.ReactElement {
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {protocol === "openai" ? (
             <Button variant="ghost" size="sm" onClick={addSystemMessage} disabled={busy}>
-              + system
+              Add system turn
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" onClick={handleResetThread} disabled={busy}>
-            reset thread
+            Reset thread
           </Button>
-          <span className="ml-auto font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+          <span className="ml-auto text-xs text-bone-300">
             {messages.length} {messages.length === 1 ? "msg" : "msgs"}
           </span>
         </div>
 
         {props.toolCallsPending ? (
-          <p className="rounded-sm border border-bone-300/20 bg-ink-800 px-3 py-2 font-mono text-[10px] text-bone-500">
+          <p className="rounded-sm border border-bone-300/20 bg-ink-800 px-3 py-2 text-xs text-bone-500">
             Tool calls pending — fill results above and use &ldquo;continue&rdquo; to dispatch.
           </p>
         ) : (
@@ -153,14 +151,14 @@ export function Thread(props: ThreadProps): React.ReactElement {
                     : "Message the model…"
               }
               disabled={busy}
-              className="min-h-[44px] max-h-[160px] min-w-0 flex-1 resize-y rounded-sm border border-ink-500 bg-ink-800 px-3 py-2.5 font-mono text-[13px] leading-snug text-bone-900 placeholder:text-bone-300 shadow-inner focus:border-phosphor-500/60 focus:outline-none focus:ring-1 focus:ring-phosphor-500/40 disabled:opacity-50"
+              className="min-h-[44px] max-h-[160px] min-w-0 flex-1 resize-y rounded-lg border border-ink-500 bg-transparent px-3 py-2.5 text-sm leading-snug text-bone-900 placeholder:text-bone-300 focus:border-phosphor-500/60 focus:outline-none focus:ring-1 focus:ring-phosphor-500/40 disabled:opacity-50"
             />
             <Button
               className="h-[44px] shrink-0 self-end px-5"
               onClick={submitChat}
               disabled={!canSend}
             >
-              {busy ? "…" : "send"}
+              {busy ? "…" : "Send"}
             </Button>
           </div>
         )}
@@ -192,27 +190,25 @@ function MessageCard({
   const tone = roleTone(message.role);
 
   return (
-    <div className="bg-ink-700 shadow-edge">
+    <div className="bg-ink-700 shadow-edge rounded-lg">
       <div className="flex items-center justify-between border-b border-ink-500 px-3 py-1.5">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-            {index.toString().padStart(2, "0")}
-          </span>
+          <span className="text-xs text-bone-300">{index.toString().padStart(2, "0")}</span>
           <Badge tone={tone}>{message.role}</Badge>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setRawMode((m) => !m)}
-            className="h-6 px-2 font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300 hover:text-bone-900"
+            className="h-6 px-2 text-xs text-bone-300 hover:text-bone-900"
           >
-            {rawMode ? "structured" : "raw JSON"}
+            {rawMode ? "Structured" : "Raw JSON"}
           </button>
           <button
             onClick={onRemove}
             disabled={busy}
-            className="h-6 px-2 font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300 hover:text-alert-500 disabled:opacity-30"
+            className="h-6 px-2 text-xs text-bone-300 hover:text-alert-500 disabled:opacity-30"
           >
-            remove
+            Remove
           </button>
         </div>
       </div>
@@ -267,7 +263,7 @@ function RawEditor({
         rows={Math.max(5, text.split("\n").length)}
         value={text}
         onChange={(e) => commit(e.target.value)}
-        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
       />
       {error !== undefined ? (
         <div className="mt-1 font-mono text-[10px] text-alert-500">{error}</div>
@@ -306,7 +302,7 @@ function OpenAIMessageEditor({
             typeof message.content === "string" ? message.content : JSON.stringify(message.content)
           }
           onChange={(e) => onChange({ content: e.target.value })}
-          className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+          className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
         />
       </div>
     );
@@ -316,12 +312,12 @@ function OpenAIMessageEditor({
     <div className="space-y-2">
       <textarea
         rows={Math.max(2, String(message.content ?? "").split("\n").length)}
-        placeholder={message.role === "system" ? "system instructions..." : "message content..."}
+        placeholder={message.role === "system" ? "System instructions..." : "Message content..."}
         value={
           typeof message.content === "string" ? message.content : message.content === null ? "" : ""
         }
         onChange={(e) => onChange({ content: e.target.value })}
-        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
       />
       {hasToolCalls ? (
         <ToolCallStubsOpenAI
@@ -366,17 +362,15 @@ function ToolCallStubsOpenAI({
 
   return (
     <div className="mt-2 space-y-2 border-l-2 border-phosphor-500/40 pl-3">
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-phosphor-500">
-        Pending tool calls ({toolCalls.length})
-      </div>
+      <div className="text-xs text-phosphor-500">Pending tool calls ({toolCalls.length})</div>
       {toolCalls.map((tc) => (
-        <div key={tc.id} className="bg-ink-800 p-2 shadow-edge space-y-1.5">
-          <div className="font-mono text-[11px] text-bone-900">
+        <div key={tc.id} className="bg-ink-800 p-2 shadow-edge space-y-1.5 rounded-lg">
+          <div className="text-xs text-bone-900">
             {tc.function.name}
             <span className="text-bone-300"> · </span>
             <span className="text-bone-500">{tc.id.slice(0, 12)}</span>
           </div>
-          <pre className="bg-ink-700 p-2 font-mono text-[10px] text-bone-500 overflow-x-auto">
+          <pre className="bg-ink-700 p-2 text-xs text-bone-500 overflow-x-auto">
             {tc.function.arguments || "{}"}
           </pre>
           <textarea
@@ -384,14 +378,14 @@ function ToolCallStubsOpenAI({
             placeholder={`paste fake result for ${tc.function.name}`}
             value={outputs[tc.id] ?? ""}
             onChange={(e) => setOutputs((prev) => ({ ...prev, [tc.id]: e.target.value }))}
-            className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono"
+            className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono rounded-lg"
           />
         </div>
       ))}
       {isLast ? (
         <div className="flex justify-end pt-1">
           <Button size="sm" onClick={handleContinue} disabled={busy}>
-            continue with tool results →
+            Continue with tool results →
           </Button>
         </div>
       ) : null}
@@ -421,7 +415,7 @@ function AnthropicMessageEditor({
         placeholder="message content..."
         value={message.content}
         onChange={(e) => onChange({ content: e.target.value })}
-        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+        className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
       />
     );
   }
@@ -447,15 +441,15 @@ function AnthropicMessageEditor({
                 next[index] = { ...block, text: e.target.value };
                 onChange({ content: next as ThreadMessageAnthropic["content"] });
               }}
-              className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+              className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
             />
           );
         }
         if (block.type === "tool_use") {
           return (
-            <div key={block.id} className="bg-ink-800 p-2 shadow-edge">
-              <div className="font-mono text-[11px] text-bone-900">tool_use · {block.name}</div>
-              <pre className="bg-ink-700 mt-1 p-2 font-mono text-[10px] text-bone-500 overflow-x-auto">
+            <div key={block.id} className="bg-ink-800 p-2 shadow-edge rounded-lg">
+              <div className="text-xs text-bone-900">tool_use · {block.name}</div>
+              <pre className="bg-ink-700 mt-1 p-2 text-xs text-bone-500 overflow-x-auto">
                 {JSON.stringify(block.input, null, 2)}
               </pre>
             </div>
@@ -463,11 +457,11 @@ function AnthropicMessageEditor({
         }
         if (block.type === "tool_result") {
           return (
-            <div key={index} className="bg-ink-800 p-2 shadow-edge">
-              <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-500">
+            <div key={index} className="bg-ink-800 p-2 shadow-edge rounded-lg">
+              <div className="text-xs text-bone-500">
                 tool_result · {block.tool_use_id.slice(0, 12)}
               </div>
-              <pre className="bg-ink-700 mt-1 p-2 font-mono text-[11px] text-bone-700 overflow-x-auto">
+              <pre className="bg-ink-700 mt-1 p-2 text-xs text-bone-700 overflow-x-auto">
                 {typeof block.content === "string" ? block.content : JSON.stringify(block.content)}
               </pre>
             </div>
@@ -524,12 +518,10 @@ function ToolUseStubsAnthropic({
 
   return (
     <div className="border-l-2 border-phosphor-500/40 pl-3 space-y-2">
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-phosphor-500">
-        Pending tool_use blocks ({blocks.length})
-      </div>
+      <div className="text-xs text-phosphor-500">Pending tool_use blocks ({blocks.length})</div>
       {blocks.map((b) => (
-        <div key={b.id} className="bg-ink-800 p-2 shadow-edge space-y-1.5">
-          <div className="font-mono text-[11px] text-bone-900">
+        <div key={b.id} className="bg-ink-800 p-2 shadow-edge space-y-1.5 rounded-lg">
+          <div className="text-xs text-bone-900">
             {b.name} <span className="text-bone-300">·</span>{" "}
             <span className="text-bone-500">{b.id.slice(0, 12)}</span>
           </div>
@@ -538,14 +530,14 @@ function ToolUseStubsAnthropic({
             placeholder={`paste fake result for ${b.name}`}
             value={outputs[b.id] ?? ""}
             onChange={(e) => setOutputs((prev) => ({ ...prev, [b.id]: e.target.value }))}
-            className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono"
+            className="w-full bg-ink-700 px-2 py-1 text-[12px] leading-5 text-bone-900 shadow-edge font-mono rounded-lg"
           />
         </div>
       ))}
       {isLast ? (
         <div className="flex justify-end pt-1">
           <Button size="sm" onClick={handleContinue} disabled={busy}>
-            continue →
+            Continue →
           </Button>
         </div>
       ) : null}
@@ -555,9 +547,9 @@ function ToolUseStubsAnthropic({
 
 function LiveAssistantCard({ message }: { message: ThreadMessageOpenAI }): React.ReactElement {
   return (
-    <div className="bg-ink-700 shadow-edge-phosphor">
+    <div className="bg-ink-700 shadow-edge-phosphor rounded-lg">
       <div className="flex items-center gap-2 border-b border-phosphor-500/40 px-3 py-1.5">
-        <Badge tone="phosphor">assistant · live</Badge>
+        <Badge tone="phosphor">Assistant · live</Badge>
       </div>
       <div className="p-3">
         <pre className="whitespace-pre-wrap font-mono text-[12px] leading-6 text-bone-900">

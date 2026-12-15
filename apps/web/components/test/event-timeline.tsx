@@ -34,23 +34,20 @@ export function EventTimeline(props: EventTimelineProps): React.ReactElement {
             : "flex items-center justify-between border-b border-ink-500 px-4 py-2"
         }
       >
-        <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+        <span className="flex items-center gap-2 text-xs text-bone-300">
           <StatusDot tone={props.live ? "phosphor" : "muted"} />
-          {props.live ? "live" : "idle"} · {props.events.length} events
+          {props.live ? "Live" : "Idle"} · {props.events.length} events
         </span>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setAutoScroll((v) => !v)}
-            className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300 hover:text-bone-900"
+            className="text-xs text-bone-300 hover:text-bone-900"
           >
             {autoScroll ? "pause scroll" : "auto-scroll"}
           </button>
           {props.onClear !== undefined ? (
-            <button
-              onClick={props.onClear}
-              className="font-mono text-[10px] uppercase tracking-[0.14em] text-bone-300 hover:text-alert-500"
-            >
-              clear
+            <button onClick={props.onClear} className="text-xs text-bone-300 hover:text-alert-500">
+              Clear
             </button>
           ) : null}
         </div>
@@ -61,11 +58,11 @@ export function EventTimeline(props: EventTimelineProps): React.ReactElement {
           <div
             className={
               compact
-                ? "py-6 text-center font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300"
-                : "py-16 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300"
+                ? "py-6 text-center text-xs text-bone-300"
+                : "py-16 text-center text-xs text-bone-300"
             }
           >
-            awaiting request
+            Awaiting request
           </div>
         ) : null}
         <ol className="divide-y divide-ink-500">

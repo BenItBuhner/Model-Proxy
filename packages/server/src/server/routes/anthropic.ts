@@ -1,4 +1,5 @@
-import { parsePositiveInt } from "../../shared/utils.ts";
+import { isObject, parsePositiveInt } from "../../shared/utils.ts";
+import { estimateAnthropicInputTokens } from "../../format/token-count.ts";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -55,6 +56,31 @@ export function createAnthropicRoutes(): Hono {
   // other sub-apps mounted at the same root.
   app.use("/v1/messages", requireAuth({ allowSession: true }));
   app.use("/v1/messages/*", requireAuth({ allowSession: true }));
+
+  // Claude Code's context accounting. Estimated locally for every route.
+  app.post("/v1/messages/count_tokens", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(formatAnthropicError(400, "Invalid JSON body"), 400);
+    }
+    if (!isObject(body) || !Array.isArray(body["messages"])) {
+      return c.json(formatAnthropicError(400, "Invalid request: messages is required"), 400);
+    }
+    const model = typeof body["model"] === "string" ? body["model"] : "";
+    try {
+      assertCanUseLogicalModel(principal(c), model);
+    } catch (err) {
+      if (err instanceof AccessDeniedError) {
+        return c.json(formatAnthropicError(404, `Model '${model}' not found`), 404);
+      }
+      throw err;
+    }
+    return c.json({ input_tokens: estimateAnthropicInputTokens(body) }, 200, {
+      "x-model-proxy-token-count": "estimate",
+    });
+  });
 
   app.post("/v1/messages", async (c) => {
     const requestId = c.get("requestId");

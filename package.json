@@ -23,7 +23,7 @@
     "test:responses-sdk": "bun run --cwd packages/server test:responses-sdk",
     "eval:fusion-quality": "bun run --cwd packages/server eval:fusion-quality",
     "eval:fusion-scorecard": "bun run --cwd packages/server eval:fusion-scorecard",
-    "typecheck": "bun run --cwd packages/contracts typecheck && bun run --cwd packages/server typecheck && bun run --cwd apps/cli typecheck && bun run --cwd apps/web typecheck && tsc --project scripts/api-first-migration/tsconfig.json && tsc --project tsconfig.e2e.json",
+    "typecheck": "bun run --cwd packages/contracts typecheck && bun run --cwd packages/server typecheck && bun run --cwd packages/control-plane typecheck && bun run --cwd apps/cli typecheck && bun run --cwd apps/web typecheck && tsc --project scripts/api-first-migration/tsconfig.json && tsc --project tsconfig.e2e.json",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -1,168 +1,157 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
-import { ApiException, apiFetch } from "@/lib/api";
-import { authStatus, login } from "@/lib/endpoints";
+import { AuthCard, deliveryHint, FormError, FormNote } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { StatusDot } from "@/components/ui/badge";
+import { ApiException } from "@/lib/api";
+import {
+  authStatus,
+  errorCode,
+  resendVerification,
+  signIn,
+  type AuthStatus,
+} from "@/lib/endpoints";
+
+// Loaded only when the server reports Clerk, so local installs never fetch it.
+const ClerkAuth = dynamic(() => import("@/components/auth/clerk-auth"), { ssr: false });
 
 export default function LoginPage(): React.ReactElement {
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm(): React.ReactElement {
   const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [key, setKey] = useState("");
+  const signedOut = useSearchParams().get("signed_out") === "1";
+  const [status, setStatus] = useState<AuthStatus | undefined>();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>();
+  const [unverified, setUnverified] = useState(false);
+  const [note, setNote] = useState<string | undefined>();
 
   useEffect(() => {
     let cancelled = false;
     authStatus()
       .then((result) => {
         if (cancelled) return;
-        if (result.authenticated && (result.session_authenticated ?? false)) {
-          router.replace("/account");
-          return;
-        }
-        inputRef.current?.focus();
+        if (result.authenticated && !signedOut) router.replace("/");
+        else if (result.auth_provider !== "clerk" && result.needs_owner === true) {
+          router.replace("/owner-setup");
+        } else setStatus(result);
       })
-      .catch(() => {
-        if (cancelled) return;
-        inputRef.current?.focus();
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, signedOut]);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+  async function submit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setError(undefined);
+    setNote(undefined);
+    setUnverified(false);
     setSubmitting(true);
     try {
-      await login(key.trim());
-      router.replace("/account");
+      await signIn(email.trim(), password);
+      router.replace("/");
     } catch (err) {
-      if (err instanceof ApiException) setError(err.message);
-      else setError("Unknown error");
+      if (errorCode(err) === "email_not_verified") setUnverified(true);
+      setError(err instanceof ApiException ? err.message : "Could not sign in.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleAccountSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
+  async function resend(): Promise<void> {
+    const result = await resendVerification(email.trim());
     setError(undefined);
-    setSubmitting(true);
-    try {
-      await apiFetch("/v1/auth/login", {
-        method: "POST",
-        body: { email, password },
-      });
-      router.replace("/account");
-    } catch (err) {
-      if (err instanceof ApiException) setError(err.message);
-      else setError("Unknown error");
-    } finally {
-      setSubmitting(false);
-    }
+    setNote(`We sent a new confirmation link. ${deliveryHint(result.delivery)}`);
   }
 
+  if (status?.auth_provider === "clerk" && status.clerk_publishable_key) {
+    return (
+      <ClerkAuth
+        publishableKey={status.clerk_publishable_key}
+        mode="sign-in"
+        signedOut={signedOut}
+      />
+    );
+  }
+
+  const canSignUp = status?.open_signup === true;
   return (
-    <main className="flex min-h-screen items-center justify-center px-6 py-12">
-      <div className="w-full max-w-[440px] animate-flicker-in">
-        <div className="mb-10 space-y-3 text-center">
-          <div className="mx-auto h-8 w-8 bg-phosphor-500 shadow-[0_0_24px_rgba(205,255,0,0.65)]" />
-          <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-bone-300">
-            model / proxy · control surface
+    <AuthCard
+      title="Sign in"
+      footer={
+        canSignUp ? (
+          <>
+            New here?{" "}
+            <Link href="/signup" className="text-bone-900 underline underline-offset-4">
+              Create an account
+            </Link>
+          </>
+        ) : (
+          "Accounts are by invitation on this server."
+        )
+      }
+    >
+      <form onSubmit={(event) => void submit(event)} className="space-y-4" noValidate>
+        <div>
+          <Label htmlFor="email">Email</Label>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            disabled={submitting}
+          />
+        </div>
+        <div>
+          <div className="flex items-baseline justify-between">
+            <Label htmlFor="password">Password</Label>
+            <Link
+              href={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ""}`}
+              className="text-xs text-bone-500 underline underline-offset-4 hover:text-bone-900"
+            >
+              Forgot password?
+            </Link>
           </div>
-          <h1 className="font-mono text-2xl tracking-tight text-bone-900">Request session</h1>
-          <p className="mx-auto max-w-[36ch] text-sm text-bone-500">
-            Authenticate with your proxy&apos;s admin API key. On a fresh install the key is
-            generated automatically and printed once in the server console. It is held locally in
-            your browser and exchanged for an http-only session cookie.
-          </p>
+          <Input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            disabled={submitting}
+          />
         </div>
-        <div className="corners relative bg-ink-800 shadow-edge">
-          <form onSubmit={handleSubmit} className="space-y-6 p-6">
-            <div>
-              <Label htmlFor="api-key" hint="paste then press enter">
-                API Key
-              </Label>
-              <Input
-                id="api-key"
-                ref={inputRef}
-                type="password"
-                autoComplete="current-password"
-                monospace
-                placeholder="sk_…"
-                value={key}
-                onChange={(event) => setKey(event.target.value)}
-                disabled={submitting}
-              />
-            </div>
-
-            {error !== undefined ? (
-              <div className="flex items-start gap-2 font-mono text-[11px] text-alert-500">
-                <StatusDot tone="danger" />
-                <span>{error}</span>
-              </div>
-            ) : null}
-
-            <Button
-              type="submit"
-              size="lg"
-              disabled={submitting || key.trim().length === 0}
-              className="w-full"
-            >
-              {submitting ? "verifying…" : "enter control surface"}
-            </Button>
-
-            <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-              <span>zero telemetry</span>
-              <span>local only</span>
-            </div>
-          </form>
-          <form onSubmit={handleAccountSubmit} className="space-y-4 border-t border-ink-500 p-6">
-            <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-              account login
-            </div>
-            <div>
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                disabled={submitting}
-              />
-            </div>
-            <div>
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={submitting}
-              />
-            </div>
-            <Button
-              type="submit"
-              size="lg"
-              disabled={submitting || email.trim().length === 0 || password.length === 0}
-              className="w-full"
-            >
-              sign in with account
-            </Button>
-          </form>
-        </div>
-      </div>
-    </main>
+        <FormError message={error} />
+        {unverified ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => void resend()}>
+            Send a new confirmation link
+          </Button>
+        ) : null}
+        {note !== undefined ? <FormNote>{note}</FormNote> : null}
+        <Button
+          type="submit"
+          size="lg"
+          className="w-full"
+          disabled={submitting || email.trim().length === 0 || password.length === 0}
+        >
+          {submitting ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+    </AuthCard>
   );
 }

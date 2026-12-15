@@ -1,5 +1,6 @@
 "use client";
 
+import { ListFilter, RefreshCw } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnalyticsFilters } from "@/components/observability/analytics-filters";
@@ -38,13 +39,7 @@ import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 
 export default function UsagePage(): React.ReactElement {
   return (
-    <Suspense
-      fallback={
-        <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
-          loading…
-        </div>
-      }
-    >
+    <Suspense fallback={<div className="text-xs text-bone-300">Loading…</div>}>
       <UsageBody />
     </Suspense>
   );
@@ -77,21 +72,13 @@ function UsageBody(): React.ReactElement {
   // dashboard for an admin (or vice versa) fires wrong-audience requests and
   // flashes the wrong view.
   if (principal === undefined && error === undefined) {
-    return (
-      <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
-        loading…
-      </div>
-    );
+    return <div className="text-xs text-bone-300">Loading…</div>;
   }
 
   if (!admin) {
     return (
       <>
-        <PageHeader
-          eyebrow="client"
-          title="Usage"
-          description="Track tokens, dollar spend, historical trends, and your recent requests. Hover the chart for any point in time, pick a window, or set your own counter start."
-        />
+        <PageHeader eyebrow="client" title="Usage" />
         {error !== undefined ? <div className="mb-5 text-alert-500">{error}</div> : null}
         {error === undefined ? (
           <div className="space-y-5">
@@ -113,6 +100,8 @@ function AdminUsageView({
   barFilters: ObservabilityFilters;
   onBarFiltersChange: (filters: ObservabilityFilters) => void;
 }): React.ReactElement {
+  const [filterOpen, setFilterOpen] = useState(Object.keys(barFilters).length > 0);
+  const count = Object.values(barFilters).filter(Boolean).length;
   const range = useUsageRange("admin");
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -233,11 +222,25 @@ function AdminUsageView({
       <PageHeader
         eyebrow="admin"
         title="Usage"
-        description="Usage trends, route breakdown, request analytics, and verbose routing traces. The time frame and filters apply to every panel below."
         actions={
-          <Button variant="outline" onClick={() => void reload()}>
-            refresh
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              aria-expanded={filterOpen}
+              onClick={() => setFilterOpen(!filterOpen)}
+            >
+              <ListFilter size={15} />
+              Filters {count > 0 ? count : ""}
+            </Button>
+            <Button
+              aria-label="Refresh"
+              title="Refresh"
+              variant="outline"
+              onClick={() => void reload()}
+            >
+              <RefreshCw size={15} />
+            </Button>
+          </>
         }
       />
 
@@ -253,10 +256,12 @@ function AdminUsageView({
         onBucketChange={range.setBucket}
       />
 
-      <AnalyticsFilters filters={barFilters} onChange={updateFilters} />
+      <div hidden={!filterOpen}>
+        <AnalyticsFilters filters={barFilters} onChange={updateFilters} />
+      </div>
 
       {error !== undefined ? (
-        <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
@@ -268,7 +273,7 @@ function AdminUsageView({
         error={error}
       />
 
-      <Panel title="usage trends" subtitle={`hover any point · ${range.bucket} buckets`} accent>
+      <Panel title="Usage trends" accent>
         <PanelBody>
           <UsageTrendChart
             points={points}
@@ -280,7 +285,7 @@ function AdminUsageView({
         </PanelBody>
       </Panel>
 
-      <Panel title="route breakdown" subtitle="tokens and dollars by provider / model" accent>
+      <Panel title="Route breakdown" subtitle="Tokens and dollars by provider / model" accent>
         <UsageBreakdownTable
           summary={summary}
           loading={summary === undefined && error === undefined}
@@ -288,24 +293,24 @@ function AdminUsageView({
         />
       </Panel>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(420px,4fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(420px,4fr)]">
         <Panel
-          title="request history"
+          title="Request history"
           subtitle={`${formatCount(completed)} completed · ${formatCount(active)} running in window`}
           accent
           toolbar={
             <div className="flex items-center gap-3">
               <span
-                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-phosphor-500"
+                className="inline-flex items-center gap-1.5 text-xs text-phosphor-500"
                 title="auto-refreshes every 5 seconds"
               >
                 <span className="relative flex h-1.5 w-1.5">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-phosphor-500 opacity-60" />
                   <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-phosphor-500" />
                 </span>
-                live
+                Live
               </span>
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+              <span className="text-xs text-bone-300">
                 {formatCount(pageStart)}-{formatCount(pageEnd)}
               </span>
               <Button
@@ -315,7 +320,7 @@ function AdminUsageView({
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - USAGE_PAGE_SIZE))}
               >
-                newer
+                Newer
               </Button>
               <Button
                 type="button"
@@ -324,7 +329,7 @@ function AdminUsageView({
                 disabled={!hasMore}
                 onClick={() => setOffset(offset + USAGE_PAGE_SIZE)}
               >
-                older
+                Older
               </Button>
             </div>
           }
@@ -340,8 +345,8 @@ function AdminUsageView({
       </div>
 
       <details>
-        <summary className="cursor-pointer select-none font-mono text-[10px] uppercase tracking-[0.18em] text-bone-500 hover:text-phosphor-500">
-          cost settings
+        <summary className="cursor-pointer select-none text-xs text-bone-500 hover:text-phosphor-500">
+          Cost settings
         </summary>
         <div className="mt-4">
           <CostSettingsPanel />

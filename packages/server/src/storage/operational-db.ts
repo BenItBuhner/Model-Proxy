@@ -360,6 +360,63 @@ function runMigrations(database: Database): void {
   if (version < 10) {
     database.transaction(() => migrateAccountPool(database))();
   }
+  if (version < 11) {
+    database.transaction(() => migrateEmailAuth(database))();
+  }
+  if (version < 12) {
+    database.transaction(() => migrateExternalIdentity(database))();
+  }
+}
+
+/**
+ * v12: hosted profile. `external_id` links a local user row to its identity
+ * provider (a Clerk user id), so sign-ins map to one stable row even if the
+ * email address changes upstream.
+ */
+function migrateExternalIdentity(database: Database): void {
+  if (!columnsOf(database, "users").has("external_id")) {
+    database.exec("ALTER TABLE users ADD COLUMN external_id TEXT");
+  }
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_id
+      ON users(external_id) WHERE external_id IS NOT NULL;
+    INSERT INTO schema_migrations (version, applied_at) VALUES (12, datetime('now'));
+  `);
+}
+
+/**
+ * v11: email verification, password reset and first-run setup codes.
+ * Accounts that existed before verification was introduced are treated as
+ * verified (they were created by an owner or an invite).
+ */
+function migrateEmailAuth(database: Database): void {
+  const userColumns = columnsOf(database, "users");
+  if (!userColumns.has("email_verified_at")) {
+    database.exec("ALTER TABLE users ADD COLUMN email_verified_at TEXT");
+    database.exec("UPDATE users SET email_verified_at = created_at");
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      purpose TEXT NOT NULL CHECK (purpose IN ('verify_email', 'reset_password', 'owner_setup')),
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
+    CREATE TABLE IF NOT EXISTS mail_outbox (
+      id TEXT PRIMARY KEY,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      delivery TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO schema_migrations (version, applied_at) VALUES (11, datetime('now'));
+  `);
 }
 
 const ACCOUNT_COLUMNS = [

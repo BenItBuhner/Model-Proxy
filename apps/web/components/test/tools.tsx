@@ -43,22 +43,20 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
   return (
     <div className="p-5 space-y-3">
       <div className="flex items-center justify-between">
-        <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
+        <div className="text-xs text-bone-300">
           Tools sent with the request ({props.tools.length})
         </div>
         <Button variant="outline" size="sm" onClick={addTool}>
-          + add tool
+          Add tool
         </Button>
       </div>
       {props.tools.length === 0 ? (
-        <div className="py-8 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-bone-300">
-          no tools defined
-        </div>
+        <div className="py-8 text-center text-xs text-bone-300">No tools defined</div>
       ) : null}
       {props.tools.map((tool) => {
         const isOpen = expanded === tool.id;
         return (
-          <div key={tool.id} className="bg-ink-700 shadow-edge">
+          <div key={tool.id} className="bg-ink-700 shadow-edge rounded-lg">
             <button
               type="button"
               aria-expanded={isOpen}
@@ -77,7 +75,7 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                   }{" "}
                   args
                 </Badge>
-                <span className="font-mono text-[10px] text-bone-300">{isOpen ? "▼" : "▶"}</span>
+                <span className="text-xs text-bone-300">{isOpen ? "▼" : "▶"}</span>
               </span>
             </button>
             {isOpen ? (
@@ -86,7 +84,7 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                 className="space-y-3 border-t border-ink-500 px-3 py-3"
               >
                 <div>
-                  <Label htmlFor={`tool-name-${tool.id}`}>name</Label>
+                  <Label htmlFor={`tool-name-${tool.id}`}>Name</Label>
                   <Input
                     id={`tool-name-${tool.id}`}
                     monospace
@@ -97,7 +95,7 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                   />
                 </div>
                 <div>
-                  <Label htmlFor={`tool-description-${tool.id}`}>description</Label>
+                  <Label htmlFor={`tool-description-${tool.id}`}>Description</Label>
                   <Input
                     id={`tool-description-${tool.id}`}
                     value={tool.description}
@@ -106,7 +104,7 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                 </div>
                 <div>
                   <Label htmlFor={`tool-parameters-${tool.id}`} hint="JSON Schema (object)">
-                    parameters
+                    Parameters
                   </Label>
                   <textarea
                     id={`tool-parameters-${tool.id}`}
@@ -120,12 +118,12 @@ export function ToolsPanel(props: ToolsProps): React.ReactElement {
                         // leave alone — user is mid-edit
                       }
                     }}
-                    className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+                    className="w-full bg-ink-800 px-3 py-2 text-[12px] leading-6 text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
                   />
                 </div>
                 <div className="flex justify-end">
                   <Button size="sm" variant="danger" onClick={() => removeTool(tool.id)}>
-                    remove
+                    Remove
                   </Button>
                 </div>
               </div>

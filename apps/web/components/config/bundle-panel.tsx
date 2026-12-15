@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { Badge, StatusDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
-import { login } from "@/lib/endpoints";
 import {
   applyBundle,
   downloadBundle,
@@ -195,25 +194,6 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
       setReport(result);
       setStatus(result.aborted ? "aborted (strict)" : "applied");
       if (!result.aborted) {
-        const nextClientKey = bundle.setup.environment?.CLIENT_API_KEY;
-        const clientKeyChanged =
-          applyOptions.sections.env &&
-          typeof nextClientKey === "string" &&
-          nextClientKey.trim().length > 0 &&
-          !result.env.skipped.includes("CLIENT_API_KEY") &&
-          (result.env.add.includes("CLIENT_API_KEY") ||
-            result.env.overwrite.includes("CLIENT_API_KEY"));
-        if (clientKeyChanged) {
-          setStatus("re-authenticating…");
-          try {
-            await login(nextClientKey.trim());
-          } catch {
-            setError(
-              "Config applied, but browser auth changed. Enter the new admin key to continue.",
-            );
-            setStatus("reauth required");
-          }
-        }
         // The staged file is now the live config; drop it so the panel does
         // not invite re-previewing and re-applying it. The report stays.
         previewSequenceRef.current += 1;
@@ -244,11 +224,11 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
 
   return (
     <Panel
-      title="configuration bundle"
+      title="Configuration bundle"
       accent
-      subtitle="import / export the entire config (providers + models + env + api keys)"
+      subtitle="Import / export the entire config (providers + models + env + api keys)"
       toolbar={
-        <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
+        <span className="flex items-center gap-2 text-xs text-bone-300">
           <StatusDot tone={busy || downloading || previewPending ? "phosphor" : "muted"} />
           {status}
         </span>
@@ -256,29 +236,25 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
     >
       <div className="space-y-5 p-5">
         {/* ---- Export ---- */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-ink-700 p-4 shadow-edge">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-ink-700 p-4 shadow-edge rounded-lg">
           <div className="space-y-1">
-            <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-700">
-              Download full config
-            </div>
-            <p className="max-w-[52ch] font-mono text-[11px] leading-relaxed text-bone-500">
+            <div className="text-xs text-bone-700">Download full config</div>
+            <p className="max-w-[60ch] text-sm leading-relaxed text-bone-500">
               Produces a portable JSON bundle of the full running configuration.
               <span className="ml-1 text-alert-500">Contains unmasked API keys.</span>
             </p>
           </div>
           <Button onClick={handleExport} disabled={downloading}>
-            {downloading ? "exporting…" : "download"}
+            {downloading ? "Exporting…" : "Download"}
           </Button>
         </div>
 
         {/* ---- Import ---- */}
-        <div className="space-y-4 bg-ink-700 p-4 shadow-edge">
+        <div className="space-y-4 bg-ink-700 p-4 shadow-edge rounded-lg">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-700">
-                Import from file
-              </div>
-              <p className="max-w-[52ch] font-mono text-[11px] leading-relaxed text-bone-500">
+              <div className="text-xs text-bone-700">Import from file</div>
+              <p className="max-w-[60ch] text-sm leading-relaxed text-bone-500">
                 Pick a bundle; a dry-run diff appears before anything is written. Legacy values
                 (auth types, compat formats, error actions) are normalized automatically.
               </p>
@@ -300,11 +276,11 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy}
               >
-                choose file…
+                Choose file…
               </Button>
               {stagedBundle !== undefined ? (
                 <Button variant="ghost" onClick={clearStaged} disabled={busy}>
-                  clear
+                  Clear
                 </Button>
               ) : null}
             </div>
@@ -313,9 +289,7 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
           {/* Options */}
           <div className="grid gap-3 md:grid-cols-3">
             <fieldset disabled={busy}>
-              <legend className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
-                conflict policy
-              </legend>
+              <legend className="mb-1.5 text-xs text-bone-500">Conflict policy</legend>
               <div className="grid grid-cols-2 gap-1">
                 {(["overwrite", "skip"] as const).map((policy) => {
                   const active = options.conflict_policy === policy;
@@ -327,8 +301,8 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                       onClick={() => changeOptions(withConflictPolicy(optionsRef.current, policy))}
                       className={
                         active
-                          ? "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
-                          : "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                          ? "h-8 rounded-lg text-xs font-medium capitalize bg-bone-900 text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+                          : "h-8 rounded-lg text-xs capitalize bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
                       }
                     >
                       {policy}
@@ -338,9 +312,7 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
               </div>
             </fieldset>
             <fieldset disabled={busy}>
-              <legend className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
-                sections
-              </legend>
+              <legend className="mb-1.5 text-xs text-bone-500">Sections</legend>
               <div className="grid grid-cols-3 gap-1">
                 {(["providers", "models", "env"] as const).map((section) => {
                   const active = options.sections[section];
@@ -360,8 +332,8 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                       }
                       className={
                         active
-                          ? "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
-                          : "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                          ? "h-8 rounded-lg text-xs font-medium capitalize bg-bone-900 text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+                          : "h-8 rounded-lg text-xs capitalize bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
                       }
                     >
                       {section}
@@ -371,9 +343,7 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
               </div>
             </fieldset>
             <fieldset disabled={busy}>
-              <legend className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
-                strict mode
-              </legend>
+              <legend className="mb-1.5 text-xs text-bone-500">Strict mode</legend>
               <button
                 type="button"
                 aria-pressed={options.strict}
@@ -382,17 +352,17 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                 }
                 className={
                   options.strict
-                    ? "h-8 w-full font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
-                    : "h-8 w-full font-mono text-[10px] uppercase tracking-[0.14em] bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500"
+                    ? "h-8 w-full rounded-lg text-xs font-medium bg-bone-900 text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+                    : "h-8 w-full text-xs bg-ink-800 text-bone-500 shadow-edge hover:text-bone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40 rounded-lg"
                 }
               >
-                {options.strict ? "strict on" : "strict off"}
+                {options.strict ? "Strict on" : "Strict off"}
               </button>
             </fieldset>
           </div>
 
           {error !== undefined ? (
-            <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-2 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+            <div className="flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-2 text-sm">
               <StatusDot tone="danger" />
               <span className="text-alert-500">{error}</span>
             </div>
@@ -400,30 +370,28 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
 
           {/* Diff preview */}
           {displayedDiff !== undefined && stagedBundle !== undefined ? (
-            <div className="space-y-3 bg-ink-800 p-4 shadow-edge">
+            <div className="space-y-3 bg-ink-800 p-4 shadow-edge rounded-lg">
               <div className="flex items-center justify-between">
-                <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-700">
-                  preview · {stagedFilename}
-                </div>
+                <div className="text-xs text-bone-700">Preview · {stagedFilename}</div>
                 <div className="flex items-center gap-2">
                   <Badge tone="muted">v{displayedDiff.bundle_version}</Badge>
-                  {hasErrors ? <Badge tone="danger">errors</Badge> : null}
+                  {hasErrors ? <Badge tone="danger">Errors</Badge> : null}
                   {displayedDiff.normalizations.length > 0 ? (
                     <Badge tone="warning">{displayedDiff.normalizations.length} normalized</Badge>
                   ) : null}
                 </div>
               </div>
 
-              <SectionSummary label="providers" section={displayedDiff.providers} />
-              <SectionSummary label="models" section={displayedDiff.models} />
+              <SectionSummary label="Providers" section={displayedDiff.providers} />
+              <SectionSummary label="Models" section={displayedDiff.models} />
               <EnvSummary diff={displayedDiff.env} />
 
               {displayedDiff.normalizations.length > 0 ? (
-                <details className="bg-ink-700 p-3 shadow-edge">
-                  <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.18em] text-bone-500 hover:text-bone-900">
+                <details className="bg-ink-700 p-3 shadow-edge rounded-lg">
+                  <summary className="cursor-pointer text-xs text-bone-500 hover:text-bone-900">
                     normalizations ({displayedDiff.normalizations.length})
                   </summary>
-                  <ul className="mt-2 space-y-1 font-mono text-[10px] text-bone-700">
+                  <ul className="mt-2 space-y-1 text-xs text-bone-700">
                     {displayedDiff.normalizations.slice(0, 50).map((n, i) => (
                       <li key={i} className="truncate">
                         <span className="text-bone-300">{n.kind}</span>{" "}
@@ -449,18 +417,18 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                   onClick={handleRefreshPreview}
                   disabled={busy || previewPending}
                 >
-                  {previewPending ? "previewing…" : "refresh"}
+                  {previewPending ? "Previewing…" : "Refresh"}
                 </Button>
                 <Button onClick={handleApply} disabled={!applyEnabled}>
-                  {applying ? "applying…" : "apply"}
+                  {applying ? "Applying…" : "Apply"}
                 </Button>
               </div>
             </div>
           ) : null}
 
           {stagedBundle !== undefined && displayedDiff === undefined ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-ink-800 p-4 shadow-edge">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-ink-800 p-4 shadow-edge rounded-lg">
+              <span className="text-xs text-bone-300">
                 {previewPending
                   ? `updating preview · ${stagedFilename}`
                   : `current preview required · ${stagedFilename}`}
@@ -471,10 +439,10 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
                   onClick={handleRefreshPreview}
                   disabled={busy || previewPending}
                 >
-                  {previewPending ? "previewing…" : "compute preview"}
+                  {previewPending ? "Previewing…" : "Compute preview"}
                 </Button>
                 <Button onClick={handleApply} disabled={!applyEnabled}>
-                  {applying ? "applying…" : "apply"}
+                  {applying ? "Applying…" : "Apply"}
                 </Button>
               </div>
             </div>
@@ -482,38 +450,32 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
 
           {/* Report */}
           {report !== undefined ? (
-            <div className="space-y-2 bg-ink-800 p-4 shadow-edge">
+            <div className="space-y-2 bg-ink-800 p-4 shadow-edge rounded-lg">
               <div className="flex items-center justify-between">
-                <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-700">
-                  last import
-                </div>
+                <div className="text-xs text-bone-700">Last import</div>
                 {report.aborted ? (
-                  <Badge tone="danger">aborted</Badge>
+                  <Badge tone="danger">Aborted</Badge>
                 ) : (
-                  <Badge tone="phosphor">applied</Badge>
+                  <Badge tone="phosphor">Applied</Badge>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-3 font-mono text-[11px] text-bone-700">
+              <div className="grid grid-cols-3 gap-3 text-xs text-bone-700">
                 <div>
-                  <div className="text-bone-300">providers</div>
+                  <div className="text-bone-300">Providers</div>
                   <div className="text-phosphor-500">{report.applied.providers}</div>
                 </div>
                 <div>
-                  <div className="text-bone-300">models</div>
+                  <div className="text-bone-300">Models</div>
                   <div className="text-phosphor-500">{report.applied.models}</div>
                 </div>
                 <div>
-                  <div className="text-bone-300">env keys</div>
+                  <div className="text-bone-300">Env keys</div>
                   <div className="text-phosphor-500">{report.applied.env}</div>
                 </div>
               </div>
-              <div className="font-mono text-[10px] text-bone-500">
-                providers → {report.paths.providers_dir}
-              </div>
-              <div className="font-mono text-[10px] text-bone-500">
-                models → {report.paths.models_dir}
-              </div>
-              <div className="font-mono text-[10px] text-bone-500">env → {report.paths.env}</div>
+              <div className="text-xs text-bone-500">Providers → {report.paths.providers_dir}</div>
+              <div className="text-xs text-bone-500">Models → {report.paths.models_dir}</div>
+              <div className="text-xs text-bone-500">env → {report.paths.env}</div>
             </div>
           ) : null}
         </div>
@@ -538,16 +500,14 @@ function SectionSummary({
   return (
     <div className="space-y-1">
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-700">
-          {label}
-        </span>
-        <Counter label="add" value={totals.add} tone="phosphor" />
-        <Counter label="overwrite" value={totals.overwrite} tone="warning" />
-        <Counter label="unchanged" value={totals.unchanged} tone="muted" />
-        {totals.errors > 0 ? <Counter label="errors" value={totals.errors} tone="danger" /> : null}
+        <span className="text-xs text-bone-700">{label}</span>
+        <Counter label="Add" value={totals.add} tone="phosphor" />
+        <Counter label="Overwrite" value={totals.overwrite} tone="warning" />
+        <Counter label="Unchanged" value={totals.unchanged} tone="muted" />
+        {totals.errors > 0 ? <Counter label="Errors" value={totals.errors} tone="danger" /> : null}
       </div>
       {totals.errors > 0 ? (
-        <ul className="space-y-0.5 bg-[rgba(255,59,48,0.06)] px-3 py-2 font-mono text-[10px] text-alert-500">
+        <ul className="space-y-0.5 bg-alert-500/6 px-3 py-2 font-mono text-[10px] text-alert-500">
           {section.errors.slice(0, 6).map((e, i) => (
             <li key={i} className="truncate">
               <span className="text-bone-700">{e.name}</span> · {e.error}
@@ -566,12 +526,12 @@ function EnvSummary({ diff }: { diff: BundleDiff["env"] }): React.ReactElement {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-700">env</span>
-        <Counter label="add" value={diff.add.length} tone="phosphor" />
-        <Counter label="overwrite" value={diff.overwrite.length} tone="warning" />
-        <Counter label="unchanged" value={diff.unchanged.length} tone="muted" />
+        <span className="text-xs text-bone-700">Env</span>
+        <Counter label="Add" value={diff.add.length} tone="phosphor" />
+        <Counter label="Overwrite" value={diff.overwrite.length} tone="warning" />
+        <Counter label="Unchanged" value={diff.unchanged.length} tone="muted" />
         {diff.skipped.length > 0 ? (
-          <Counter label="skipped" value={diff.skipped.length} tone="muted" />
+          <Counter label="Skipped" value={diff.skipped.length} tone="muted" />
         ) : null}
       </div>
     </div>

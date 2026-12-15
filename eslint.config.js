@@ -26,6 +26,8 @@ const ignores = {
     "**/next-env.d.ts",
     "deploy/bluegreen-state.env*",
     "deploy/caddy/upstreams/active.caddy",
+    // Written by `convex dev`; the control-plane functions don't import it.
+    "**/convex/_generated/**",
   ],
 };
 

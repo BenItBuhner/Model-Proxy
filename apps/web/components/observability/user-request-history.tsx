@@ -55,23 +55,23 @@ export function UserRequestHistory(): React.ReactElement {
 
   return (
     <Panel
-      title="request history"
+      title="Request history"
       subtitle={`${formatCount(total)} requests · ${formatCount(completed)} completed · ${formatCount(active)} running`}
       accent
       toolbar={
         <div className="flex items-center gap-3">
           <span
-            className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-phosphor-500"
+            className="inline-flex items-center gap-1.5 text-xs text-phosphor-500"
             title="auto-refreshes every 4 seconds"
           >
             <span className="relative flex h-1.5 w-1.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-phosphor-500 opacity-60" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-phosphor-500" />
             </span>
-            live
+            Live
           </span>
           <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
-            refresh
+            Refresh
           </Button>
         </div>
       }

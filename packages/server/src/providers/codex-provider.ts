@@ -14,14 +14,27 @@ export class CodexProvider extends OpenAIProvider {
     ctx: ProviderCallContext,
     accept: string,
   ): Record<string, string> {
-    const headers: Record<string, string> = {
-      ...super.openAIRequestHeaders(ctx, accept),
-      originator: "codex_cli_rs",
-      "User-Agent": "codex_cli_rs/0.101.0 (model-proxy/2.0)",
-    };
-    // The client's own session id keeps the upstream prompt cache warm.
-    const session =
-      headerOf(ctx.clientHeaders, "session_id") ?? headerOf(ctx.clientHeaders, "x-session-id");
+    const client = ctx.clientHeaders ?? {};
+    const headers: Record<string, string> = { ...super.openAIRequestHeaders(ctx, accept) };
+    // Codex's own per-turn headers (beta features such as remote compaction
+    // v2, turn state, window and sub-agent ids, session) pass through so the
+    // backend treats the turn exactly as it would without the proxy.
+    for (const [rawName, value] of Object.entries(client)) {
+      const name = rawName.toLowerCase();
+      if (isForwardedCodexHeader(name) && value.length > 0 && value.length <= 2048) {
+        headers[name] = value;
+      }
+    }
+    // A real Codex client keeps its own identity (the backend gates newer
+    // models and features on the client version); anything else gets the
+    // transport's default.
+    const clientUa = headerOf(client, "user-agent");
+    const isCodexClient = clientUa !== undefined && /^codex[_-]/i.test(clientUa);
+    delete headers["user-agent"];
+    headers["User-Agent"] = isCodexClient ? clientUa : DEFAULT_USER_AGENT;
+    headers["originator"] =
+      (isCodexClient ? headerOf(client, "originator") : undefined) ?? "codex_cli_rs";
+    const session = headerOf(client, "session_id") ?? headerOf(client, "x-session-id");
     if (session !== undefined) headers["session_id"] = session;
     return headers;
   }
@@ -31,6 +44,21 @@ export class CodexProvider extends OpenAIProvider {
     // Model-Proxy owns response storage and previous_response_id chains.
     return { ...super.buildResponsesPayload(args), store: false };
   }
+}
+
+const DEFAULT_USER_AGENT = "codex_cli_rs/0.101.0 (model-proxy/2.0)";
+
+/** Client headers forwarded to the ChatGPT backend; credentials never are. */
+function isForwardedCodexHeader(name: string): boolean {
+  if (name === "chatgpt-account-id") return false; // set from the pooled account
+  return (
+    name.startsWith("x-codex-") ||
+    name.startsWith("x-openai-") ||
+    name.startsWith("x-responsesapi-") ||
+    name === "openai-beta" ||
+    name === "conversation_id" ||
+    name === "x-client-request-id"
+  );
 }
 
 function headerOf(headers: Record<string, string> | undefined, name: string): string | undefined {

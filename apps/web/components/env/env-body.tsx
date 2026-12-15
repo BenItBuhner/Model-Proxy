@@ -117,13 +117,13 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
         disabled={saving || draft.dirty}
         title={draft.dirty ? "save or discard edits before revealing secrets" : undefined}
       >
-        {revealed ? "hide secrets" : "reveal secrets"}
+        {revealed ? "Hide secrets" : "Reveal secrets"}
       </Button>
       <Button variant="outline" onClick={addRow} disabled={saving}>
         + row
       </Button>
       <Button onClick={persist} disabled={saving}>
-        {saving ? "saving…" : "save"}
+        {saving ? "Saving…" : "Save"}
       </Button>
     </>
   );
@@ -142,22 +142,19 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
       )}
 
       {error !== undefined ? (
-        <div className="mb-6 flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
 
       <Panel
-        title={`env (${rows.length})${draft.dirty ? " · unsaved" : ""}`}
+        title={`Variables (${rows.length})${draft.dirty ? " · unsaved" : ""}`}
         accent
         subtitle={path}
         toolbar={
           status !== undefined ? (
-            <span
-              className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300"
-              role="status"
-            >
+            <span className="text-xs text-bone-300" role="status">
               {status}
             </span>
           ) : null
@@ -165,10 +162,10 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
       >
         <div className="divide-y divide-ink-500">
           {rows.length === 0 ? (
-            <div className="p-12 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
+            <div className="p-12 text-center text-xs text-bone-300">
               {draft.dirty
-                ? "all rows marked for deletion · save to apply"
-                : "no entries · click + row to add"}
+                ? "All rows marked for deletion · save to apply"
+                : "No entries · click + row to add"}
             </div>
           ) : (
             rows.map((row, index) => {
@@ -211,7 +208,7 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
                     />
                     {row.masked && !revealed ? (
                       <span className="absolute right-2 top-1/2 -translate-y-1/2">
-                        <Badge tone="warning">secret</Badge>
+                        <Badge tone="warning">Secret</Badge>
                       </span>
                     ) : null}
                   </div>
@@ -219,8 +216,8 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
                     type="button"
                     disabled={saving}
                     onClick={() => removeRow(index)}
-                    className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300 transition-colors hover:text-alert-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500 disabled:opacity-40"
-                    title="remove row"
+                    className="text-xs text-bone-300 transition-colors hover:text-alert-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40 disabled:opacity-40"
+                    title="Remove row"
                   >
                     remove<span className="sr-only"> row {index + 1}</span>
                   </button>

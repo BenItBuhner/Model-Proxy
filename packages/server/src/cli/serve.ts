@@ -1,4 +1,8 @@
+import { announceOwnerSetup } from "../auth/account-flows.ts";
+import { startControlPlane, stopControlPlane } from "../hosted/control-plane.ts";
+import { authProvider, clerkSettings, ownerEmails } from "../hosted/profile.ts";
 import { createApp } from "../server/app.ts";
+import { isAuthConfigured } from "../server/auth.ts";
 import { isDraining, markDraining } from "../server/lifecycle.ts";
 import { activeRequestCount } from "../server/request-log.ts";
 import { warmupMetricsCache } from "../storage/metrics-store.ts";
@@ -17,6 +21,7 @@ import {
 } from "../server/routes/responses-ws.ts";
 import { getKimiWorkerHub } from "../providers/kimi/worker-hub.ts";
 import { hasKimiWorkerToken, KIMI_WORKER_WS_PATH } from "../server/routes/kimi-worker.ts";
+import { ownerUserExists } from "../storage/identity-store.ts";
 
 type ServeWsData = WsData & { kimiWorker?: string };
 
@@ -153,6 +158,29 @@ export function serve(argv: string[]): void {
     buildId: process.env.MODEL_PROXY_BUILD_ID ?? "local",
   });
 
+  // Hosted profile: fail fast on half-configured Clerk/Convex settings.
+  if (authProvider() === "clerk") {
+    clerkSettings();
+    // Clerk never promotes "the first sign-in" to owner; only listed emails.
+    // Without a list and without an owner, nobody could ever administer the
+    // server, so refuse to start rather than run ownerless.
+    if (ownerEmails().length === 0 && !ownerUserExists()) {
+      throw new Error(
+        "Clerk sign-in is on but MODEL_PROXY_OWNER_EMAILS is empty and no owner exists: " +
+          "set MODEL_PROXY_OWNER_EMAILS to the email(s) that should own this server",
+      );
+    }
+    log.info("sign-in is managed by Clerk");
+  }
+  startControlPlane();
+
+  // First run (local profile): print the one-time link that creates the owner account.
+  if (isAuthConfigured() && authProvider() === "local") {
+    const host =
+      server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+    announceOwnerSetup(`http://${host}:${server.port}`);
+  }
+
   // Subscription pool upkeep (token refresh ahead of expiry, Codex usage windows).
   if (legacyProvidersEnabled()) startPoolMaintenance();
 
@@ -215,6 +243,7 @@ export function serve(argv: string[]): void {
       try {
         const result = await Promise.race([server.stop(), timeoutPromise]);
         if (timeout !== undefined) clearTimeout(timeout);
+        await Promise.race([stopControlPlane(), Bun.sleep(5_000)]);
         if (result === timedOut) {
           log.warn("drain timeout reached; forcing active connections closed", {
             signal,
