@@ -45,7 +45,9 @@ export function createAudioPayloadCache(): AudioPayloadCache {
     bytes,
     base64(file: Blob): Promise<string> {
       if (base64Promise === undefined || source !== file) {
-        base64Promise = bytes(file).then((b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64"));
+        base64Promise = bytes(file).then((b) =>
+          Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64"),
+        );
       }
       return base64Promise;
     },

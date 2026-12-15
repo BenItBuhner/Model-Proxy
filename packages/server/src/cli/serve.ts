@@ -86,7 +86,10 @@ export function serve(argv: string[]): void {
   if (args.logLevel !== undefined) setLogLevel(args.logLevel);
 
   const warmed = warmupMetricsCache();
-  log.info("metrics cache warmed", { rows: warmed, hotDays: process.env.METRICS_CACHE_DAYS ?? "7" });
+  log.info("metrics cache warmed", {
+    rows: warmed,
+    hotDays: process.env.METRICS_CACHE_DAYS ?? "7",
+  });
   warmupUpstreamCatalogs();
   startMemoryGuard();
 

@@ -49,7 +49,9 @@ describe("readSSELines independent first-token vs mid-stream idle windows", () =
     let err: unknown;
     try {
       // idle 100 ms, first-token 500 ms: old code capped the pre-payload wait at the idle window.
-      for await (const _ of readSSELines(stalledAfter([": keep-alive\n\n"]), 100, 500)) { /* drain */ }
+      for await (const _ of readSSELines(stalledAfter([": keep-alive\n\n"]), 100, 500)) {
+        /* drain */
+      }
     } catch (e) {
       err = e;
     }
@@ -65,7 +67,8 @@ describe("readSSELines independent first-token vs mid-stream idle windows", () =
     let err: unknown;
     const got: string[] = [];
     try {
-      for await (const l of readSSELines(stalledAfter(['data: {"x":1}\n\n']), 200, 5_000)) got.push(l);
+      for await (const l of readSSELines(stalledAfter(['data: {"x":1}\n\n']), 200, 5_000))
+        got.push(l);
     } catch (e) {
       err = e;
     }

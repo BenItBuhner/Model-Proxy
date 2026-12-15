@@ -116,9 +116,10 @@ export class NvidiaRivaGrpcAudioProvider implements AudioProviderAdapter {
           enableWordTimeOffsets: ctx.request.timestamp_granularities.length > 0,
           verbatimTranscripts: false,
         },
-        audio: ctx.audio !== undefined
-          ? Buffer.from(await ctx.audio.bytes(file))
-          : Buffer.from(await file.arrayBuffer()),
+        audio:
+          ctx.audio !== undefined
+            ? Buffer.from(await ctx.audio.bytes(file))
+            : Buffer.from(await file.arrayBuffer()),
       };
 
       const response = await recognize(client, request, metadata, {

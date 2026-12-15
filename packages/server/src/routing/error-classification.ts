@@ -122,7 +122,9 @@ function scoped429Action(
   const retryAfter = retryAfterSecondsFromError(err);
   const cooldownSeconds =
     retryAfter ??
-    (typeof configuredCooldown === "number" ? configuredCooldown : default429CooldownSeconds(providerName));
+    (typeof configuredCooldown === "number"
+      ? configuredCooldown
+      : default429CooldownSeconds(providerName));
   return { action, cooldownSeconds };
 }
 
@@ -140,13 +142,17 @@ export function isTransientRouteError(err: unknown): boolean {
   if (isProviderTimeout(err)) return true;
   if (isEmptyMeaningfulStreamError(err)) return true;
   const status = extractStatusCode(err);
-  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 529) return true;
+  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 529)
+    return true;
   if (status !== undefined && status !== 500) return false;
   const providerErr = unwrapProviderError(err);
   const text = `${err instanceof Error ? err.message : String(err)} ${providerErr?.body ?? ""}`;
   if (status === 500) return TRANSIENT_BODY_RE.test(text);
   if (isAbortLikeError(err)) return false;
-  return TRANSIENT_BODY_RE.test(text) || /timeout|timed out|econnreset|socket|connection (?:reset|closed)/i.test(text);
+  return (
+    TRANSIENT_BODY_RE.test(text) ||
+    /timeout|timed out|econnreset|socket|connection (?:reset|closed)/i.test(text)
+  );
 }
 
 export function extractStatusCode(err: unknown): number | undefined {

@@ -252,7 +252,11 @@ export class OpenAIProvider extends AbstractProvider {
         );
       }
       let eventLines: string[] = [];
-      for await (const line of readSSELines(response.body, sseIdleTimeoutMs(ctx, timeoutMs), timeoutMs)) {
+      for await (const line of readSSELines(
+        response.body,
+        sseIdleTimeoutMs(ctx, timeoutMs),
+        timeoutMs,
+      )) {
         if (line.length === 0) {
           if (eventLines.length > 0) {
             yield `${eventLines.join("\n")}\n\n`;
@@ -492,8 +496,7 @@ export class OpenAIProvider extends AbstractProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
           rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );
@@ -542,7 +545,11 @@ export class OpenAIProvider extends AbstractProvider {
       }
     };
     let sawFinishReason = false;
-    for await (const line of readSSELines(response.body, sseIdleTimeoutMs(ctx, timeoutMs), timeoutMs)) {
+    for await (const line of readSSELines(
+      response.body,
+      sseIdleTimeoutMs(ctx, timeoutMs),
+      timeoutMs,
+    )) {
       const trimmed = line.trim();
       if (trimmed === "" || trimmed === "data:") continue;
       if (trimmed === "data: [DONE]") {
@@ -877,13 +884,7 @@ async function* readSSELines(
             // Reject BEFORE cancelling: cancel() resolves the pending read()
             // as { done: true }, which would win the race and make the stall
             // look like a clean end-of-stream.
-            reject(
-              new ProviderTimeoutError(
-                stallMessage,
-                waitMs,
-                { stallPhase },
-              ),
-            );
+            reject(new ProviderTimeoutError(stallMessage, waitMs, { stallPhase }));
             void reader.cancel().catch(() => {});
           }, waitMs);
         }),

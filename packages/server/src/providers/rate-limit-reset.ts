@@ -77,7 +77,8 @@ export function secondsUntilNextUtcHour(nowMs: number = Date.now()): number {
 export function groqLimitWindow(body: string | undefined): RateLimitWindow | undefined {
   if (body === undefined) return undefined;
   const b = body.toLowerCase();
-  if (/\((rpd|tpd|asd)\)/.test(b) || /(requests|tokens|audio seconds) per day/.test(b)) return "day";
+  if (/\((rpd|tpd|asd)\)/.test(b) || /(requests|tokens|audio seconds) per day/.test(b))
+    return "day";
   if (/\((ash)\)/.test(b) || /(audio seconds|requests|tokens) per hour/.test(b)) return "hour";
   if (/\((rpm|tpm|itpm|otpm)\)/.test(b) || /per minute/.test(b)) return "minute";
   return undefined;
@@ -118,8 +119,10 @@ export function groqRateLimitCooldownSeconds(
       : undefined) ??
     parseTryAgainIn(info.body) ??
     (window === "minute" || window === undefined
-      ? parseDurationString(info.headers?.resetTokens) ?? parseDurationString(info.headers?.resetRequests)
-      : parseDurationString(info.headers?.resetRequests) ?? parseDurationString(info.headers?.resetTokens));
+      ? (parseDurationString(info.headers?.resetTokens) ??
+        parseDurationString(info.headers?.resetRequests))
+      : (parseDurationString(info.headers?.resetRequests) ??
+        parseDurationString(info.headers?.resetTokens)));
   if (explicit !== undefined && explicit > 0) return clamp(explicit);
   if (window === "day") return clamp(secondsUntilNextUtcMidnight(nowMs));
   if (window === "hour") return clamp(secondsUntilNextUtcHour(nowMs));

@@ -76,7 +76,10 @@ describe("groqRateLimitCooldownSeconds", () => {
   });
   test("retry-after HTTP date", () => {
     const at = new Date(NOW + 90_000).toUTCString();
-    const got = groqRateLimitCooldownSeconds({ body: minuteBody, headers: { retryAfter: at } }, NOW);
+    const got = groqRateLimitCooldownSeconds(
+      { body: minuteBody, headers: { retryAfter: at } },
+      NOW,
+    );
     expect(got).toBeGreaterThanOrEqual(89);
     expect(got).toBeLessThanOrEqual(91);
   });
@@ -115,9 +118,9 @@ describe("groqRateLimitCooldownSeconds", () => {
     expect(groqRateLimitCooldownSeconds({ body: "slow down" }, NOW)).toBeUndefined();
   });
   test("clamped to a day plus slack", () => {
-    expect(groqRateLimitCooldownSeconds({ body: dayBody, headers: { retryAfter: "9999999" } }, NOW)).toBe(
-      86_460,
-    );
+    expect(
+      groqRateLimitCooldownSeconds({ body: dayBody, headers: { retryAfter: "9999999" } }, NOW),
+    ).toBe(86_460);
   });
 });
 
@@ -129,7 +132,9 @@ describe("rateLimitCooldownSeconds", () => {
   });
   test("cloudflare daily neuron allocation sleeps until UTC midnight", () => {
     const body = JSON.stringify({
-      errors: [{ code: 3036, message: "you have used up your daily free allocation of 10,000 neurons" }],
+      errors: [
+        { code: 3036, message: "you have used up your daily free allocation of 10,000 neurons" },
+      ],
     });
     expect(cloudflareDailyAllocationCooldownSeconds(body, NOW)).toBe(5.5 * 3600);
     expect(rateLimitCooldownSeconds("cloudflare", 429, { body }, NOW)).toBe(5.5 * 3600);
@@ -157,7 +162,10 @@ describe("chat error classification", () => {
     expect(classifyResetAware429("groq", err, NOW)?.cooldownSeconds).toBe(8);
   });
   test("per-minute fallback is 60 s", () => {
-    const err = new ProviderAPIError("groq API error 429", 429, { provider: "groq", body: minuteBody });
+    const err = new ProviderAPIError("groq API error 429", 429, {
+      provider: "groq",
+      body: minuteBody,
+    });
     expect(resolveErrorAction("groq", err).cooldownSeconds).toBe(60);
   });
   test("other providers and statuses are untouched", () => {
@@ -176,7 +184,9 @@ describe("audio error classification", () => {
     expect(action.cooldownSeconds).toBe(5.5 * 3600);
   });
   test("uses retry-after header from the upstream response", () => {
-    const err = new AudioProviderUpstreamError("groq 429", 429, true, minuteBody, { retryAfter: "17" });
+    const err = new AudioProviderUpstreamError("groq 429", 429, true, minuteBody, {
+      retryAfter: "17",
+    });
     expect(resolveAudioErrorAction("groq", 429, err, NOW).cooldownSeconds).toBe(17);
   });
   test("minute 429 falls back to 60 s", () => {

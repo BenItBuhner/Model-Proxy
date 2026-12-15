@@ -197,8 +197,7 @@ export abstract class AbstractProvider implements BaseProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
           rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );

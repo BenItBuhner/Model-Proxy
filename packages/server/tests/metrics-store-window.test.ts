@@ -24,7 +24,17 @@ function dayName(ms: number): string {
 
 function row(id: string, ms: number): string {
   const ts = new Date(ms).toISOString();
-  return JSON.stringify({ version: 1, requestId: id, timestamp: ts, completedAt: ts, endpoint: "/v1/chat/completions", method: "POST", requestedModel: "demo", state: "completed", responseStatus: 200 });
+  return JSON.stringify({
+    version: 1,
+    requestId: id,
+    timestamp: ts,
+    completedAt: ts,
+    endpoint: "/v1/chat/completions",
+    method: "POST",
+    requestedModel: "demo",
+    state: "completed",
+    responseStatus: 200,
+  });
 }
 
 beforeEach(() => {

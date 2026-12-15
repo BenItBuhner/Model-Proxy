@@ -17,7 +17,11 @@ describe("NUL sanitizer for NVIDIA NIM", () => {
             { id: "call-1", type: "function", function: { name: "shell", arguments: "{}" } },
           ],
         },
-        { role: "tool", tool_call_id: "call-1", content: " \u0000N\u0000A\u0000M\u0000E\u0000\r\u0000\n\u0000" },
+        {
+          role: "tool",
+          tool_call_id: "call-1",
+          content: " \u0000N\u0000A\u0000M\u0000E\u0000\r\u0000\n\u0000",
+        },
       ],
     };
     const out = stripNulCharacters(input);

@@ -1,6 +1,10 @@
 import { isObject, parsePositiveInt } from "../../shared/utils.ts";
 import { estimateAnthropicInputTokens } from "../../format/token-count.ts";
-import { retiredModelInfo, retiredModelMessage, RETIRED_MODEL_STATUS } from "../../config/retired-models.ts";
+import {
+  retiredModelInfo,
+  retiredModelMessage,
+  RETIRED_MODEL_STATUS,
+} from "../../config/retired-models.ts";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 

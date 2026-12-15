@@ -65,12 +65,12 @@ describe("cloudflare_workers_ai audio format", () => {
   });
 
   test("cloudflareRunUrl rewrites the OpenAI-compatible base to /ai/run", () => {
-    expect(
-      cloudflareRunUrl("https://api.cloudflare.com/client/v4/accounts/A/ai/v1", MODEL),
-    ).toBe(`https://api.cloudflare.com/client/v4/accounts/A/ai/run/${MODEL}`);
-    expect(
-      cloudflareRunUrl("https://api.cloudflare.com/client/v4/accounts/A/ai/run/", MODEL),
-    ).toBe(`https://api.cloudflare.com/client/v4/accounts/A/ai/run/${MODEL}`);
+    expect(cloudflareRunUrl("https://api.cloudflare.com/client/v4/accounts/A/ai/v1", MODEL)).toBe(
+      `https://api.cloudflare.com/client/v4/accounts/A/ai/run/${MODEL}`,
+    );
+    expect(cloudflareRunUrl("https://api.cloudflare.com/client/v4/accounts/A/ai/run/", MODEL)).toBe(
+      `https://api.cloudflare.com/client/v4/accounts/A/ai/run/${MODEL}`,
+    );
   });
 
   test("posts base64 JSON to /ai/run and normalises the result", async () => {
@@ -157,10 +157,13 @@ describe("cloudflare_workers_ai audio format", () => {
 
   test("429 becomes a retryable upstream error carrying the rate-limit headers", async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ success: false, errors: [{ code: 3036, message: "neurons" }] }), {
-        status: 429,
-        headers: { "retry-after": "42" },
-      })) as unknown as typeof fetch;
+      new Response(
+        JSON.stringify({ success: false, errors: [{ code: 3036, message: "neurons" }] }),
+        {
+          status: 429,
+          headers: { "retry-after": "42" },
+        },
+      )) as unknown as typeof fetch;
     let caught: unknown;
     try {
       await new CloudflareWorkersAiAudioProvider().transcribe({
@@ -168,7 +171,13 @@ describe("cloudflare_workers_ai audio format", () => {
         formData: new FormData(),
         file: new File(["x"], "a.wav"),
         signal: undefined,
-        request: { model: "logical", response_format: "json", timestamp_granularities: [], include: [], stream: false },
+        request: {
+          model: "logical",
+          response_format: "json",
+          timestamp_granularities: [],
+          include: [],
+          stream: false,
+        },
       });
     } catch (err) {
       caught = err;
@@ -182,7 +191,9 @@ describe("cloudflare_workers_ai audio format", () => {
 
   test("success:false with 200 is surfaced as a retryable 502", async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ success: false, errors: [{ message: "bad" }] }))) as unknown as typeof fetch;
+      new Response(
+        JSON.stringify({ success: false, errors: [{ message: "bad" }] }),
+      )) as unknown as typeof fetch;
     let caught: unknown;
     try {
       await new CloudflareWorkersAiAudioProvider().transcribe({
@@ -190,7 +201,13 @@ describe("cloudflare_workers_ai audio format", () => {
         formData: new FormData(),
         file: new File(["x"], "a.wav"),
         signal: undefined,
-        request: { model: "logical", response_format: "json", timestamp_granularities: [], include: [], stream: false },
+        request: {
+          model: "logical",
+          response_format: "json",
+          timestamp_granularities: [],
+          include: [],
+          stream: false,
+        },
       });
     } catch (err) {
       caught = err;
@@ -209,20 +226,38 @@ describe("cloudflare_workers_ai audio format", () => {
     await expect(
       provider.transcribe({
         ...base,
-        request: { model: "l", response_format: "json", timestamp_granularities: [], include: [], stream: true },
+        request: {
+          model: "l",
+          response_format: "json",
+          timestamp_granularities: [],
+          include: [],
+          stream: true,
+        },
       }),
     ).rejects.toBeInstanceOf(AudioProviderCapabilityError);
     await expect(
       provider.transcribe({
         ...base,
-        request: { model: "l", response_format: "srt", timestamp_granularities: [], include: [], stream: false },
+        request: {
+          model: "l",
+          response_format: "srt",
+          timestamp_granularities: [],
+          include: [],
+          stream: false,
+        },
       }),
     ).rejects.toBeInstanceOf(AudioProviderCapabilityError);
     await expect(
       provider.transcribe({
         ...base,
         file: undefined,
-        request: { model: "l", response_format: "json", timestamp_granularities: [], include: [], stream: false },
+        request: {
+          model: "l",
+          response_format: "json",
+          timestamp_granularities: [],
+          include: [],
+          stream: false,
+        },
       }),
     ).rejects.toBeInstanceOf(AudioProviderCapabilityError);
   });
@@ -248,6 +283,14 @@ function route(): ResolvedAudioRoute {
     cooldownSeconds: 0,
     languageDefault: undefined,
     responseFormatDefault: undefined,
-    capabilities: { streaming: false, text: true, verbose_json: true, srt: false, vtt: true, timestamps: false, url_input: false },
+    capabilities: {
+      streaming: false,
+      text: true,
+      verbose_json: true,
+      srt: false,
+      vtt: true,
+      timestamps: false,
+      url_input: false,
+    },
   };
 }

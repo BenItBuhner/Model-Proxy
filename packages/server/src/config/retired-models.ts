@@ -46,7 +46,8 @@ export function retiredModelInfo(logicalModel: string): RetiredModelInfo | undef
 
 export function retiredModelMessage(logicalModel: string, info: RetiredModelInfo): string {
   const parts = [`Model '${logicalModel}' has been retired`];
-  if (typeof info.retired_at === "string" && info.retired_at.length > 0) parts[0] += ` (${info.retired_at})`;
+  if (typeof info.retired_at === "string" && info.retired_at.length > 0)
+    parts[0] += ` (${info.retired_at})`;
   parts[0] += ".";
   if (typeof info.reason === "string" && info.reason.length > 0) parts.push(info.reason);
   if (typeof info.replacement === "string" && info.replacement.length > 0) {

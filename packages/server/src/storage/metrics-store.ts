@@ -74,10 +74,18 @@ function ensureStorageDir(): string {
 
 function listMetricFiles(dir: string): string[] {
   const now = Date.now();
-  if (dirListingCache !== undefined && dirListingCache.dir === dir && now - dirListingCache.at < DIR_LISTING_TTL_MS) {
+  if (
+    dirListingCache !== undefined &&
+    dirListingCache.dir === dir &&
+    now - dirListingCache.at < DIR_LISTING_TTL_MS
+  ) {
     return dirListingCache.files;
   }
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort() : [];
+  const files = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((f) => f.endsWith(".jsonl"))
+        .sort()
+    : [];
   dirListingCache = { dir, at: now, files };
   return files;
 }
@@ -209,7 +217,11 @@ function collectMetricRows(filters: RequestLogFilters): RequestMetricRow[] {
 }
 
 /** Parse a cold file without caching it; keep only rows that match. */
-function readColdMetricFile(path: string, filters: RequestLogFilters, out: RequestMetricRow[]): void {
+function readColdMetricFile(
+  path: string,
+  filters: RequestLogFilters,
+  out: RequestMetricRow[],
+): void {
   let text: string;
   try {
     text = readFileSync(path, "utf8");

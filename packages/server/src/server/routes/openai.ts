@@ -1,4 +1,9 @@
-import { retiredModelInfo, retiredModelMessage, RETIRED_MODEL_CODE, RETIRED_MODEL_STATUS } from "../../config/retired-models.ts";
+import {
+  retiredModelInfo,
+  retiredModelMessage,
+  RETIRED_MODEL_CODE,
+  RETIRED_MODEL_STATUS,
+} from "../../config/retired-models.ts";
 import { parsePositiveInt } from "../../shared/utils.ts";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -648,11 +653,30 @@ async function handleResponsesNative(
     if (err instanceof ConfigNotFoundError) {
       const retired = retiredModelInfo(model);
       if (retired !== undefined) {
-        return c.json(formatOpenAIError(RETIRED_MODEL_STATUS, retiredModelMessage(model, retired), "invalid_request_error", RETIRED_MODEL_CODE), RETIRED_MODEL_STATUS);
+        return c.json(
+          formatOpenAIError(
+            RETIRED_MODEL_STATUS,
+            retiredModelMessage(model, retired),
+            "invalid_request_error",
+            RETIRED_MODEL_CODE,
+          ),
+          RETIRED_MODEL_STATUS,
+        );
       }
     }
-    if (err instanceof ConfigNotFoundError || err instanceof ConfigParseError || err instanceof ConfigValidationError) {
-      return c.json(formatOpenAIError(400, `Model '${model}' not found in routing configuration`, "invalid_request_error"), 400);
+    if (
+      err instanceof ConfigNotFoundError ||
+      err instanceof ConfigParseError ||
+      err instanceof ConfigValidationError
+    ) {
+      return c.json(
+        formatOpenAIError(
+          400,
+          `Model '${model}' not found in routing configuration`,
+          "invalid_request_error",
+        ),
+        400,
+      );
     }
     throw err;
   }
@@ -1237,12 +1261,21 @@ async function handleChatCompletions(
       const retired = retiredModelInfo(request.model);
       if (retired !== undefined) {
         return c.json(
-          formatOpenAIError(RETIRED_MODEL_STATUS, retiredModelMessage(request.model, retired), "invalid_request_error", RETIRED_MODEL_CODE),
+          formatOpenAIError(
+            RETIRED_MODEL_STATUS,
+            retiredModelMessage(request.model, retired),
+            "invalid_request_error",
+            RETIRED_MODEL_CODE,
+          ),
           RETIRED_MODEL_STATUS,
         );
       }
     }
-    if (err instanceof ConfigNotFoundError || err instanceof ConfigParseError || err instanceof ConfigValidationError) {
+    if (
+      err instanceof ConfigNotFoundError ||
+      err instanceof ConfigParseError ||
+      err instanceof ConfigValidationError
+    ) {
       const available = modelConfigLoader.getAvailableModels().join(", ") || "(none)";
       return c.json(
         formatOpenAIError(
