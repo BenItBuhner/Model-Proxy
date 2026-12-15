@@ -64,7 +64,17 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=9876 \
     MODEL_PROXY_WEB_ROOT=/app/web-static \
-    MODEL_PROXY_DATA_DIR=/app/data
+    MODEL_PROXY_DATA_DIR=/app/data \
+    METRICS_CACHE_DAYS=7 \
+    MODEL_PROXY_GC_INTERVAL_SECONDS=60 \
+    MODEL_PROXY_SOFT_HEAP_MB=900 \
+    BUN_JSC_forceRAMSize=1610612736
+
+# Memory: only the last METRICS_CACHE_DAYS of request metrics stay in RAM; a
+# periodic GC hint runs every MODEL_PROXY_GC_INTERVAL_SECONDS and a forced GC
+# when RSS > MODEL_PROXY_SOFT_HEAP_MB. BUN_JSC_forceRAMSize makes JSC size its
+# heap heuristics for ~1.5 GiB instead of the host's RAM. The hard ceiling is
+# the container mem_limit (cgroup OOM kill + restart: unless-stopped).
 
 EXPOSE 9876
 

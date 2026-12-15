@@ -72,6 +72,9 @@ function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): Pr
     timeoutSeconds: route.timeoutSeconds,
     signal,
   };
+  if (route.streamIdleTimeoutSeconds !== undefined) {
+    ctx.streamIdleTimeoutSeconds = route.streamIdleTimeoutSeconds;
+  }
   if (route.egressProxyUrl !== undefined) ctx.egressProxyUrl = route.egressProxyUrl;
   if (route.extraHeaders !== undefined) ctx.extraHeaders = route.extraHeaders;
   if (route.clientHeaders !== undefined) ctx.clientHeaders = route.clientHeaders;
@@ -308,10 +311,30 @@ function applyRouteBodyExtensions(
     return request;
   }
   return {
-    ...(route.openaiBodyDefaults ?? {}),
+    ...routeBodyDefaultsFor(request, route.openaiBodyDefaults),
     ...request,
     ...(route.openaiBodyExtensions ?? {}),
   };
+}
+
+const OUTPUT_CAP_FIELDS = ["max_tokens", "max_completion_tokens", "max_output_tokens"] as const;
+
+/**
+ * Route body defaults only fill fields the client left out. An output-token
+ * default is skipped entirely when the client set ANY output cap: the client's
+ * `max_completion_tokens` must not be overridden by a route `max_tokens`
+ * default (the provider prefers `max_tokens` when both are present).
+ */
+export function routeBodyDefaultsFor(
+  request: Record<string, unknown>,
+  defaults: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (defaults === undefined) return {};
+  const clientCap = OUTPUT_CAP_FIELDS.some((f) => request[f] !== undefined && request[f] !== null);
+  if (!clientCap) return defaults;
+  const out: Record<string, unknown> = { ...defaults };
+  for (const f of OUTPUT_CAP_FIELDS) delete out[f];
+  return out;
 }
 
 function convertResponse(

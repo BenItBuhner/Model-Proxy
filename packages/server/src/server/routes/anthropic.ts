@@ -1,5 +1,10 @@
 import { isObject, parsePositiveInt } from "../../shared/utils.ts";
 import { estimateAnthropicInputTokens } from "../../format/token-count.ts";
+import {
+  retiredModelInfo,
+  retiredModelMessage,
+  RETIRED_MODEL_STATUS,
+} from "../../config/retired-models.ts";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -114,6 +119,15 @@ export function createAnthropicRoutes(): Hono {
     try {
       modelConfig = modelConfigLoader.loadConfig(request.model);
     } catch (err) {
+      if (err instanceof ConfigNotFoundError) {
+        const retired = retiredModelInfo(request.model);
+        if (retired !== undefined) {
+          return c.json(
+            formatAnthropicError(RETIRED_MODEL_STATUS, retiredModelMessage(request.model, retired)),
+            RETIRED_MODEL_STATUS,
+          );
+        }
+      }
       if (
         err instanceof ConfigNotFoundError ||
         err instanceof ConfigParseError ||

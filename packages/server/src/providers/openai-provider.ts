@@ -1,3 +1,4 @@
+import { rateLimitHeadersFromResponse } from "./rate-limit-reset.ts";
 import { randomBytes } from "node:crypto";
 import { envFlag } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
@@ -8,7 +9,7 @@ import {
   type ProviderCallContext,
   type ResponsesCallArgs,
 } from "./base.ts";
-import { ProviderAPIError, ProviderTimeoutError } from "./errors.ts";
+import { ProviderAPIError, ProviderTimeoutError, type StreamStallPhase } from "./errors.ts";
 import { streamErrorStatus } from "./stream-error.ts";
 import {
   isSmoothStreamingEnabled,
@@ -24,6 +25,7 @@ import {
 } from "./upstream-fetch.ts";
 import { buildEndpointUrl } from "./provider-helpers.ts";
 import { ensureGeminiToolCallSignatures } from "./gemini-thought-signatures.ts";
+import { providerRejectsNulCharacters, stripNulCharacters } from "./nul-sanitizer.ts";
 
 const log = createLogger("provider.openai");
 
@@ -238,6 +240,7 @@ export class OpenAIProvider extends AbstractProvider {
             provider: this.providerName,
             retryAfterSeconds:
               parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+            rateLimitHeaders: rateLimitHeadersFromResponse(response),
           },
         );
       }
@@ -251,7 +254,7 @@ export class OpenAIProvider extends AbstractProvider {
       let eventLines: string[] = [];
       for await (const line of readSSELines(
         response.body,
-        Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+        sseIdleTimeoutMs(ctx, timeoutMs),
         timeoutMs,
       )) {
         if (line.length === 0) {
@@ -494,6 +497,7 @@ export class OpenAIProvider extends AbstractProvider {
           body,
           provider: this.providerName,
           retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );
     }
@@ -540,9 +544,10 @@ export class OpenAIProvider extends AbstractProvider {
         yield `data: ${JSON.stringify(withDeltaContent(lastContentChunk, rest))}\n\n`;
       }
     };
+    let sawFinishReason = false;
     for await (const line of readSSELines(
       response.body,
-      Math.max(SSE_INACTIVITY_TIMEOUT_MS, timeoutMs),
+      sseIdleTimeoutMs(ctx, timeoutMs),
       timeoutMs,
     )) {
       const trimmed = line.trim();
@@ -585,6 +590,7 @@ export class OpenAIProvider extends AbstractProvider {
           );
         }
         const normalized = normalizeStreamChunk(parsed, args.model, streamId, normalizeState);
+        if (!sawFinishReason && chunkHasFinishReason(normalized)) sawFinishReason = true;
         const output = `data: ${JSON.stringify(normalized)}\n\n`;
         if (bufferPartialToolCalls && streamChunkHasToolCalls(normalized)) {
           bufferedToolCallChunks.push(output);
@@ -628,6 +634,17 @@ export class OpenAIProvider extends AbstractProvider {
     if (bufferPartialToolCalls && bufferedToolCallChunks.length > 0) {
       throw new ProviderAPIError(
         `${this.providerName} stream ended before completing a tool call`,
+        502,
+        { provider: this.providerName },
+      );
+    }
+    // Upstream closed the connection with neither `[DONE]` nor a
+    // finish_reason (NVIDIA NIM silently drops overloaded streams after
+    // ~300 s). Surface it: before any output the router retries the route;
+    // after output the client gets a clean error event, not a silent cut.
+    if (!sawFinishReason && STREAM_REQUIRE_FINISH) {
+      throw new ProviderAPIError(
+        `${this.providerName} stream closed without finish_reason or [DONE] (upstream dropped the stream)`,
         502,
         { provider: this.providerName },
       );
@@ -719,6 +736,9 @@ export class OpenAIProvider extends AbstractProvider {
       applyPrefixCacheBust(payload, randomBytes(4).toString("hex"));
     }
 
+    if (providerRejectsNulCharacters(this.providerName)) {
+      return stripNulCharacters(payload);
+    }
     return payload;
   }
 
@@ -727,7 +747,11 @@ export class OpenAIProvider extends AbstractProvider {
     // complete validated request so newer official fields (background,
     // conversation, prompt-cache options, tool-specific options, etc.) are
     // not silently discarded by the transport.
-    return { ...args, model: args.model };
+    const payload: Record<string, unknown> = { ...args, model: args.model };
+    if (providerRejectsNulCharacters(this.providerName)) {
+      return stripNulCharacters(payload);
+    }
+    return payload;
   }
 }
 
@@ -749,6 +773,18 @@ function sanitizeGeminiMessages(messages: unknown[]): unknown[] {
     out.push(clean);
   }
   return out;
+}
+
+const STREAM_REQUIRE_FINISH =
+  (process.env.STREAM_REQUIRE_FINISH ?? "true").toLowerCase() !== "false";
+
+function chunkHasFinishReason(chunk: Record<string, unknown>): boolean {
+  const choices = chunk["choices"];
+  if (!Array.isArray(choices)) return false;
+  return choices.some((c) => {
+    const fr = (c as Record<string, unknown> | null)?.["finish_reason"];
+    return typeof fr === "string" && fr.length > 0;
+  });
 }
 
 async function* synthesizeSingleChunkStream(
@@ -795,6 +831,18 @@ async function* synthesizeSingleChunkStream(
  */
 const SSE_INACTIVITY_TIMEOUT_MS = 120_000;
 
+/**
+ * Mid-stream idle window (silence allowed after the first SSE payload).
+ * Route `stream_idle_timeout_seconds` when set; otherwise the legacy value
+ * `max(120 s, timeout_seconds)`.
+ */
+function sseIdleTimeoutMs(ctx: ProviderCallContext, firstTokenTimeoutMs: number): number {
+  if (ctx.streamIdleTimeoutSeconds !== undefined) {
+    return Math.max(1, ctx.streamIdleTimeoutSeconds * 1000);
+  }
+  return Math.max(SSE_INACTIVITY_TIMEOUT_MS, firstTokenTimeoutMs);
+}
+
 async function* readSSELines(
   stream: ReadableStream<Uint8Array>,
   inactivityTimeoutMs: number = SSE_INACTIVITY_TIMEOUT_MS,
@@ -810,19 +858,24 @@ async function* readSSELines(
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  // The first-token deadline is absolute (from the start of body reads) and
+  // applies independently of the mid-stream idle window, so a route can allow a
+  // long first token but a shorter mid-stream idle, or vice versa.
   const firstDeadline =
-    firstPayloadTimeoutMs !== undefined && firstPayloadTimeoutMs < inactivityTimeoutMs
+    firstPayloadTimeoutMs !== undefined
       ? Date.now() + Math.max(1, firstPayloadTimeoutMs)
       : undefined;
-  let gotPayload = firstDeadline === undefined;
+  let gotPayload = false;
   const readWithInactivityGuard = async (): Promise<{ value?: Uint8Array; done: boolean }> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const waitMs = gotPayload
-      ? inactivityTimeoutMs
-      : Math.max(1, Math.min(inactivityTimeoutMs, (firstDeadline as number) - Date.now()));
+    const beforeFirstPayload = !gotPayload && firstDeadline !== undefined;
+    const waitMs = beforeFirstPayload
+      ? Math.max(1, (firstDeadline as number) - Date.now())
+      : inactivityTimeoutMs;
+    const stallPhase: StreamStallPhase = gotPayload ? "mid_stream" : "first_token";
     const stallMessage = gotPayload
       ? `SSE stream stalled; no data for ${inactivityTimeoutMs}ms`
-      : `SSE stream sent no first token within ${firstPayloadTimeoutMs}ms`;
+      : `SSE stream sent no first token within ${beforeFirstPayload ? firstPayloadTimeoutMs : inactivityTimeoutMs}ms`;
     try {
       return await Promise.race([
         reader.read(),
@@ -831,7 +884,7 @@ async function* readSSELines(
             // Reject BEFORE cancelling: cancel() resolves the pending read()
             // as { done: true }, which would win the race and make the stall
             // look like a clean end-of-stream.
-            reject(new ProviderTimeoutError(stallMessage, waitMs));
+            reject(new ProviderTimeoutError(stallMessage, waitMs, { stallPhase }));
             void reader.cancel().catch(() => {});
           }, waitMs);
         }),

@@ -48,6 +48,16 @@ export type RequestEvent =
       willFallback: boolean;
     }
   | {
+      /** Same route re-run after a transient failure pass (overload_retry). */
+      type: "route.retry_scheduled";
+      at: string;
+      provider: string;
+      model: string;
+      pass: number;
+      delayMs: number;
+      elapsedMs: number;
+    }
+  | {
       type: "route.skipped";
       at: string;
       provider: string;

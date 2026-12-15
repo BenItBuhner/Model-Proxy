@@ -1,3 +1,9 @@
+import {
+  retiredModelInfo,
+  retiredModelMessage,
+  RETIRED_MODEL_CODE,
+  RETIRED_MODEL_STATUS,
+} from "../../config/retired-models.ts";
 import { parsePositiveInt } from "../../shared/utils.ts";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -644,6 +650,20 @@ async function handleResponsesNative(
   try {
     modelConfig = modelConfigLoader.loadConfig(model);
   } catch (err) {
+    if (err instanceof ConfigNotFoundError) {
+      const retired = retiredModelInfo(model);
+      if (retired !== undefined) {
+        return c.json(
+          formatOpenAIError(
+            RETIRED_MODEL_STATUS,
+            retiredModelMessage(model, retired),
+            "invalid_request_error",
+            RETIRED_MODEL_CODE,
+          ),
+          RETIRED_MODEL_STATUS,
+        );
+      }
+    }
     if (
       err instanceof ConfigNotFoundError ||
       err instanceof ConfigParseError ||
@@ -749,6 +769,12 @@ async function handleResponsesNative(
         let completed: Record<string, unknown> | undefined;
         const aggregate = createResponsesSseAggregateState();
         const started = performance.now();
+        // SSE comment heartbeats while slow upstreams queue / retry, so
+        // Cloudflare (100 s) and client idle timers never see a silent socket.
+        safeEnqueue(`: keep-alive ${Date.now()}\n\n`);
+        const heartbeat = setInterval(() => {
+          if (!safeEnqueue(`: keep-alive ${Date.now()}\n\n`)) clearInterval(heartbeat);
+        }, STREAM_HEARTBEAT_MS);
         try {
           const generator = fallback.streamWithFallback({
             logicalModel: model,
@@ -767,6 +793,7 @@ async function handleResponsesNative(
               streamChunkCount: 1,
             });
           }
+          clearInterval(heartbeat);
           if (aggregate.terminal !== undefined) {
             completed = finalizeAggregatedResponses(aggregate);
           }
@@ -807,6 +834,7 @@ async function handleResponsesNative(
           });
           emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
         } catch (err) {
+          clearInterval(heartbeat);
           const resolved =
             err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
           const status =
@@ -1229,6 +1257,20 @@ async function handleChatCompletions(
   try {
     modelConfig = modelConfigLoader.loadConfig(request.model);
   } catch (err) {
+    if (err instanceof ConfigNotFoundError) {
+      const retired = retiredModelInfo(request.model);
+      if (retired !== undefined) {
+        return c.json(
+          formatOpenAIError(
+            RETIRED_MODEL_STATUS,
+            retiredModelMessage(request.model, retired),
+            "invalid_request_error",
+            RETIRED_MODEL_CODE,
+          ),
+          RETIRED_MODEL_STATUS,
+        );
+      }
+    }
     if (
       err instanceof ConfigNotFoundError ||
       err instanceof ConfigParseError ||
@@ -1523,7 +1565,13 @@ async function handleChatCompletions(
               ...(p !== undefined ? { principal: p } : {}),
               ...(signal !== undefined ? { signal } : {}),
             });
-        for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
+        // When the non-stream keepalive already sent the 200 headers, the Hono
+        // context is finalized: c.header() would rebuild c.res from the live
+        // keepalive body ("ReadableStream has already been used") and the
+        // client got a 500 instead of the completion. Headers are moot then.
+        if (!c.finalized) {
+          for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
+        }
         // Preserve the client-visible model name.
         const responseObj: Record<string, unknown> = { ...response, model: request.model };
 

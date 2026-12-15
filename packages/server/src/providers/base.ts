@@ -1,3 +1,4 @@
+import { rateLimitHeadersFromResponse } from "./rate-limit-reset.ts";
 import type { ProviderConfig } from "@model-proxy/contracts/schemas/provider.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { ProviderAPIError } from "./errors.ts";
@@ -21,6 +22,11 @@ export interface ProviderCallContext {
   baseUrlOverride: string | undefined;
   /** Timeout in seconds for the upstream request. */
   timeoutSeconds: number;
+  /**
+   * Streaming only: max silence between SSE payloads AFTER the first payload
+   * (route `stream_idle_timeout_seconds`). Undefined keeps the legacy window.
+   */
+  streamIdleTimeoutSeconds?: number;
   /** Abort signal forwarded to `fetch`. */
   signal: AbortSignal | undefined;
   /** HTTP(S) egress proxy URL (Bun fetch `proxy` option). */
@@ -192,6 +198,7 @@ export abstract class AbstractProvider implements BaseProvider {
           body,
           provider: this.providerName,
           retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );
     }

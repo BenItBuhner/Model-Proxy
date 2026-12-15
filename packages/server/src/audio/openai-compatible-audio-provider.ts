@@ -1,3 +1,4 @@
+import { rateLimitHeadersFromResponse } from "../providers/rate-limit-reset.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { buildAuthHeaders, buildEndpointUrl } from "../providers/provider-helpers.ts";
 import {
@@ -84,6 +85,7 @@ async function fetchAudio(
         response.status,
         response.status === 429 || response.status >= 500,
         text,
+        rateLimitHeadersFromResponse(response),
       );
     }
 

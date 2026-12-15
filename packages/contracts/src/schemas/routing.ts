@@ -29,6 +29,13 @@ export const RouteConfigSchema = z
     timeout_seconds: z.number().int().positive().optional(),
     /** Optional override for non-streaming calls, where the upstream header wait covers the whole generation. `timeout_seconds` then acts as a streaming time-to-first-byte budget. */
     nonstream_timeout_seconds: z.number().int().positive().optional(),
+    /**
+     * Streaming only: max silence (seconds) between upstream SSE payloads after
+     * the first payload has arrived. `timeout_seconds` stays the first-token /
+     * response-header budget. Omitted = legacy mid-stream window
+     * max(120 s, `timeout_seconds`).
+     */
+    stream_idle_timeout_seconds: z.number().int().positive().optional(),
     cooldown_seconds: z.number().int().nonnegative().optional(),
     /** Override context window (tokens) when upstream catalog lacks this route's model. */
     context_window: z.number().int().positive().optional(),
@@ -57,6 +64,23 @@ export const RouteConfigSchema = z
         base_delay_seconds: z.number().positive().default(2),
         max_delay_seconds: z.number().positive().default(20),
         max_total_seconds: z.number().positive().default(50),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Retry THIS route (rotating keys, exponential backoff with jitter) on
+     * transient upstream failures: overload / queue-full 503s, 502/504/529,
+     * 429, timeouts, and streams that stalled or closed before the first byte
+     * reached the client. No new attempt starts once `max_total_seconds` have
+     * elapsed since the first attempt; then the next route (if any) or a clean
+     * error. Never retries after streamed output was sent to the client.
+     */
+    overload_retry: z
+      .object({
+        max_total_seconds: z.number().positive().max(1800).default(300),
+        base_delay_seconds: z.number().positive().default(2),
+        max_delay_seconds: z.number().positive().default(15),
+        max_passes: z.number().int().min(1).max(500).default(100),
       })
       .strict()
       .optional(),
@@ -112,6 +136,8 @@ export interface ResolvedRoute {
   timeoutSeconds: number;
   /** Non-streaming override for `timeoutSeconds` (route `nonstream_timeout_seconds`). */
   nonstreamTimeoutSeconds?: number;
+  /** Mid-stream idle window for streaming (route `stream_idle_timeout_seconds`). */
+  streamIdleTimeoutSeconds?: number;
   cooldownSeconds: number;
   /** HTTP(S) egress proxy URL for this attempt (Bun fetch `proxy` option). */
   egressProxyUrl?: string;
