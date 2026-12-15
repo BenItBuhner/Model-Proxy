@@ -119,6 +119,10 @@ export interface ResolvedRoute {
   egressProxyEnvVar?: string;
   /** Extra headers forwarded to the upstream provider (e.g. x-opencode-*). */
   extraHeaders?: Record<string, string>;
+  /** Inbound client headers (credentials stripped), for passthrough transports. */
+  clientHeaders?: Record<string, string>;
+  /** Conversation identity for subscription-pool session affinity. */
+  sessionKey?: string;
   /** Route-level OpenAI body defaults applied before the client request. */
   openaiBodyDefaults?: Record<string, unknown>;
   /** Route-level body fields merged into OpenAI-compatible chat requests. */

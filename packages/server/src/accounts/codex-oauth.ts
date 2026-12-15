@@ -54,7 +54,6 @@ export interface PendingCodexFlow {
   state: string;
   authorizeUrl: string;
   ownerUserId: string | undefined;
-  shared: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -71,7 +70,6 @@ export interface CodexDeviceFlow {
   verificationUrl: string;
   intervalMs: number;
   ownerUserId: string | undefined;
-  shared: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -149,7 +147,6 @@ export function buildAuthorizeUrl(options: {
 export function beginCodexBrowserFlow(
   input: {
     ownerUserId?: string;
-    shared?: boolean;
     startCallbackServer?: boolean;
   } = {},
 ): PendingCodexFlow {
@@ -165,7 +162,6 @@ export function beginCodexBrowserFlow(
     verifier: pkce.verifier,
     authorizeUrl: buildAuthorizeUrl({ challenge: pkce.challenge, state, issuer }),
     ownerUserId: input.ownerUserId,
-    shared: input.shared === true,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + FLOW_TTL_MS).toISOString(),
     issuer,
@@ -211,7 +207,6 @@ export async function completeCodexBrowserFlow(input: {
   });
   return createCodexAccountFromTokens(tokens, {
     ownerUserId: flow.ownerUserId,
-    shared: flow.shared,
   });
 }
 
@@ -253,7 +248,7 @@ export async function refreshCodexAccount(account: ProviderAccount): Promise<Pro
 
 export function createCodexAccountFromTokens(
   tokens: CodexTokenResponse,
-  input: { ownerUserId?: string; shared?: boolean; label?: string } = {},
+  input: { ownerUserId?: string; label?: string } = {},
 ): ProviderAccount {
   const identity = identityFromTokens(tokens);
   return createAccount({
@@ -268,7 +263,6 @@ export function createCodexAccountFromTokens(
     idToken: tokens.id_token,
     expiresAt: tokenUpdate(tokens).expiresAt,
     ownerUserId: input.ownerUserId,
-    shared: input.shared,
     metadata: {
       subject: identity.subject,
       issuer: codexOAuthIssuer(),
@@ -282,7 +276,6 @@ export function createCodexAccountFromTokens(
 export async function beginCodexDeviceFlow(
   input: {
     ownerUserId?: string;
-    shared?: boolean;
   } = {},
 ): Promise<CodexDeviceFlow> {
   const issuer = codexOAuthIssuer();
@@ -319,7 +312,6 @@ export async function beginCodexDeviceFlow(
     verificationUrl: `${issuer}/codex/device`,
     intervalMs: Math.max(Number.isFinite(intervalSeconds) ? intervalSeconds : 5, 1) * 1_000,
     ownerUserId: input.ownerUserId,
-    shared: input.shared === true,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + FLOW_TTL_MS).toISOString(),
   };
@@ -359,7 +351,6 @@ export async function pollCodexDeviceFlow(
       });
       return createCodexAccountFromTokens(tokens, {
         ownerUserId: flow.ownerUserId,
-        shared: flow.shared,
       });
     }
     if (response.status !== 403 && response.status !== 404) {
@@ -394,7 +385,6 @@ export function importCodexAuthFile(
   input: {
     path?: string;
     ownerUserId?: string;
-    shared?: boolean;
     label?: string;
   } = {},
 ): ProviderAccount {
@@ -428,7 +418,6 @@ export function importCodexAuthFile(
     },
     {
       ownerUserId: input.ownerUserId,
-      shared: input.shared,
       label: input.label,
     },
   );
@@ -486,7 +475,6 @@ function publicFlow(flow: InternalPendingFlow): PendingCodexFlow {
     state: flow.state,
     authorizeUrl: flow.authorizeUrl,
     ownerUserId: flow.ownerUserId,
-    shared: flow.shared,
     createdAt: flow.createdAt,
     expiresAt: flow.expiresAt,
   };

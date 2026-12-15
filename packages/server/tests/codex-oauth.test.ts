@@ -132,7 +132,6 @@ describe("Codex OAuth", () => {
       accessToken: "expired-access",
       refreshToken: "old-refresh",
       expiresAt: new Date(Date.now() - 1_000).toISOString(),
-      shared: true,
     });
     const resolved = await resolveAccountContext({
       apiKey: accountRef(account.id),

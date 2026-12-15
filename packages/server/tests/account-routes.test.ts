@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("provider account routes", () => {
-  test("lets admins share accounts while preventing users from managing them", async () => {
+  test("pooled subscriptions are private to the person who attached them", async () => {
     const app = createApp();
     const owner = await signup(app, "owner@example.com", {
       authorization: "Bearer account-admin-key",
@@ -49,41 +49,72 @@ describe("provider account routes", () => {
     const invite = (await inviteResponse.json()) as { token: string };
     const user = await signup(app, "user@example.com", {}, invite.token);
 
-    const created = await app.request("/v1/accounts/token", {
+    const rejected = await app.request("/v1/accounts/claude/token", {
       method: "POST",
       headers: jsonHeaders(owner),
-      body: JSON.stringify({
-        provider: "openai",
-        label: "Shared OpenAI",
-        access_token: "never-return-this-token",
-        shared: true,
-      }),
+      body: JSON.stringify({ access_token: "sk-ant-api03-not-a-subscription-token" }),
+    });
+    expect(rejected.status).toBe(400);
+
+    const secret = `sk-ant-oat01-${"x".repeat(40)}`;
+    const created = await app.request("/v1/accounts/claude/token", {
+      method: "POST",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ label: "Max 20x", access_token: secret, plan_weight: 20 }),
     });
     expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as {
-      account: { id: string; shared: boolean; access_token?: string };
+    const createdText = await created.text();
+    expect(createdText).not.toContain(secret);
+    const createdBody = JSON.parse(createdText) as {
+      account: {
+        id: string;
+        family: string;
+        plan_weight: number;
+        usage: unknown;
+        can_use: boolean;
+      };
     };
-    expect(createdBody.account.shared).toBe(true);
-    expect(createdBody.account.access_token).toBeUndefined();
+    expect(createdBody.account).toMatchObject({
+      family: "claude",
+      plan_weight: 20,
+      usage: null,
+      can_use: true,
+    });
 
     const listed = await app.request("/v1/accounts", { headers: { cookie: user } });
     expect(listed.status).toBe(200);
-    const listedBody = (await listed.json()) as {
-      accounts: Array<{ id: string; can_use: boolean; can_manage: boolean }>;
-    };
-    expect(listedBody.accounts).toContainEqual(
-      expect.objectContaining({
-        id: createdBody.account.id,
-        can_use: true,
-        can_manage: false,
-      }),
-    );
+    const listedBody = (await listed.json()) as { accounts: Array<{ id: string }> };
+    expect(listedBody.accounts.map((a) => a.id)).not.toContain(createdBody.account.id);
 
     const denied = await app.request(`/v1/accounts/${createdBody.account.id}`, {
       method: "DELETE",
       headers: { cookie: user },
     });
     expect(denied.status).toBe(403);
+
+    const badPriority = await app.request(`/v1/accounts/${createdBody.account.id}`, {
+      method: "PATCH",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ priority: 1.5 }),
+    });
+    expect(badPriority.status).toBe(400);
+
+    const patched = await app.request(`/v1/accounts/${createdBody.account.id}`, {
+      method: "PATCH",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ priority: 2, plan_weight: null }),
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as { account: Record<string, unknown> }).account).toMatchObject({
+      priority: 2,
+      plan_weight_override: null,
+    });
+
+    const usage = await app.request(`/v1/accounts/${createdBody.account.id}/usage`, {
+      method: "POST",
+      headers: jsonHeaders(owner),
+    });
+    expect(usage.status).toBe(400);
   });
 });
 

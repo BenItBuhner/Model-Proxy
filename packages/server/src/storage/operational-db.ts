@@ -357,4 +357,96 @@ function runMigrations(database: Database): void {
       INSERT INTO schema_migrations (version, applied_at) VALUES (9, datetime('now'));
     `);
   }
+  if (version < 10) {
+    database.transaction(() => migrateAccountPool(database))();
+  }
+}
+
+const ACCOUNT_COLUMNS = [
+  "id",
+  "provider",
+  "kind",
+  "label",
+  "access_token",
+  "refresh_token",
+  "expires_at",
+  "owner_user_id",
+  "shared",
+  "status",
+  "created_at",
+  "updated_at",
+  "metadata_json",
+];
+
+function columnsOf(database: Database, table: string): Set<string> {
+  const rows = database.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return new Set(rows.map((row) => row.name));
+}
+
+/**
+ * v10: subscription account pool. provider_accounts comes from an older
+ * build's v7 or from v9; a table with the expected shape keeps its rows and
+ * only gains the routing columns. A table of any other shape is renamed
+ * aside (never dropped) so a fresh one can be created.
+ */
+function migrateAccountPool(database: Database): void {
+  const existing = columnsOf(database, "provider_accounts");
+  if (existing.size > 0 && !ACCOUNT_COLUMNS.every((column) => existing.has(column))) {
+    database.exec("ALTER TABLE provider_accounts RENAME TO provider_accounts_legacy_pre_v10");
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS provider_accounts (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('oauth', 'token')),
+      label TEXT NOT NULL DEFAULT '',
+      email TEXT,
+      account_id TEXT,
+      plan TEXT,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT,
+      id_token TEXT,
+      expires_at TEXT,
+      owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      shared INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'error', 'disabled')),
+      last_error TEXT,
+      last_used_at TEXT,
+      last_refreshed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider
+      ON provider_accounts(provider, status);
+    CREATE INDEX IF NOT EXISTS idx_provider_accounts_owner
+      ON provider_accounts(owner_user_id);
+  `);
+  const columns = columnsOf(database, "provider_accounts");
+  for (const [name, ddl] of [
+    ["email", "email TEXT"],
+    ["account_id", "account_id TEXT"],
+    ["plan", "plan TEXT"],
+    ["id_token", "id_token TEXT"],
+    ["last_error", "last_error TEXT"],
+    ["last_used_at", "last_used_at TEXT"],
+    ["last_refreshed_at", "last_refreshed_at TEXT"],
+    ["priority", "priority INTEGER NOT NULL DEFAULT 0"],
+    ["plan_weight", "plan_weight REAL"],
+  ] as const) {
+    if (!columns.has(name)) database.exec(`ALTER TABLE provider_accounts ADD COLUMN ${ddl}`);
+  }
+  database.exec(`
+    -- Pooled accounts are private to their owner; sharing is no longer supported.
+    UPDATE provider_accounts SET shared = 0;
+    CREATE TABLE IF NOT EXISTS provider_account_quota (
+      account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
+      snapshot_json TEXT,
+      observed_at INTEGER,
+      cooldown_until INTEGER,
+      cooldown_reason TEXT,
+      cooldown_scope TEXT
+    );
+    INSERT INTO schema_migrations (version, applied_at) VALUES (10, datetime('now'));
+  `);
 }

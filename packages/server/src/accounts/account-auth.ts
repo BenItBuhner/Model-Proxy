@@ -7,11 +7,12 @@ import {
   touchAccountUsed,
   type ProviderAccount,
 } from "../storage/account-store.ts";
-import { refreshCodexAccount } from "./codex-oauth.ts";
 import { refreshSuperGrokAccount } from "./supergrok-oauth.ts";
+import { refreshCodexAccount } from "./codex-oauth.ts";
 
 const log = createLogger("accounts.auth");
-const REFRESH_SKEW_MS = 2 * 60 * 1000;
+/** Refresh well before expiry so a request never waits on a token exchange. */
+const REFRESH_SKEW_MS = 10 * 60 * 1000;
 const refreshes = new Map<string, Promise<ProviderAccount>>();
 
 export function isAccountCredential(value: string): boolean {
@@ -27,7 +28,7 @@ export async function resolveAccountContext(
   ctx: ProviderCallContext,
   options: { forceRefresh?: boolean } = {},
 ): Promise<ProviderCallContext> {
-  const id = parseAccountRef(ctx.apiKey);
+  const id = parseAccountRef(ctx.accountRef ?? ctx.apiKey);
   if (id === undefined) return ctx;
   let account = getAccount(id);
   if (account === undefined) throw new Error("Attached provider account no longer exists");
@@ -41,9 +42,11 @@ export async function resolveAccountContext(
     apiKey: account.accessToken,
     extraHeaders: {
       ...(ctx.extraHeaders ?? {}),
-      ...(account.accountId !== undefined ? { "ChatGPT-Account-Id": account.accountId } : {}),
+      ...(account.accountId !== undefined && account.metadata["family"] !== "claude"
+        ? { "ChatGPT-Account-Id": account.accountId }
+        : {}),
     },
-    accountRef: ctx.apiKey,
+    accountRef: ctx.accountRef ?? ctx.apiKey,
   };
 }
 
@@ -62,7 +65,13 @@ function shouldRefresh(account: ProviderAccount): boolean {
   return Date.parse(account.expiresAt) <= Date.now() + REFRESH_SKEW_MS;
 }
 
-async function refreshAccountOnce(account: ProviderAccount): Promise<ProviderAccount> {
+/**
+ * The only refresh entry point. Codex refresh tokens rotate on use, so two
+ * concurrent refreshes of one account would invalidate each other: every
+ * caller (requests, background upkeep, the admin button) shares one in-flight
+ * exchange per account.
+ */
+export async function refreshAccountOnce(account: ProviderAccount): Promise<ProviderAccount> {
   const existing = refreshes.get(account.id);
   if (existing !== undefined) return existing;
   const promise = refreshAttachedAccount(account)
@@ -76,12 +85,14 @@ async function refreshAccountOnce(account: ProviderAccount): Promise<ProviderAcc
   return promise;
 }
 
-export async function refreshAttachedAccount(account: ProviderAccount): Promise<ProviderAccount> {
+async function refreshAttachedAccount(account: ProviderAccount): Promise<ProviderAccount> {
   log.info("refreshing provider account", {
     accountId: account.id,
     provider: account.provider,
   });
-  if (account.provider === "codex") return refreshCodexAccount(account);
+  if (account.metadata["family"] === "codex" || account.provider === "codex") {
+    return refreshCodexAccount(account);
+  }
   if (account.provider === "supergrok") return refreshSuperGrokAccount(account);
   throw new Error(`OAuth refresh is not implemented for provider '${account.provider}'`);
 }

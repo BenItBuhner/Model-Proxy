@@ -224,6 +224,7 @@ export class OpenAIProvider extends AbstractProvider {
         headers: this.openAIRequestHeaders(ctx, "text/event-stream"),
         body: JSON.stringify(this.buildResponsesPayload({ ...args, stream: true })),
         proxy: ctx.egressProxyUrl,
+        onResponse: ctx.onUpstreamResponse,
         timeoutMs,
         signal: connController.signal,
       });
@@ -479,6 +480,7 @@ export class OpenAIProvider extends AbstractProvider {
       headers: this.openAIRequestHeaders(ctx, "text/event-stream"),
       body: JSON.stringify(payload),
       proxy: ctx.egressProxyUrl,
+      onResponse: ctx.onUpstreamResponse,
       timeoutMs,
       signal,
     });

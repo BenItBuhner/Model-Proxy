@@ -118,6 +118,8 @@ export const ProviderTypeSchema = z.enum([
   "supergrok",
   "prism-astra",
   "kimi-web",
+  // Pooled Claude subscriptions (Claude Code traffic only).
+  "claude-subscription",
 ]);
 
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
@@ -133,6 +135,7 @@ export const LEGACY_PROVIDER_TYPES = [
   "supergrok",
   "prism-astra",
   "kimi-web",
+  "claude-subscription",
 ] as const satisfies readonly ProviderType[];
 
 export function isLegacyProviderType(type: string | undefined): boolean {

@@ -8,6 +8,8 @@ import {
 } from "../storage/account-store.ts";
 import type { Principal } from "../storage/identity-store.ts";
 import { matchEnvKeys, providerNameToEnvToken } from "./env-matcher.ts";
+import { orderPool, poolFamilyOf } from "../accounts/pool.ts";
+import { isClaudeCodeClient, type PoolScope } from "../accounts/session-key.ts";
 
 const log = createLogger("api-keys");
 
@@ -64,6 +66,33 @@ function getProviderEnvVarPatterns(provider: string): string[] {
   }
 }
 
+/**
+ * Pooled-subscription providers draw "keys" from attached accounts instead of
+ * env vars, already ordered by the pool scheduler. Returns undefined for
+ * ordinary providers.
+ */
+export function poolKeysFor(
+  provider: string,
+  model: string | undefined,
+  scope: PoolScope | undefined,
+): string[] | undefined {
+  let family;
+  try {
+    family = poolFamilyOf(providerConfigLoader.loadProvider(provider).type, provider);
+  } catch {
+    return undefined;
+  }
+  if (family === undefined) return undefined;
+  // Claude subscriptions only carry Claude Code's own traffic.
+  if (family === "claude" && !isClaudeCodeClient(scope?.clientUserAgent)) return [];
+  const accounts = listActiveAccounts(provider).filter((account) =>
+    principalCanUseAccount(scope?.principal, account),
+  );
+  return orderPool(accounts, { model, sessionKey: scope?.sessionKey }).map((account) =>
+    accountRef(account.id),
+  );
+}
+
 export function parseProviderKeys(provider: string, principal?: Principal): string[] {
   const patterns = getProviderEnvVarPatterns(provider);
   const matches = matchEnvKeys(patterns, provider, process.env);
@@ -117,9 +146,15 @@ export interface KeyCycleTrackerOptions {
   maxCycles?: number;
   providerCooldownSeconds?: number;
   routeCooldownSeconds?: number;
+  /** Request context for pooled-subscription providers. */
+  pool?: PoolScope;
 }
 
-/** Round-robin key selection with scoped cooldowns and cycle limits. */
+/**
+ * Round-robin key selection with scoped cooldowns and cycle limits. For
+ * pooled-subscription providers the keys are account references in scheduler
+ * order, tried front to back.
+ */
 export class KeyCycleTracker {
   readonly provider: string;
   readonly model: string | undefined;
@@ -133,6 +168,8 @@ export class KeyCycleTracker {
   private keysAttempted = new Set<string>();
   private readonly allKeys: string[];
   private keyIndex: number;
+  /** Keys arrive pre-ordered (subscription pool): no shared round-robin cursor. */
+  private readonly ordered: boolean;
 
   constructor(options: KeyCycleTrackerOptions) {
     this.provider = options.provider;
@@ -146,8 +183,10 @@ export class KeyCycleTracker {
     );
     this.routeKey =
       options.model !== undefined ? `${options.provider}/${options.model}` : options.provider;
-    this.allKeys = parseProviderKeys(options.provider, options.principal);
-    this.keyIndex = getState(options.provider).lastUsedIndex;
+    const pooled = poolKeysFor(options.provider, options.model, options.pool);
+    this.ordered = pooled !== undefined;
+    this.allKeys = pooled ?? parseProviderKeys(options.provider, options.principal);
+    this.keyIndex = this.ordered ? -1 : getState(options.provider).lastUsedIndex;
   }
 
   get totalKeys(): number {
@@ -183,7 +222,7 @@ export class KeyCycleTracker {
 
       this.keysTriedThisCycle.add(candidate);
       this.keysAttempted.add(candidate);
-      state.lastUsedIndex = this.keyIndex;
+      if (!this.ordered) state.lastUsedIndex = this.keyIndex;
       const keyHint = candidate.length >= 4 ? `...${candidate.slice(-4)}` : "****";
       log.info("using api key", {
         provider: this.provider,

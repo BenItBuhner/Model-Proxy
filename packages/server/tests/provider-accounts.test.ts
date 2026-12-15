@@ -39,7 +39,6 @@ describe("provider account store", () => {
       label: "Work ChatGPT",
       accessToken: "access-super-secret",
       refreshToken: "refresh-super-secret",
-      shared: true,
     });
     const row = getOperationalDb()
       .query("SELECT access_token, refresh_token FROM provider_accounts WHERE id = $id")
@@ -54,7 +53,7 @@ describe("provider account store", () => {
     expect(accountRef(account.id)).toBe(`account:${account.id}`);
   });
 
-  test("enforces personal, shared, and admin account eligibility", () => {
+  test("pooled accounts are private to their owner", () => {
     const storedUserA = createUser({
       email: "user-a@example.com",
       password: "correct-horse",
@@ -65,23 +64,48 @@ describe("provider account store", () => {
       accessToken: "personal",
       ownerUserId: storedUserA.id,
     });
-    const shared = createAccount({
+    const serverLevel = createAccount({
       provider: "codex",
       kind: "token",
-      accessToken: "shared",
-      ownerUserId: storedUserA.id,
-      shared: true,
+      accessToken: "server",
     });
     const userA = principal(storedUserA.id, "user");
     const userB = principal("user-b", "user");
-    const admin = principal("admin", "owner");
+    const owner = principal("owner", "owner");
 
     expect(principalCanUseAccount(userA, personal)).toBe(true);
     expect(principalCanUseAccount(userB, personal)).toBe(false);
-    expect(principalCanUseAccount(userB, shared)).toBe(true);
-    expect(principalCanManageAccount(userB, shared)).toBe(false);
-    expect(principalCanManageAccount(admin, personal)).toBe(true);
+    // Not even the deployment owner routes through someone else's subscription.
+    expect(principalCanUseAccount(owner, personal)).toBe(false);
+    expect(principalCanUseAccount(owner, serverLevel)).toBe(true);
+    expect(principalCanUseAccount(userA, serverLevel)).toBe(false);
+    expect(principalCanUseAccount(undefined, serverLevel)).toBe(false);
+    // Admins can still manage (revoke) any account.
+    expect(principalCanManageAccount(owner, personal)).toBe(true);
+    expect(principalCanManageAccount(userB, personal)).toBe(false);
     expect(listActiveAccounts("codex")).toHaveLength(2);
+
+    // The user-less admin key is the deployment owner: it may use what the
+    // owner-role user attached, and still nobody else's.
+    const storedOwner = createUser({
+      email: "owner@example.com",
+      password: "correct-horse",
+      role: "owner",
+    });
+    const ownersOwn = createAccount({
+      provider: "codex",
+      kind: "token",
+      accessToken: "owners-own",
+      ownerUserId: storedOwner.id,
+    });
+    const adminKey = {
+      ...principal("unused", "owner"),
+      userId: undefined,
+      authMethod: "admin-key" as const,
+    };
+    expect(principalCanUseAccount(adminKey, ownersOwn)).toBe(true);
+    expect(principalCanUseAccount(adminKey, personal)).toBe(false);
+    expect(principalCanUseAccount(userA, ownersOwn)).toBe(false);
   });
 });
 

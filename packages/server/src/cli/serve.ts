@@ -3,6 +3,8 @@ import { isDraining, markDraining } from "../server/lifecycle.ts";
 import { activeRequestCount } from "../server/request-log.ts";
 import { warmupMetricsCache } from "../storage/metrics-store.ts";
 import { warmupUpstreamCatalogs } from "../config/upstream-model-catalog.ts";
+import { startPoolMaintenance } from "../accounts/usage-poller.ts";
+import { legacyProvidersEnabled } from "../providers/legacy.ts";
 import { createLogger, setLogLevel, type LogLevel } from "../observability/logger.ts";
 import {
   isResponsesWsPath,
@@ -150,6 +152,9 @@ export function serve(argv: string[]): void {
     instanceColor: process.env.MODEL_PROXY_INSTANCE_COLOR ?? "single",
     buildId: process.env.MODEL_PROXY_BUILD_ID ?? "local",
   });
+
+  // Subscription pool upkeep (token refresh ahead of expiry, Codex usage windows).
+  if (legacyProvidersEnabled()) startPoolMaintenance();
 
   const drainTimeoutMs = parsePositiveInt(process.env.MODEL_PROXY_DRAIN_TIMEOUT_MS, 300_000);
   let shuttingDown = false;

@@ -23,6 +23,7 @@ import type { FusionRouter } from "../../routing/fusion/fusion-router.ts";
 import type { FusionRequestContext, FusionResult } from "../../routing/fusion/types.ts";
 import {
   buildUpstreamExtraHeaders,
+  captureClientHeaders,
   completionPersistenceForRequest,
   fusionUsageFromTrace,
   shouldPersistCompletion,
@@ -100,7 +101,7 @@ export function createAnthropicRoutes(): Hono {
       throw err;
     }
 
-    const fallback = new FallbackRouter({ principal: p });
+    const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
     const enforce = new EnforceRouter(fallback);
     const overrides = {
       header: c.req.header("x-enforce-tool-call"),

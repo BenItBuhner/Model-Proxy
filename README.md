@@ -13,11 +13,12 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 - **Streaming** — SSE for chat completions
 - **Context window metadata** — `GET /v1/models` exposes `context_window`, `context_length`, and `limit.context` for harness compaction
 - **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Groq Whisper models with Gemini 3.5 Transcribe (native API) as fallback
-- **Admin UI** — Next.js static app served at `/` (models, providers, keys, test bench, bundle import/export)
+- **Subscription pool** — attach your own ChatGPT (Codex) and Claude subscriptions; requests use the account whose weekly window resets soonest, stay on one account per conversation, and fail over when a 5-hour or weekly limit is hit. See [Subscription pool](docs/SUBSCRIPTION_POOL.md)
+- **Admin UI** — Next.js static app served at `/` (models, providers, keys, subscriptions, test bench, bundle import/export)
 
 ## API-first boundary
 
-Official provider HTTP APIs with operator-supplied credentials are the primary upstreams. The legacy consumer transports (OpenCode Zen, ChatGPT/Codex and SuperGrok OAuth accounts, Prism/Astra, Kimi Web) are kept for existing local setups and are on by default; set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server, and always for anything that serves other people. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
+Official provider HTTP APIs with operator-supplied credentials are the primary upstreams. The legacy layer — the private [subscription pool](docs/SUBSCRIPTION_POOL.md) for your own ChatGPT (Codex) and Claude subscriptions, plus OpenCode Zen, SuperGrok OAuth, Prism/Astra and Kimi Web — is kept for existing local setups and is on by default; set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server, and always for anything that serves other people. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
 
 ## Requirements
 

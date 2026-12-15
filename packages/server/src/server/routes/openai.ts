@@ -54,6 +54,7 @@ import type { FusionRouter } from "../../routing/fusion/fusion-router.ts";
 import type { FusionRequestContext } from "../../routing/fusion/types.ts";
 import {
   buildUpstreamExtraHeaders,
+  captureClientHeaders,
   completionPersistenceForRequest,
   fusionUsageFromTrace,
   shouldPersistCompletion,
@@ -695,7 +696,7 @@ async function handleResponsesNative(c: Context, endpointPath: string): Promise<
     enforceEnabled: false,
   });
 
-  const fallback = new FallbackRouter({ principal: p });
+  const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
   const extraHeaders = buildUpstreamExtraHeaders(c);
   const signal = c.req.raw.signal;
 
@@ -1188,7 +1189,7 @@ async function handleChatCompletions(
     );
   }
 
-  const fallback = new FallbackRouter({ principal: p });
+  const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
   // Planned-route headers are NOT sent: the route that actually serves is
   // reported once known (servedRouteHeaders). Only plan-time facts remain.
   const ctxHeaders = withoutPlannedRouteHeaders(

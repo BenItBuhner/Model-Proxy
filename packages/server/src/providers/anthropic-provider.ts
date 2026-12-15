@@ -69,6 +69,7 @@ export class AnthropicProvider extends AbstractProvider {
         },
         body: JSON.stringify(payload),
         proxy: ctx.egressProxyUrl,
+        onResponse: ctx.onUpstreamResponse,
         timeoutMs,
         signal: connController.signal,
       });
