@@ -74,6 +74,8 @@ deploy/caddy/upstreams/active.caddy
 # Keep these tracked (negations):
 !config/providers/.gitkeep
 !config/models/.gitkeep
+!config/models/gemini-live-1.json
+!config/models/gemini-live-duplex-1.json
 backups/
 demo-output/
 

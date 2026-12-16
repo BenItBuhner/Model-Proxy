@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import type { MiddlewareHandler } from "hono";
 
+import type { Principal } from "../../storage/identity-store.ts";
+
 /** Attaches a unique internal request id + start time to each incoming request. */
 export function requestContextMiddleware(): MiddlewareHandler {
   return async (c, next) => {
@@ -31,5 +33,6 @@ declare module "hono" {
     requestId: string;
     callerRequestId: string | undefined;
     startedAt: number;
+    principal: Principal | undefined;
   }
 }

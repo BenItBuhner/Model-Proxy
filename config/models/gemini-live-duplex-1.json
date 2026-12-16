@@ -1,0 +1,15 @@
+{
+  "logical_name": "gemini-live-duplex-1",
+  "timeout_seconds": 60,
+  "default_cooldown_seconds": 30,
+  "context_window": 131072,
+  "model_routings": [
+    {
+      "provider": "gemini",
+      "model": "gemini-live-duplex-1",
+      "context_window": 131072,
+      "capabilities": { "multimodal": true }
+    }
+  ],
+  "fallback_model_routings": []
+}

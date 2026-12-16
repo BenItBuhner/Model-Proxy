@@ -37,7 +37,8 @@ export function corsMiddleware(): MiddlewareHandler {
       c.header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
       c.header(
         "Access-Control-Allow-Headers",
-        reqHeaders ?? "Authorization, Content-Type, X-API-Key, X-Request-ID, X-Enforce-Tool-Call",
+        reqHeaders ??
+          "Authorization, Content-Type, X-API-Key, X-Goog-Api-Key, X-Request-ID, X-Enforce-Tool-Call",
       );
       c.header("Access-Control-Max-Age", "600");
       return c.body(null, 204);
