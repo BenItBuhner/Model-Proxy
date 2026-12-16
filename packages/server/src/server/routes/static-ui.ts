@@ -9,7 +9,7 @@ import { createLogger } from "../../observability/logger.ts";
 const log = createLogger("routes.static-ui");
 
 /** Path prefixes owned by the API — never served from the static UI. */
-const API_PREFIXES = ["/v1/", "/health"];
+const API_PREFIXES = ["/v1/", "/v1beta/", "/health"];
 
 function isApiPath(path: string): boolean {
   if (path === "/v1") return true;

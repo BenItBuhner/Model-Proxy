@@ -122,22 +122,28 @@ Optional `context_window` on the model or on a route overrides discovery when up
 
 ## API surface
 
-| Method        | Path                          | Auth                               | Notes                                               |
-| ------------- | ----------------------------- | ---------------------------------- | --------------------------------------------------- |
-| GET           | `/health`                     | No                                 | Liveness                                            |
-| GET           | `/health/ready`               | No                                 | Readiness for blue/green deploys                    |
-| GET           | `/health/detailed`            | No                                 | Models/providers counts, readiness, deploy metadata |
-| GET           | `/v1/models`                  | Bearer                             | OpenAI list + context metadata                      |
-| POST          | `/v1/chat/completions`        | Bearer                             | OpenAI chat                                         |
-| POST          | `/v1/chat/completions/stream` | Bearer                             | Forces `stream: true`                               |
-| POST          | `/v1/responses`               | Bearer                             | OpenAI Responses, native or routed                  |
-| WS            | `/v1/responses`               | Bearer                             | Streaming `response.create` events                  |
-| GET           | `/v1/responses/:responseId`   | Bearer                             | Retrieve a stored response                          |
-| DELETE        | `/v1/responses/:responseId`   | Bearer                             | Delete a stored response                            |
-| POST          | `/v1/messages`                | Bearer                             | Anthropic messages                                  |
-| POST          | `/v1/audio/transcriptions`    | Bearer                             | Audio STT                                           |
-| GET           | `/*`                          | Public assets; API calls need auth | Admin UI static assets (root)                       |
-| `/v1/admin/*` | Session or Bearer             | Config CRUD, logs, bundle import   |
+| Method        | Path                                                                            | Auth                                                     | Notes                                                            |
+| ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------- |
+| GET           | `/health`                                                                       | No                                                       | Liveness                                                         |
+| GET           | `/health/ready`                                                                 | No                                                       | Readiness for blue/green deploys                                 |
+| GET           | `/health/detailed`                                                              | No                                                       | Models/providers counts, readiness, deploy metadata              |
+| GET           | `/v1/models`                                                                    | Bearer                                                   | OpenAI list + context metadata                                   |
+| POST          | `/v1/chat/completions`                                                          | Bearer                                                   | OpenAI chat                                                      |
+| POST          | `/v1/chat/completions/stream`                                                   | Bearer                                                   | Forces `stream: true`                                            |
+| POST          | `/v1/responses`                                                                 | Bearer                                                   | OpenAI Responses, native or routed                               |
+| WS            | `/v1/responses`                                                                 | Bearer                                                   | Streaming `response.create` events                               |
+| GET           | `/v1/responses/:responseId`                                                     | Bearer                                                   | Retrieve a stored response                                       |
+| DELETE        | `/v1/responses/:responseId`                                                     | Bearer                                                   | Delete a stored response                                         |
+| POST          | `/v1/messages`                                                                  | Bearer                                                   | Anthropic messages                                               |
+| POST          | `/v1/audio/transcriptions`                                                      | Bearer                                                   | Audio STT                                                        |
+| POST          | `/v1beta/interactions`                                                          | Bearer, `x-goog-api-key`, or `?api_key=`                 | Create a Gemini Live Interactions session (`store` forced false) |
+| POST          | `/v1beta/interactions/:id/auth_tokens`                                          | Owner auth                                               | Mint an interaction-scoped ephemeral token                       |
+| DELETE        | `/v1beta/interactions/:id/auth_tokens/:token`                                   | Owner auth                                               | Revoke an ephemeral token                                        |
+| POST          | `/v1beta/interactions/:id:webrtc`                                               | Owner auth or minted `auth_token`                        | SDP offer/answer passthrough                                     |
+| WS            | `/v1beta/interactions/live`                                                     | Bearer, `x-goog-api-key`, `?api_key=`, or `?auth_token=` | Live Interactions relay                                          |
+| WS            | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | Same, except `auth_token`                                | `gemini-live-1` Bidi relay                                       |
+| GET           | `/*`                                                                            | Public assets; API calls need auth                       | Admin UI static assets (root)                                    |
+| `/v1/admin/*` | Session or Bearer                                                               | Config CRUD, logs, bundle import                         |
 
 Chat responses keep the **logical** `model` id the client requested.
 

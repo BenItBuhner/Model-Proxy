@@ -1,3 +1,5 @@
+import type { ServerWebSocket } from "bun";
+
 import { announceOwnerSetup } from "../auth/account-flows.ts";
 import { startControlPlane, stopControlPlane } from "../hosted/control-plane.ts";
 import { authProvider, clerkSettings, ownerEmails } from "../hosted/profile.ts";
@@ -11,6 +13,15 @@ import { startPoolMaintenance } from "../accounts/usage-poller.ts";
 import { legacyProvidersEnabled } from "../providers/legacy.ts";
 import { createLogger, setLogLevel, type LogLevel } from "../observability/logger.ts";
 import {
+  geminiLiveWsAuth,
+  geminiLiveWsKind,
+  isGeminiLiveWsPath,
+  onGeminiLiveClose,
+  onGeminiLiveMessage,
+  onGeminiLiveOpen,
+  type GeminiLiveSocketData,
+} from "../server/routes/gemini-live-ws.ts";
+import {
   isResponsesWsPath,
   onWsClose,
   onWsDrain,
@@ -23,7 +34,78 @@ import { getKimiWorkerHub } from "../providers/kimi/worker-hub.ts";
 import { hasKimiWorkerToken, KIMI_WORKER_WS_PATH } from "../server/routes/kimi-worker.ts";
 import { ownerUserExists } from "../storage/identity-store.ts";
 
-type ServeWsData = WsData & { kimiWorker?: string };
+export type ServeWsData = WsData & GeminiLiveSocketData & { kimiWorker?: string };
+
+type UpgradeServer = {
+  upgrade: (req: Request, options: { data: ServeWsData }) => boolean;
+};
+
+/** HTTP + WebSocket entry used by `Bun.serve`. Exported so tests drive the real dispatch. */
+export async function handleProxyFetch(
+  req: Request,
+  server: UpgradeServer,
+  app: { fetch: (req: Request, server: UpgradeServer) => Response | Promise<Response> },
+): Promise<Response | undefined> {
+  const url = new URL(req.url);
+  const upgradeHeader = req.headers.get("upgrade")?.toLowerCase();
+  if (url.pathname === KIMI_WORKER_WS_PATH) {
+    if (upgradeHeader !== "websocket") return new Response("WebSocket required", { status: 426 });
+    if (!hasKimiWorkerToken(req)) return new Response("Unauthorized", { status: 401 });
+    // A draining color refuses new worker sockets so the bridge lands on the new active color.
+    if (isDraining())
+      return new Response("Draining", { status: 503, headers: { "Retry-After": "2" } });
+    const workerId =
+      (req.headers.get("x-kimi-worker") ?? "worker").replace(/[^\w.-]/g, "").slice(0, 64) ||
+      "worker";
+    return server.upgrade(req, { data: { request: req, kimiWorker: workerId } })
+      ? undefined
+      : new Response("WebSocket upgrade failed", { status: 426 });
+  }
+  if (isGeminiLiveWsPath(url.pathname)) {
+    if (upgradeHeader !== "websocket") {
+      return new Response("WebSocket required", { status: 426 });
+    }
+    const livePrincipal = geminiLiveWsAuth(req);
+    if (livePrincipal === undefined) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    const geminiLive = geminiLiveWsKind(url.pathname);
+    const upgraded = server.upgrade(req, {
+      data: { request: req, principal: livePrincipal, geminiLive },
+    });
+    if (!upgraded) return new Response("WebSocket upgrade failed", { status: 426 });
+    return;
+  }
+  if (isResponsesWsPath(url.pathname) && upgradeHeader === "websocket") {
+    const principal = await responsesWsAuth(req);
+    if (principal === undefined) return new Response("Unauthorized", { status: 401 });
+    const upgraded = server.upgrade(req, { data: { request: req, principal } });
+    if (!upgraded) return new Response("WebSocket upgrade failed", { status: 426 });
+    return;
+  }
+  return app.fetch(req, server);
+}
+
+export const proxyWebSocket = {
+  open(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onOpen(ws, ws.data.kimiWorker);
+    else if (ws.data.geminiLive !== undefined) onGeminiLiveOpen(ws);
+    else onWsOpen(ws);
+  },
+  message(ws: ServerWebSocket<ServeWsData>, raw: string | Buffer) {
+    if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onMessage(ws, raw);
+    else if (ws.data.geminiLive !== undefined) onGeminiLiveMessage(ws, raw);
+    else onWsMessage(ws, raw);
+  },
+  close(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onClose(ws);
+    else if (ws.data.geminiLive !== undefined) onGeminiLiveClose(ws);
+    else onWsClose(ws);
+  },
+  drain(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.kimiWorker === undefined) onWsDrain(ws);
+  },
+};
 
 const log = createLogger("cli");
 
@@ -96,55 +178,8 @@ export function serve(argv: string[]): void {
   const app = createApp();
 
   const server = Bun.serve<ServeWsData>({
-    async fetch(req, server) {
-      const url = new URL(req.url);
-      const upgradeHeader = req.headers.get("upgrade")?.toLowerCase();
-      if (url.pathname === KIMI_WORKER_WS_PATH) {
-        if (upgradeHeader !== "websocket")
-          return new Response("WebSocket required", { status: 426 });
-        if (!hasKimiWorkerToken(req)) return new Response("Unauthorized", { status: 401 });
-        // A draining color refuses new worker sockets so the bridge lands on the new active color.
-        if (isDraining())
-          return new Response("Draining", { status: 503, headers: { "Retry-After": "2" } });
-        const workerId =
-          (req.headers.get("x-kimi-worker") ?? "worker").replace(/[^\w.-]/g, "").slice(0, 64) ||
-          "worker";
-        return server.upgrade(req, { data: { request: req, kimiWorker: workerId } })
-          ? undefined
-          : new Response("WebSocket upgrade failed", { status: 426 });
-      }
-      if (isResponsesWsPath(url.pathname) && upgradeHeader === "websocket") {
-        const principal = await responsesWsAuth(req);
-        if (principal === undefined) {
-          return new Response("Unauthorized", { status: 401 });
-        }
-        const upgraded = server.upgrade(req, {
-          data: { request: req, principal },
-        });
-        if (!upgraded) {
-          return new Response("WebSocket upgrade failed", { status: 426 });
-        }
-        return;
-      }
-      return app.fetch(req, server);
-    },
-    websocket: {
-      open(ws) {
-        if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onOpen(ws, ws.data.kimiWorker);
-        else onWsOpen(ws);
-      },
-      message(ws, raw) {
-        if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onMessage(ws, raw);
-        else onWsMessage(ws, raw);
-      },
-      close(ws) {
-        if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onClose(ws);
-        else onWsClose(ws);
-      },
-      drain(ws) {
-        if (ws.data.kimiWorker === undefined) onWsDrain(ws);
-      },
-    },
+    fetch: (req, bunServer) => handleProxyFetch(req, bunServer, app),
+    websocket: proxyWebSocket,
     hostname: args.host,
     port: args.port,
     development: process.env.NODE_ENV !== "production",
