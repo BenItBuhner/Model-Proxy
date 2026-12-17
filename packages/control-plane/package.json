@@ -10,10 +10,10 @@
     "deploy": "convex deploy"
   },
   "dependencies": {
-    "convex": "1.51.1"
+    "convex": "1.51.2"
   },
   "devDependencies": {
-    "@types/bun": "^1.1.14",
-    "typescript": "^5.6.3"
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
   }
 }
