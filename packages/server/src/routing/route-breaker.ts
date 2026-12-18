@@ -119,7 +119,11 @@ export function admitRoute(
  * (the probe ended in a failure that is not evidence of a hung route, or the
  * client went away). The next request becomes the probe.
  */
-export function releaseRouteProbe(provider: string, model: string, owner: string | undefined): void {
+export function releaseRouteProbe(
+  provider: string,
+  model: string,
+  owner: string | undefined,
+): void {
   const state = routes.get(keyOf(provider, model));
   if (state?.probe !== undefined && state.probe.owner === owner) state.probe = undefined;
 }

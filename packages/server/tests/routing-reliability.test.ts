@@ -21,11 +21,7 @@ import type {
 } from "../src/providers/base.ts";
 import { ProviderAPIError, ProviderTimeoutError } from "../src/providers/errors.ts";
 import { providerRegistry } from "../src/providers/registry.ts";
-import {
-  KeyCycleTracker,
-  markKeyFailed,
-  resetKeyState,
-} from "../src/providers/api-key-manager.ts";
+import { KeyCycleTracker, markKeyFailed, resetKeyState } from "../src/providers/api-key-manager.ts";
 import { FallbackRouter } from "../src/routing/fallback.ts";
 import {
   admitRoute,
@@ -103,7 +99,9 @@ class RrProvider implements BaseProvider {
       id: "x",
       object: "chat.completion",
       model: args.model,
-      choices: [{ index: 0, message: { role: "assistant", content: "fine" }, finish_reason: "stop" }],
+      choices: [
+        { index: 0, message: { role: "assistant", content: "fine" }, finish_reason: "stop" },
+      ],
     };
   }
 
@@ -149,12 +147,10 @@ const midStreamStall = () =>
   new ProviderTimeoutError("SSE stream stalled; no data for 120000ms", 120_000, {
     stallPhase: "mid_stream",
   });
-const delayed =
-  (ms: number, outcome: () => Outcome) =>
-  async (): Promise<Outcome> => {
-    await new Promise((r) => setTimeout(r, ms));
-    return outcome();
-  };
+const delayed = (ms: number, outcome: () => Outcome) => async (): Promise<Outcome> => {
+  await new Promise((r) => setTimeout(r, ms));
+  return outcome();
+};
 
 function model(
   name: string,
@@ -370,9 +366,7 @@ describe("route breaker state machine", () => {
       probe: true,
     });
     // An abandoned probe's lease expires.
-    expect(
-      admitRoute("p", "m", "req-4", { now: half + 3_000 + 121_000 }).admitted,
-    ).toBe(true);
+    expect(admitRoute("p", "m", "req-4", { now: half + 3_000 + 121_000 }).admitted).toBe(true);
   });
 
   test("probe success closes the breaker; probe timeout re-opens it", () => {
@@ -547,7 +541,12 @@ describe("retry budget (hard request deadline)", () => {
   });
 
   test("a capped retry that times out neither trips the breaker nor cools its key", async () => {
-    RrProvider.script = [overloaded(), firstTokenTimeout(), firstTokenTimeout(), firstTokenTimeout()];
+    RrProvider.script = [
+      overloaded(),
+      firstTokenTimeout(),
+      firstTokenTimeout(),
+      firstTokenTimeout(),
+    ];
     const { err } = await drain("rr-cap");
     expect(err).toBeInstanceOf(RoutingError);
     expect(RrProvider.calls[1]!.timeoutSeconds).toBeLessThanOrEqual(3);
@@ -560,9 +559,9 @@ describe("retry budget (hard request deadline)", () => {
     const err = await call("rr-budget");
     expect(err).toBeInstanceOf(RoutingError);
     expect(RrProvider.calls.length).toBe(1);
-    expect((err as RoutingError).errors.some((e) => e["error_type"] === "RetryBudgetExhausted")).toBe(
-      true,
-    );
+    expect(
+      (err as RoutingError).errors.some((e) => e["error_type"] === "RetryBudgetExhausted"),
+    ).toBe(true);
   });
 
   test("a full pass of 503s still retries while the budget allows", async () => {
@@ -682,7 +681,13 @@ describe("timeout key cooldown", () => {
 
 describe("request_id on routing logs", () => {
   test("attempt, failure, retry and final-failure lines carry the request id", async () => {
-    RrProvider.script = [overloaded(), overloaded(), overloaded(), firstTokenTimeout(), firstTokenTimeout()];
+    RrProvider.script = [
+      overloaded(),
+      overloaded(),
+      overloaded(),
+      firstTokenTimeout(),
+      firstTokenTimeout(),
+    ];
     const { lines } = await captureLogs(() =>
       runWithRequestContext("rid-routing-123", () => drain("rr-default")),
     );

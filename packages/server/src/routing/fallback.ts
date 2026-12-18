@@ -483,8 +483,7 @@ function overloadBudgetOf(routeConfig: RouteConfig | undefined): OverloadBudget 
 }
 
 type AttemptBudget =
-  | { ok: true; capSeconds: number | undefined }
-  | { ok: false; remainingMs: number };
+  { ok: true; capSeconds: number | undefined } | { ok: false; remainingMs: number };
 
 /**
  * Hard request deadline for retries. The first attempt on a route always gets
@@ -588,8 +587,7 @@ async function nextRouteIndexAfterPass(
   const expMs = Math.min(capMs, baseMs * 2 ** Math.min(20, st.passes - 1));
   const backoffMs = Math.round(expMs / 2 + random() * (expMs / 2));
   const recoveryMs = recoveryMsFor(routeConfig);
-  const waitForRecoveryMs =
-    recoveryMs > 0 ? recoveryMs + COOLDOWN_WAKE_MARGIN_MS : 0;
+  const waitForRecoveryMs = recoveryMs > 0 ? recoveryMs + COOLDOWN_WAKE_MARGIN_MS : 0;
   const delayMs = Math.max(backoffMs, waitForRecoveryMs);
   const elapsedMs = Date.now() - st.startMs;
   if (!Number.isFinite(delayMs) || elapsedMs + delayMs + budget.minAttemptMs > budget.budgetMs) {
@@ -1158,8 +1156,7 @@ export class FallbackRouter {
   ): boolean {
     const timeoutSeconds = routeConfig.timeout_seconds ?? modelConfig.timeout_seconds ?? 60;
     const admission = admitRoute(routeConfig.provider, routeConfig.model, breakerOwner, {
-      probeLeaseSeconds:
-        Math.max(timeoutSeconds, routeConfig.nonstream_timeout_seconds ?? 0) + 30,
+      probeLeaseSeconds: Math.max(timeoutSeconds, routeConfig.nonstream_timeout_seconds ?? 0) + 30,
     });
     if (admission.admitted) {
       if (admission.probe) {
@@ -1250,7 +1247,8 @@ export class FallbackRouter {
       attempt: attemptNumber,
       provider: routeConfig.provider,
       model: routeConfig.model,
-      error: "Retry budget exhausted (overload_retry.max_total_seconds); no further attempts started.",
+      error:
+        "Retry budget exhausted (overload_retry.max_total_seconds); no further attempts started.",
       error_type: "RetryBudgetExhausted",
       status_code: 503,
     });
@@ -2665,7 +2663,12 @@ export class FallbackRouter {
           throwIfAborted(signal);
           const attemptBudget = attemptBudgetFor(routeConfig, overloadState);
           if (!attemptBudget.ok) {
-            this.recordBudgetExhausted(routeConfig, attemptNumber, errors, attemptBudget.remainingMs);
+            this.recordBudgetExhausted(
+              routeConfig,
+              attemptNumber,
+              errors,
+              attemptBudget.remainingMs,
+            );
             continue outer;
           }
           const timeoutCapped = capRouteTimeouts(route, attemptBudget.capSeconds);
@@ -3004,7 +3007,12 @@ export class FallbackRouter {
           throwIfAborted(signal);
           const attemptBudget = attemptBudgetFor(routeConfig, overloadState);
           if (!attemptBudget.ok) {
-            this.recordBudgetExhausted(routeConfig, attemptNumber, errors, attemptBudget.remainingMs);
+            this.recordBudgetExhausted(
+              routeConfig,
+              attemptNumber,
+              errors,
+              attemptBudget.remainingMs,
+            );
             continue outer;
           }
           const timeoutCapped = capRouteTimeouts(route, attemptBudget.capSeconds);

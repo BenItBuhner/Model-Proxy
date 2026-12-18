@@ -27,12 +27,12 @@ and requests hung for 15–19 minutes before returning 503.
 
 ## `overload_retry` (per route)
 
-| field | default | meaning |
-| --- | --- | --- |
-| `max_total_seconds` | 300 | Hard retry deadline for this route. It is measured from the route's first attempt and includes the time spent in attempts. |
-| `max_timeout_retries` | **1** (new) | Extra passes allowed after first-token / no-response timeouts within one request. `0` means a timeout is never retried. 429 / 503 / 502 retries are not affected. |
-| `min_attempt_seconds` | `min(30, max_total_seconds / 10)` (new) | A retry attempt (next key, next pass, 429 retry) only starts if at least this much budget remains. |
-| `base_delay_seconds`, `max_delay_seconds`, `max_passes` | unchanged | Exponential backoff with jitter between passes. |
+| field                                                   | default                                 | meaning                                                                                                                                                           |
+| ------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_total_seconds`                                     | 300                                     | Hard retry deadline for this route. It is measured from the route's first attempt and includes the time spent in attempts.                                        |
+| `max_timeout_retries`                                   | **1** (new)                             | Extra passes allowed after first-token / no-response timeouts within one request. `0` means a timeout is never retried. 429 / 503 / 502 retries are not affected. |
+| `min_attempt_seconds`                                   | `min(30, max_total_seconds / 10)` (new) | A retry attempt (next key, next pass, 429 retry) only starts if at least this much budget remains.                                                                |
+| `base_delay_seconds`, `max_delay_seconds`, `max_passes` | unchanged                               | Exponential backoff with jitter between passes.                                                                                                                   |
 
 - The **first attempt** on a route always gets the full configured timeout
   (`timeout_seconds` / `nonstream_timeout_seconds`). This keeps slow but
