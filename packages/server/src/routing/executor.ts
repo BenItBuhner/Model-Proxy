@@ -32,11 +32,15 @@ import { createLogger } from "../observability/logger.ts";
 import type {
   AnthropicCallArgs,
   BaseProvider,
+  DecisionsCallArgs,
+  DecisionsRawResponse,
   OpenAICallArgs,
   ProviderCallContext,
   ResponsesCallArgs,
 } from "../providers/base.ts";
+import { DECISIONS_RAW_RESPONSE } from "../providers/base.ts";
 import {
+  DecisionsProtocolMismatchError,
   ProviderAPIError,
   ProviderTimeoutError,
   RouteExecutionError,
@@ -57,10 +61,13 @@ import type { ResolvedRoute } from "@model-proxy/contracts/schemas/routing.ts";
 
 const log = createLogger("routing.executor");
 
+/** Protocols the executor can dispatch, including the Decisions API passthrough. */
+export type ExecProtocol = "openai" | "anthropic" | "responses" | "decisions";
+
 export interface ExecuteArgs {
   route: ResolvedRoute;
   requestData: Record<string, unknown>;
-  targetProtocol: "openai" | "anthropic" | "responses";
+  targetProtocol: ExecProtocol;
   signal?: AbortSignal;
   validateResponse?: boolean;
 }
@@ -185,8 +192,8 @@ function anthropicArgsFor(
 
 function convertRequest(
   request: Record<string, unknown>,
-  from: "openai" | "anthropic" | "responses",
-  to: "openai" | "anthropic" | "responses",
+  from: ExecProtocol,
+  to: ExecProtocol,
 ): Record<string, unknown> {
   if (from === to) {
     return from === "responses" ? expandProxyCompactionsForNative(request) : request;
@@ -339,8 +346,8 @@ export function routeBodyDefaultsFor(
 
 function convertResponse(
   response: Record<string, unknown>,
-  from: "openai" | "anthropic" | "responses",
-  to: "openai" | "anthropic" | "responses",
+  from: ExecProtocol,
+  to: ExecProtocol,
   modelName: string,
   requestData?: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -525,7 +532,7 @@ function cachedTokensFromResponsesUsage(
 
 function normalizeConvertedResponse(
   response: Record<string, unknown>,
-  targetProtocol: "openai" | "anthropic" | "responses",
+  targetProtocol: ExecProtocol,
   modelName: string,
 ): Record<string, unknown> {
   if (targetProtocol === "anthropic") return response;
@@ -657,7 +664,7 @@ function stringifyArguments(value: unknown): string {
 
 function validateConvertedResponse(
   response: Record<string, unknown>,
-  targetProtocol: "openai" | "anthropic" | "responses",
+  targetProtocol: ExecProtocol,
   route: ResolvedRoute,
 ): void {
   if (targetProtocol === "anthropic") return;
@@ -794,7 +801,7 @@ function isAuthFailure(error: unknown): boolean {
 
 async function callProvider(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   signal: AbortSignal | undefined,
@@ -830,7 +837,7 @@ async function callProvider(
 
 async function callProviderWithContext(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   ctx: ProviderCallContext,
@@ -861,7 +868,7 @@ async function callProviderWithContext(
 
 async function* streamProvider(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   signal: AbortSignal | undefined,
@@ -906,7 +913,7 @@ async function* streamProvider(
 
 async function* streamProviderWithContext(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   ctx: ProviderCallContext,
@@ -948,6 +955,9 @@ export async function execute({
 
   try {
     const provider = providerRegistry.getProvider(route.provider);
+    if (targetProtocol === "decisions" || sourceProtocol === "decisions") {
+      return await executeDecisions(provider, route, requestData, targetProtocol, signal);
+    }
     const converted = applyRouteBodyExtensions(
       convertRequest(requestData, targetProtocol, sourceProtocol),
       route,
@@ -978,6 +988,15 @@ export async function* executeStream({
   signal,
 }: ExecuteArgs): AsyncGenerator<string, void, unknown> {
   const sourceProtocol = route.wireProtocol;
+  if (targetProtocol === "decisions" || route.wireProtocol === "decisions") {
+    throw new RouteExecutionError(
+      "Decisions models do not stream; call POST /v1/decisions without streaming",
+      {
+        statusCode: 400,
+      },
+    );
+  }
+
   log.debug("executing streaming route", {
     provider: route.provider,
     model: route.model,
@@ -1097,8 +1116,8 @@ export async function* executeStream({
 /** Responses client, translated route, and the request asks for a compaction. */
 function isEmulatedCompaction(
   requestData: Record<string, unknown>,
-  sourceProtocol: "openai" | "anthropic" | "responses",
-  targetProtocol: "openai" | "anthropic" | "responses",
+  sourceProtocol: ExecProtocol,
+  targetProtocol: ExecProtocol,
 ): boolean {
   return (
     targetProtocol === "responses" &&
@@ -1216,6 +1235,75 @@ async function* synthesizeAnthropicMessageStream(
   yield `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`;
   void id;
   void model;
+}
+
+/**
+ * Decisions passthrough: only a route configured with wire_protocol
+ * "decisions" can serve a decisions request, and a decisions route only serves
+ * decisions requests. The body is forwarded as sent with only the model
+ * rewritten; the raw upstream response rides back under DECISIONS_RAW_RESPONSE.
+ */
+async function executeDecisions(
+  provider: BaseProvider,
+  route: ResolvedRoute,
+  requestData: Record<string, unknown>,
+  targetProtocol: ExecProtocol,
+  signal: AbortSignal | undefined,
+): Promise<Record<string, unknown>> {
+  if (targetProtocol !== "decisions") {
+    throw new DecisionsProtocolMismatchError(
+      "Model '" +
+        route.sourceLogicalModel +
+        "' is a decisions model; call POST /v1/decisions instead",
+      400,
+      { provider: route.provider },
+    );
+  }
+  if (route.wireProtocol !== "decisions") {
+    throw new DecisionsProtocolMismatchError(
+      "Route " +
+        route.provider +
+        "/" +
+        route.model +
+        " is not a decisions route (wire_protocol '" +
+        route.wireProtocol +
+        "')",
+      400,
+      { provider: route.provider },
+    );
+  }
+  if (provider.callDecisions === undefined) {
+    throw new DecisionsProtocolMismatchError(
+      "Provider '" + provider.providerName + "' does not support the Decisions protocol",
+      400,
+      { provider: route.provider },
+    );
+  }
+  const baseContext = buildContext(route, signal);
+  if (route.nonstreamTimeoutSeconds !== undefined) {
+    baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
+  }
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
+  const args = { ...requestData, model: route.model } as DecisionsCallArgs;
+  try {
+    let raw: DecisionsRawResponse;
+    try {
+      raw = await provider.callDecisions(args, ctx);
+    } catch (error) {
+      const refreshed =
+        pool !== undefined && isAuthFailure(error)
+          ? await refreshedPoolContext(provider, ctx)
+          : undefined;
+      if (refreshed === undefined) throw error;
+      ({ ctx, pool } = refreshed);
+      raw = await provider.callDecisions(args, ctx);
+    }
+    poolSucceeded(pool, route);
+    return { [DECISIONS_RAW_RESPONSE]: raw };
+  } catch (error) {
+    poolFailed(pool, route, error);
+    throw error;
+  }
 }
 
 function wrapExecError(err: unknown, route: ResolvedRoute): RouteExecutionError {

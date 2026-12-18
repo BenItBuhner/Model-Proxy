@@ -29,7 +29,7 @@ export interface StartEntry {
   requestedModel: string;
   resolvedModel?: string;
   resolvedProvider?: string;
-  wireProtocol?: "openai" | "anthropic" | "audio" | "responses";
+  wireProtocol?: "openai" | "anthropic" | "audio" | "responses" | "decisions";
   userId?: string;
   apiKeyId?: string;
   principalRole?: string;

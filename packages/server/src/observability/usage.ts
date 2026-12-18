@@ -23,7 +23,7 @@ export function emptyUsageSnapshot(): UsageSnapshot {
 }
 
 export function normalizeUsageFromResponse(
-  protocol: "openai" | "anthropic" | "audio" | "responses" | undefined,
+  protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions" | undefined,
   response: unknown,
 ): UsageSnapshot {
   if (typeof response !== "object" || response === null) return emptyUsageSnapshot();
@@ -34,7 +34,7 @@ export function normalizeUsageFromResponse(
 }
 
 export function normalizeUsageObject(
-  protocol: "openai" | "anthropic" | "audio" | "responses" | undefined,
+  protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions" | undefined,
   usage: Record<string, unknown>,
 ): UsageSnapshot {
   const out = emptyUsageSnapshot();
@@ -53,7 +53,7 @@ export function normalizeUsageObject(
         ? undefined
         : inputTokens + (out.cacheReadTokens ?? 0) + (out.cacheCreationTokens ?? 0);
     out.completionTokens = numberField(usage, "output_tokens");
-  } else if (protocol === "responses") {
+  } else if (protocol === "responses" || protocol === "decisions") {
     out.promptTokens = numberField(usage, "input_tokens");
     out.completionTokens = numberField(usage, "output_tokens");
     out.totalTokens = numberField(usage, "total_tokens");

@@ -13,7 +13,7 @@ export interface RequestLogRecord {
   resolvedModel: string | undefined;
   apiKeyEnvVar: string | undefined;
   keyHint: string | undefined;
-  wireProtocol: "openai" | "anthropic" | "audio" | "responses" | undefined;
+  wireProtocol: "openai" | "anthropic" | "audio" | "responses" | "decisions" | undefined;
   userId: string | undefined;
   apiKeyId: string | undefined;
   principalRole: string | undefined;

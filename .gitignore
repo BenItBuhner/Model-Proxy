@@ -76,6 +76,7 @@ deploy/caddy/upstreams/active.caddy
 !config/models/.gitkeep
 !config/models/gemini-live-1.json
 !config/models/gemini-live-duplex-1.json
+!config/models/raven-1.json
 backups/
 demo-output/
 

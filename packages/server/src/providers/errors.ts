@@ -82,3 +82,36 @@ export class RouteExecutionError extends Error {
     }
   }
 }
+
+/** Upstream HTTP error with the exact response body and content type. */
+export class DecisionsUpstreamError extends ProviderAPIError {
+  readonly contentType: string | null;
+
+  constructor(
+    message: string,
+    status: number,
+    body: string,
+    contentType: string | null,
+    provider: string,
+    retryAfterSeconds?: number,
+  ) {
+    super(message, status, {
+      body,
+      provider,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    });
+    this.name = "DecisionsUpstreamError";
+    this.contentType = contentType;
+  }
+}
+
+/**
+ * A decisions request hit a non-decisions route, or a chat/messages request hit
+ * a decisions route. A client/config mismatch, not a key or route failure.
+ */
+export class DecisionsProtocolMismatchError extends ProviderAPIError {
+  constructor(message: string, status: number, options: { provider?: string } = {}) {
+    super(message, status, options);
+    this.name = "DecisionsProtocolMismatchError";
+  }
+}

@@ -19,7 +19,7 @@ export type RouteCapabilities = z.infer<typeof RouteCapabilitiesSchema>;
  */
 export const RouteConfigSchema = z
   .object({
-    wire_protocol: z.enum(["openai", "anthropic", "responses"]).optional(),
+    wire_protocol: z.enum(["openai", "anthropic", "responses", "decisions"]).optional(),
     route_id: z.string().min(1).optional(),
     access_tags: z.array(z.string().min(1)).optional(),
     provider: z.string().min(1),
@@ -127,7 +127,7 @@ export type ModelRoutingConfig = z.infer<typeof ModelRoutingConfigSchema>;
  */
 export interface ResolvedRoute {
   sourceLogicalModel: string;
-  wireProtocol: "openai" | "anthropic" | "responses";
+  wireProtocol: "openai" | "anthropic" | "responses" | "decisions";
   provider: string;
   model: string;
   baseUrl: string | undefined;
@@ -180,6 +180,12 @@ export class RoutingError extends Error {
   readonly logicalModel: string;
   readonly attemptedRoutes: Attempt[];
   readonly errors: Array<Record<string, unknown>>;
+  /**
+   * Decisions requests only: the raw upstream HTTP error (status + body) of the
+   * last route attempt that got an HTTP error response, so the decisions route
+   * can relay the provider's error body untouched.
+   */
+  upstreamHttpError?: { status: number; body: string; contentType?: string };
 
   constructor(
     logicalModel: string,

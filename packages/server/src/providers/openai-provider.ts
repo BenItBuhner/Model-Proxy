@@ -8,7 +8,10 @@ import {
   type OpenAICallArgs,
   type ProviderCallContext,
   type ResponsesCallArgs,
+  type DecisionsCallArgs,
+  type DecisionsRawResponse,
 } from "./base.ts";
+import { DecisionsUpstreamError } from "./errors.ts";
 import { ProviderAPIError, ProviderTimeoutError, type StreamStallPhase } from "./errors.ts";
 import { streamErrorStatus } from "./stream-error.ts";
 import {
@@ -188,6 +191,44 @@ export class OpenAIProvider extends AbstractProvider {
     throw new ProviderAPIError(`${this.providerName} exhausted retries`, 502, {
       provider: this.providerName,
     });
+  }
+
+  /**
+   * OpenRouter Decisions API transport for routes with wire_protocol "decisions".
+   * Forwards the client's body untouched except the model (rewritten to the
+   * route's upstream model) and returns the upstream status, body, and content
+   * type verbatim. HTTP errors are thrown so the fallback router can rotate
+   * keys and routes; the thrown error keeps the raw body for passthrough.
+   */
+  async callDecisions(
+    args: DecisionsCallArgs,
+    ctx: ProviderCallContext,
+  ): Promise<DecisionsRawResponse> {
+    const url = buildEndpointUrl(this.config, ctx.baseUrlOverride, "decisions");
+    const timeoutMs = Math.max(1, ctx.timeoutSeconds * 1000);
+    const payload: Record<string, unknown> = { ...args, model: args.model };
+    const response = await upstreamFetch(url, {
+      method: "POST",
+      headers: this.openAIRequestHeaders(ctx, "application/json"),
+      body: JSON.stringify(payload),
+      proxy: ctx.egressProxyUrl,
+      onResponse: ctx.onUpstreamResponse,
+      timeoutMs,
+      signal: ctx.signal,
+    });
+    const body = await readBodyWithDeadline(response, () => response.text(), timeoutMs);
+    const contentType = response.headers.get("content-type");
+    if (response.status >= 400) {
+      throw new DecisionsUpstreamError(
+        this.providerName + " Decisions API error " + response.status + ": " + body.slice(0, 500),
+        response.status,
+        body,
+        contentType,
+        this.providerName,
+        parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+      );
+    }
+    return { status: response.status, body, contentType };
   }
 
   /** Native Responses API transport for routes configured with responses wire format. */
