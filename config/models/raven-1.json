@@ -1,0 +1,30 @@
+{
+  "logical_name": "raven-1",
+  "timeout_seconds": 300,
+  "default_cooldown_seconds": 30,
+  "context_window": 5000000,
+  "model_routings": [
+    {
+      "wire_protocol": "decisions",
+      "provider": "openrouter",
+      "model": "langchain/raven-1",
+      "context_window": 5000000,
+      "timeout_seconds": 120,
+      "nonstream_timeout_seconds": 300,
+      "cooldown_seconds": 30,
+      "pricing": {
+        "user_cost": {
+          "input_per_1m": 0,
+          "output_per_1m": 0,
+          "cache_read_per_1m": 0,
+          "cache_creation_per_1m": 0
+        },
+        "pricing_source": {
+          "url": "https://openrouter.ai/langchain/raven-1",
+          "basis": "LangChain raven-1 trajectory model on OpenRouter Decisions API (POST /api/v1/decisions; langchain/raven-1 and langchain/raven-1:free both resolve to langchain/raven-1-20261208; 5M context). Free until 2027-01-01 00:00 UTC; list price $0.00075/request + $0.0025/M input tokens. Call via POST /v1/decisions (alias /v1/systemone), not chat completions."
+        }
+      }
+    }
+  ],
+  "fallback_model_routings": []
+}

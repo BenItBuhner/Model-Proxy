@@ -4,10 +4,17 @@ import { resolveRetryAfterSeconds } from "../providers/egress-proxy-manager.ts";
 import { parseRetryAfterFromErrorBody } from "../providers/upstream-fetch.ts";
 import { rateLimitCooldownSeconds } from "../providers/rate-limit-reset.ts";
 import {
+  DecisionsProtocolMismatchError,
+  DecisionsUpstreamError,
   ProviderAPIError,
   ProviderTimeoutError,
   RouteExecutionError,
 } from "../providers/errors.ts";
+
+function isDecisionsUpstreamError(err: unknown): boolean {
+  if (err instanceof DecisionsUpstreamError) return true;
+  return err instanceof RouteExecutionError && err.originalError instanceof DecisionsUpstreamError;
+}
 
 /**
  * Pure error-classification helpers for the routing core: map upstream
@@ -297,6 +304,26 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
   // Context overflow is a property of the request vs. this route, not of the
   // key: move to the next route without cooling anything down.
   if (isContextLengthError(err)) return { action: "fallback_no_cooldown" };
+  if (
+    err instanceof DecisionsProtocolMismatchError ||
+    (err instanceof RouteExecutionError &&
+      err.originalError instanceof DecisionsProtocolMismatchError)
+  ) {
+    return { action: "fallback_no_cooldown" };
+  }
+  // Decisions API validation errors (400/413/422) describe the caller's
+  // state/questions, not the key or route health: never cool keys down for them.
+  if (
+    isDecisionsUpstreamError(err) &&
+    status !== undefined &&
+    status >= 400 &&
+    status < 429 &&
+    status !== 401 &&
+    status !== 403 &&
+    status !== 404
+  ) {
+    return { action: "fallback_no_cooldown" };
+  }
   if (status === undefined) return { action: "model_key_failure" };
 
   const geminiQuota = classifyGeminiQuota429(providerName, err);

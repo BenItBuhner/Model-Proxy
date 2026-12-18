@@ -27,8 +27,10 @@ import {
   resolveRetryAfterSeconds,
 } from "../providers/egress-proxy-manager.ts";
 import {
+  DecisionsUpstreamError,
   ProviderAPIError,
   ProviderTimeoutError,
+  RouteExecutionError,
   type StreamStallPhase,
 } from "../providers/errors.ts";
 import { getProviderWireProtocol } from "../providers/provider-helpers.ts";
@@ -278,7 +280,7 @@ class AsyncQueue<T> {
 export interface CallWithFallbackArgs {
   logicalModel: string;
   requestData: Record<string, unknown>;
-  targetProtocol: "openai" | "anthropic" | "responses";
+  targetProtocol: "openai" | "anthropic" | "responses" | "decisions";
   maxKeyCycles?: number;
   signal?: AbortSignal;
   principal?: Principal;
@@ -507,7 +509,24 @@ async function nextRouteIndexAfterPass(
   return routeIndex;
 }
 
+function streamProtocolOf(
+  protocol: "openai" | "anthropic" | "responses" | "decisions",
+): "openai" | "anthropic" | "responses" {
+  return protocol === "decisions" ? "openai" : protocol;
+}
+
+function decisionsUpstreamErrorOf(err: unknown): DecisionsUpstreamError | undefined {
+  if (err instanceof DecisionsUpstreamError) return err;
+  if (err instanceof RouteExecutionError && err.originalError instanceof DecisionsUpstreamError) {
+    return err.originalError;
+  }
+  return undefined;
+}
+
 export class FallbackRouter {
+  /** Decisions requests: raw upstream HTTP error of the latest failed attempt. */
+  private lastDecisionsUpstreamError:
+    { status: number; body: string; contentType?: string } | undefined;
   private visited = new Set<string>();
   private modelConfigCache = new Map<string, ModelRoutingConfig>();
   private readonly random: () => number;
@@ -1255,7 +1274,7 @@ export class FallbackRouter {
   }: {
     candidate: HedgedResolvedCandidate;
     requestData: Record<string, unknown>;
-    targetProtocol: "openai" | "anthropic" | "responses";
+    targetProtocol: "openai" | "anthropic" | "responses" | "decisions";
     signal: AbortSignal | undefined;
     validateResponse: boolean | undefined;
     controller: AbortController;
@@ -1505,7 +1524,7 @@ export class FallbackRouter {
   }: {
     streamState: HedgedStreamState;
     requestData: Record<string, unknown>;
-    targetProtocol: "openai" | "anthropic" | "responses";
+    targetProtocol: "openai" | "anthropic" | "responses" | "decisions";
     signal: AbortSignal | undefined;
     shared: { winner: HedgedStreamState | undefined; settled: boolean };
     queue: AsyncQueue<HedgedStreamEvent>;
@@ -1578,7 +1597,7 @@ export class FallbackRouter {
           break;
         }
         if (
-          isMeaningfulStreamChunk(chunk, targetProtocol, minContentChars, {
+          isMeaningfulStreamChunk(chunk, streamProtocolOf(targetProtocol), minContentChars, {
             ignoreReasoning: ignoreReasoningForWinner,
           })
         ) {
@@ -1924,6 +1943,14 @@ export class FallbackRouter {
     streaming = false,
     stall: { outputSent: boolean; ttftMs?: number } = { outputSent: false },
   ): "continue_proxy" | "continue_key" | "continue_route" | "throw" {
+    const upstream = decisionsUpstreamErrorOf(err);
+    if (upstream !== undefined) {
+      this.lastDecisionsUpstreamError = {
+        status: upstream.status,
+        body: upstream.body ?? "",
+        ...(upstream.contentType !== null ? { contentType: upstream.contentType } : {}),
+      };
+    }
     const actionInfo = resolveErrorAction(route.provider, err);
     const action = actionInfo.action;
     const errStatus = extractStatusCode(err);
@@ -2388,7 +2415,7 @@ export class FallbackRouter {
               emit({
                 type: "autofix.applied",
                 at: nowIso(),
-                protocol: targetProtocol,
+                protocol: targetProtocol === "decisions" ? "openai" : targetProtocol,
                 provider: route.provider,
                 model: route.model,
               });
@@ -2464,7 +2491,11 @@ export class FallbackRouter {
 
     const message = this.formatRoutingErrorMessage(logicalModel, allAttempts, errors);
     log.error("all routes failed", { logicalModel, attempts: allAttempts.length });
-    throw new RoutingError(logicalModel, allAttempts, errors, message);
+    const routingError = new RoutingError(logicalModel, allAttempts, errors, message);
+    if (targetProtocol === "decisions" && this.lastDecisionsUpstreamError !== undefined) {
+      routingError.upstreamHttpError = this.lastDecisionsUpstreamError;
+    }
+    throw routingError;
   }
 
   async *streamWithFallback(args: CallWithFallbackArgs): AsyncGenerator<string, void, unknown> {
@@ -2673,7 +2704,7 @@ export class FallbackRouter {
               stream,
               route,
               requestData,
-              targetProtocol,
+              streamProtocolOf(targetProtocol),
               { allowEmptyPassthrough },
             )) {
               if (!rlYielded) {
@@ -2739,7 +2770,7 @@ export class FallbackRouter {
                   retryStream,
                   route,
                   fixed,
-                  targetProtocol,
+                  streamProtocolOf(targetProtocol),
                   { allowEmptyPassthrough },
                 )) {
                   if (!fixYielded) {

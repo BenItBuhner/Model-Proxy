@@ -111,6 +111,25 @@ export interface ResponsesCallArgs {
   [key: string]: unknown;
 }
 
+/** OpenRouter Decisions API request: forwarded as sent, only the model is rewritten. */
+export interface DecisionsCallArgs {
+  model: string;
+  [key: string]: unknown;
+}
+
+/** Raw upstream Decisions response, relayed to the client byte-for-byte. */
+export interface DecisionsRawResponse {
+  status: number;
+  body: string;
+  contentType: string | null;
+}
+
+/**
+ * Key holding a DecisionsRawResponse inside the record the executor returns,
+ * so the raw upstream JSON survives routing without being re-serialized.
+ */
+export const DECISIONS_RAW_RESPONSE = "__model_proxy_decisions_raw";
+
 export interface BaseProvider {
   readonly providerName: string;
   readonly config: ProviderConfig;
@@ -141,6 +160,8 @@ export interface BaseProvider {
     args: ResponsesCallArgs,
     ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown>;
+
+  callDecisions?(args: DecisionsCallArgs, ctx: ProviderCallContext): Promise<DecisionsRawResponse>;
 }
 
 export abstract class AbstractProvider implements BaseProvider {

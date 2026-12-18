@@ -11,6 +11,7 @@ import { createAudioRoutes } from "./routes/audio.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createGeminiLiveRoutes } from "./routes/gemini-live.ts";
 import { createOpenAIRoutes } from "./routes/openai.ts";
+import { createDecisionsRoutes } from "./routes/decisions.ts";
 import { createKimiWorkerRoutes } from "./routes/kimi-worker.ts";
 import { createPrismWorkerRoutes } from "./routes/prism-worker.ts";
 import { createStaticUIRoutes } from "./routes/static-ui.ts";
@@ -44,6 +45,7 @@ export function createApp(): Hono {
   app.route("/", createHealthRoutes());
   app.route("/", createGeminiLiveRoutes());
   app.route("/", createOpenAIRoutes());
+  app.route("/", createDecisionsRoutes());
   app.route("/", createAnthropicRoutes());
   app.route("/", createAudioRoutes());
   const legacy = legacyProvidersEnabled();

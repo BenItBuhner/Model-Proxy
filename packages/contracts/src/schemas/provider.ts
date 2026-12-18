@@ -50,6 +50,8 @@ export const EndpointsSchema = z
     streaming: z.string().min(1).optional(),
     responses: z.string().min(1).optional(),
     responses_streaming: z.string().min(1).optional(),
+    /** OpenRouter Decisions API path (System One decision models). Defaults to "/decisions". */
+    decisions: z.string().min(1).optional(),
     audio_transcriptions: z.string().min(1).optional(),
     audio_translations: z.string().min(1).optional(),
     audio_streaming: z.string().min(1).optional(),

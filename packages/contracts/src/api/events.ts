@@ -9,7 +9,7 @@ export type RequestEvent =
   | {
       type: "request.started";
       at: string;
-      protocol: "openai" | "anthropic" | "audio" | "responses";
+      protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions";
       endpoint: string;
       model: string;
       stream: boolean;
@@ -21,7 +21,7 @@ export type RequestEvent =
       attempt: number;
       provider: string;
       model: string;
-      wireProtocol: "openai" | "anthropic" | "audio" | "responses";
+      wireProtocol: "openai" | "anthropic" | "audio" | "responses" | "decisions";
       isFallback: boolean;
       keyHint: string;
       apiKeyEnvVar?: string;
