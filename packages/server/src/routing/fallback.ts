@@ -5,6 +5,7 @@ import {
   ROUTE_BREAKER_GONE_SECONDS,
   ROUTE_BREAKER_TIMEOUT_SECONDS,
   routeBreakerOpenReason,
+  routeBreakerRetryAfterSeconds,
   tripRouteBreaker,
 } from "./route-breaker.ts";
 import type {
@@ -116,6 +117,95 @@ function recordRouteProgress(route: ResolvedRoute, attemptNumber: number): void 
 }
 
 const log = createLogger("routing.fallback");
+
+/** Don't start a retry attempt with less than this much overload budget left. */
+const MIN_RETRY_REMAINING_MS = 1_000;
+
+function requestLogFields(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  const requestId = currentRequestId();
+  return requestId !== undefined ? { request_id: requestId, ...fields } : fields;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw new DOMException("The operation was aborted", "AbortError");
+  }
+}
+
+function routeAttemptKey(routeConfig: RouteConfig): string {
+  return `${routeConfig.provider}\u0000${routeConfig.model}`;
+}
+
+function overloadBudgetMs(routeConfig: RouteConfig | undefined): number | undefined {
+  const seconds = routeConfig?.overload_retry?.max_total_seconds;
+  if (seconds === undefined) return undefined;
+  return seconds * 1000;
+}
+
+function remainingOverloadBudgetMs(
+  routeConfig: RouteConfig | undefined,
+  startMs: number,
+): number | undefined {
+  const budgetMs = overloadBudgetMs(routeConfig);
+  if (budgetMs === undefined) return undefined;
+  return budgetMs - (Date.now() - startMs);
+}
+
+function maxTimeoutRetriesOf(routeConfig: RouteConfig | undefined): number {
+  return routeConfig?.overload_retry?.max_timeout_retries ?? 1;
+}
+
+function isRetryAttempt(routeConfig: RouteConfig, st: OverloadRetryState): boolean {
+  return st.passes > 0 || st.attemptedThisRequest.has(routeAttemptKey(routeConfig));
+}
+
+function deadlineExceededRecord(
+  routeConfig: RouteConfig,
+  attemptNumber: number,
+  remainingMs: number,
+): Record<string, unknown> {
+  return {
+    attempt: attemptNumber,
+    provider: routeConfig.provider,
+    model: routeConfig.model,
+    error: `Retry deadline reached with ${Math.max(0, Math.round(remainingMs))}ms remaining; not starting another upstream attempt.`,
+    error_type: "RetryDeadlineError",
+    status_code: 503,
+    retry_after_seconds: 1,
+  };
+}
+
+function prepareAttemptRoute(
+  route: ResolvedRoute,
+  routeConfig: RouteConfig,
+  st: OverloadRetryState,
+  signal: AbortSignal | undefined,
+  attemptNumber: number,
+): { route: ResolvedRoute } | { blocked: Record<string, unknown> } {
+  throwIfAborted(signal);
+  if (!isRetryAttempt(routeConfig, st)) return { route };
+  const remaining = remainingOverloadBudgetMs(routeConfig, st.startMs);
+  if (remaining === undefined) return { route };
+  if (remaining < MIN_RETRY_REMAINING_MS) {
+    return { blocked: deadlineExceededRecord(routeConfig, attemptNumber, remaining) };
+  }
+  return { route: capRouteTimeout(route, remaining) };
+}
+
+function capRouteTimeout(route: ResolvedRoute, remainingMs: number): ResolvedRoute {
+  const capSec = Math.max(1, Math.ceil(remainingMs / 1000));
+  const next: ResolvedRoute = {
+    ...route,
+    timeoutSeconds: Math.min(route.timeoutSeconds, capSec),
+  };
+  if (route.nonstreamTimeoutSeconds !== undefined) {
+    next.nonstreamTimeoutSeconds = Math.min(route.nonstreamTimeoutSeconds, capSec);
+  }
+  if (route.streamIdleTimeoutSeconds !== undefined) {
+    next.streamIdleTimeoutSeconds = Math.min(route.streamIdleTimeoutSeconds, capSec);
+  }
+  return next;
+}
 
 interface RouteTuple {
   routeConfig: RouteConfig;
@@ -350,23 +440,29 @@ async function waitForRateLimitRetry(
   const delayMs = retryAfter !== undefined ? Math.max(retryAfter * 1000, 250) : backoffMs;
   const elapsedMs = Date.now() - st.startMs;
   if (elapsedMs + delayMs > budgetMs) {
-    log.warn("429 retry budget exhausted", {
-      provider: routeConfig.provider,
-      model: routeConfig.model,
-      retries: st.retries,
-      elapsedMs,
-    });
+    log.warn(
+      "429 retry budget exhausted",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        retries: st.retries,
+        elapsedMs,
+      }),
+    );
     return false;
   }
   st.retries += 1;
-  log.warn("upstream 429; retrying with backoff", {
-    provider: routeConfig.provider,
-    model: routeConfig.model,
-    retry: st.retries,
-    maxRetries,
-    delayMs,
-    ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
-  });
+  log.warn(
+    "upstream 429; retrying with backoff",
+    requestLogFields({
+      provider: routeConfig.provider,
+      model: routeConfig.model,
+      retry: st.retries,
+      maxRetries,
+      delayMs,
+      ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
+    }),
+  );
   try {
     await sleep(delayMs, signal);
   } catch {
@@ -384,14 +480,16 @@ const TRANSIENT_ERROR_RECORDS = new WeakSet<object>();
 
 /**
  * Circuit-breaker skip decision, re-evaluated on every pass over the routes.
- * Skip a route whose circuit is open only when some OTHER eligible route has a
- * closed circuit (so traffic can move there). If this is the only eligible
- * route, or every eligible route is open, try it anyway: the overload-retry
- * backoff already spaces attempts, and skipping would fail the request early.
+ * An open circuit is skipped so traffic can fail over — including when this is
+ * the only eligible route, which then fails fast with 503 + Retry-After
+ * instead of hammering a hung upstream. The request that itself just timed
+ * out may half-open the same route for up to `max_timeout_retries` extra
+ * attempts; later requests still fail fast while the circuit stays open.
  */
 function circuitSkipReason(
   routeTuples: ReadonlyArray<{ routeConfig: RouteConfig }>,
   routeIndex: number,
+  retryState: OverloadRetryState,
 ): string | undefined {
   const current = routeTuples[routeIndex];
   if (current === undefined) return undefined;
@@ -402,7 +500,17 @@ function circuitSkipReason(
       i !== routeIndex &&
       routeBreakerOpenReason(t.routeConfig.provider, t.routeConfig.model) === undefined,
   );
-  return otherClosed ? reason : undefined;
+  if (otherClosed) return reason;
+  const key = routeAttemptKey(current.routeConfig);
+  const maxTimeoutRetries = maxTimeoutRetriesOf(current.routeConfig);
+  if (
+    retryState.attemptedThisRequest.has(key) &&
+    retryState.timeoutAttempts > 0 &&
+    retryState.timeoutAttempts <= maxTimeoutRetries
+  ) {
+    return undefined;
+  }
+  return reason;
 }
 
 function timeoutStallPhase(err: unknown): StreamStallPhase | undefined {
@@ -424,6 +532,9 @@ interface OverloadRetryState {
   routeIndex: number;
   passes: number;
   startMs: number;
+  timeoutAttempts: number;
+  attemptedThisRequest: Set<string>;
+  forceRetrySameRoute: boolean;
 }
 
 /** Errors thrown after streamed output reached the client: never retried. */
@@ -451,19 +562,43 @@ async function nextRouteIndexAfterPass(
   random: () => number = Math.random,
 ): Promise<number> {
   const cfg = routeConfig?.overload_retry;
+  if (st.forceRetrySameRoute) {
+    st.forceRetrySameRoute = false;
+    if (signal?.aborted === true) return routeIndex + 1;
+    const remaining = remainingOverloadBudgetMs(routeConfig, st.startMs);
+    if (remaining !== undefined && remaining < MIN_RETRY_REMAINING_MS) return routeIndex + 1;
+    return routeIndex;
+  }
   if (cfg === undefined || routeConfig === undefined) return routeIndex + 1;
   if (signal?.aborted === true) return routeIndex + 1;
   const pass = errors.slice(passErrorStart);
   if (pass.length === 0 || !pass.every((e) => TRANSIENT_ERROR_RECORDS.has(e)))
     return routeIndex + 1;
+  if (
+    st.timeoutAttempts > (cfg.max_timeout_retries ?? 1) &&
+    pass.some((e) => e["error_type"] === "ProviderTimeoutError" || e["timeout"] === true)
+  ) {
+    log.warn(
+      "overload retry: timeout retry cap reached",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        timeoutAttempts: st.timeoutAttempts,
+      }),
+    );
+    return routeIndex + 1;
+  }
   st.passes += 1;
   const maxPasses = cfg.max_passes ?? 100;
   if (st.passes >= maxPasses) {
-    log.warn("overload retry: max passes reached", {
-      provider: routeConfig.provider,
-      model: routeConfig.model,
-      passes: st.passes,
-    });
+    log.warn(
+      "overload retry: max passes reached",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        passes: st.passes,
+      }),
+    );
     return routeIndex + 1;
   }
   const baseMs = (cfg.base_delay_seconds ?? 2) * 1000;
@@ -472,26 +607,32 @@ async function nextRouteIndexAfterPass(
   const expMs = Math.min(capMs, baseMs * 2 ** Math.min(20, st.passes - 1));
   const delayMs = Math.round(expMs / 2 + random() * (expMs / 2));
   const elapsedMs = Date.now() - st.startMs;
-  if (elapsedMs + delayMs >= budgetMs) {
-    log.warn("overload retry budget exhausted", {
-      provider: routeConfig.provider,
-      model: routeConfig.model,
-      passes: st.passes,
-      elapsedMs,
-      budgetMs,
-    });
+  if (elapsedMs + delayMs >= budgetMs || budgetMs - elapsedMs < MIN_RETRY_REMAINING_MS) {
+    log.warn(
+      "overload retry budget exhausted",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        passes: st.passes,
+        elapsedMs,
+        budgetMs,
+      }),
+    );
     return routeIndex + 1;
   }
   const last = pass[pass.length - 1];
-  log.warn("transient upstream failure; retrying same route after backoff", {
-    provider: routeConfig.provider,
-    model: routeConfig.model,
-    pass: st.passes,
-    delayMs,
-    elapsedMs,
-    budgetMs,
-    lastStatus: last?.["status_code"],
-  });
+  log.warn(
+    "transient upstream failure; retrying same route after backoff",
+    requestLogFields({
+      provider: routeConfig.provider,
+      model: routeConfig.model,
+      pass: st.passes,
+      delayMs,
+      elapsedMs,
+      budgetMs,
+      lastStatus: last?.["status_code"],
+    }),
+  );
   emit({
     type: "route.retry_scheduled",
     at: nowIso(),
@@ -506,7 +647,64 @@ async function nextRouteIndexAfterPass(
   } catch {
     return routeIndex + 1;
   }
+  const remainingAfterSleep = remainingOverloadBudgetMs(routeConfig, st.startMs);
+  if (remainingAfterSleep !== undefined && remainingAfterSleep < MIN_RETRY_REMAINING_MS) {
+    log.warn(
+      "overload retry budget exhausted after backoff",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        remainingMs: remainingAfterSleep,
+        budgetMs,
+      }),
+    );
+    return routeIndex + 1;
+  }
   return routeIndex;
+}
+
+/**
+ * When every key/proxy is cooling down, wait for the soonest recovery instead
+ * of spinning empty skip passes. Returns true when the caller should retry the
+ * same route. Returns false when the wait would exceed the retry budget, the
+ * client aborted, or this route has no overload retry configured.
+ */
+async function waitForCooldownRecovery(
+  routeConfig: RouteConfig,
+  waitSeconds: number,
+  st: OverloadRetryState,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (routeConfig.overload_retry === undefined) return false;
+  if (signal?.aborted === true) return false;
+  const waitMs = Math.max(0, Math.ceil(waitSeconds * 1000));
+  const remaining = remainingOverloadBudgetMs(routeConfig, st.startMs);
+  if (remaining !== undefined && (remaining < MIN_RETRY_REMAINING_MS || waitMs >= remaining)) {
+    log.warn(
+      "cooldown wait exceeds overload retry budget",
+      requestLogFields({
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        waitMs,
+        remainingMs: remaining,
+      }),
+    );
+    return false;
+  }
+  log.info(
+    "waiting for key/proxy cooldown before retrying route",
+    requestLogFields({
+      provider: routeConfig.provider,
+      model: routeConfig.model,
+      waitMs,
+    }),
+  );
+  try {
+    if (waitMs > 0) await sleep(waitMs, signal);
+  } catch {
+    return false;
+  }
+  return signal === undefined || !signal.aborted;
 }
 
 function streamProtocolOf(
@@ -959,10 +1157,13 @@ export class FallbackRouter {
       routeConfig.auth_mode !== "public" &&
       tracker.allKeysInCooldown()
     ) {
-      log.info("skipping provider (all keys in cooldown)", {
-        provider: routeConfig.provider,
-        total: tracker.totalKeys,
-      });
+      log.info(
+        "skipping provider (all keys in cooldown)",
+        requestLogFields({
+          provider: routeConfig.provider,
+          total: tracker.totalKeys,
+        }),
+      );
       return `All ${tracker.totalKeys} API key(s) for provider '${routeConfig.provider}' are in cooldown (recent failure/rate-limit); retry after the cooldown elapses.`;
     }
     if (
@@ -970,10 +1171,13 @@ export class FallbackRouter {
       proxyTracker.totalProxies > 0 &&
       proxyTracker.allProxiesInCooldown()
     ) {
-      log.info("skipping provider (all egress proxies in cooldown)", {
-        provider: routeConfig.provider,
-        total: proxyTracker.totalProxies,
-      });
+      log.info(
+        "skipping provider (all egress proxies in cooldown)",
+        requestLogFields({
+          provider: routeConfig.provider,
+          total: proxyTracker.totalProxies,
+        }),
+      );
       return `All ${proxyTracker.totalProxies} egress proxies for provider '${routeConfig.provider}' are in cooldown; retry after the cooldown elapses.`;
     }
     return undefined;
@@ -1917,15 +2121,17 @@ export class FallbackRouter {
     }
     if (
       isProviderTimeout(err) &&
-      (streaming || route.nonstreamTimeoutSeconds !== undefined) &&
       // A stall in the middle of one long generation (output already reached the
       // client) says nothing about whether new requests can start.
       !(streaming && outputSent)
     ) {
+      const budget = streaming
+        ? route.timeoutSeconds
+        : (route.nonstreamTimeoutSeconds ?? route.timeoutSeconds);
       tripRouteBreaker(
         route.provider,
         route.model,
-        `no response within ${streaming ? route.timeoutSeconds : route.nonstreamTimeoutSeconds}s`,
+        `no response within ${budget}s`,
         ROUTE_BREAKER_TIMEOUT_SECONDS,
       );
     }
@@ -1966,17 +2172,19 @@ export class FallbackRouter {
     );
     if (isProviderTimeout(err)) {
       const phase = timeoutStallPhase(err) ?? (stall.outputSent ? "mid_stream" : "first_token");
-      log.warn("upstream stall timeout", {
-        stall_phase: phase,
-        output_sent: stall.outputSent,
-        request_id: currentRequestId(),
-        ttft_ms: stall.ttftMs !== undefined ? Math.round(stall.ttftMs) : null,
-        provider: route.provider,
-        model: route.model,
-        attempt: attemptNumber,
-        streaming,
-        circuit_opened: streaming && !stall.outputSent,
-      });
+      log.warn(
+        "upstream stall timeout",
+        requestLogFields({
+          stall_phase: phase,
+          output_sent: stall.outputSent,
+          ttft_ms: stall.ttftMs !== undefined ? Math.round(stall.ttftMs) : null,
+          provider: route.provider,
+          model: route.model,
+          attempt: attemptNumber,
+          streaming,
+          circuit_opened: !stall.outputSent,
+        }),
+      );
     }
     const errMessage = err instanceof Error ? err.message : String(err);
     const errType = err instanceof Error ? err.name : "Unknown";
@@ -1998,13 +2206,26 @@ export class FallbackRouter {
           : {}),
       ...(errCode !== undefined ? { error_code: errCode } : {}),
       ...(errStatus === 429 ? retryAfterField(err) : {}),
+      ...(isProviderTimeout(err) ? { timeout: true } : {}),
     };
     if (isTransientRouteError(err)) markTransient(errorInfo);
 
-    if (action === "fallback_no_cooldown") {
-      log.info("route failed (no cooldown)", {
-        msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
+    if (isProviderTimeout(err) && !(streaming && stall.outputSent)) {
+      // Keep the key bench short so THIS request can still spend its one
+      // timeout retry; later requests fail fast on the route circuit instead.
+      tracker.markFailed(resolved.apiKey, {
+        action: "model_key_failure",
+        cooldownSeconds: Math.min(Math.max(route.cooldownSeconds, 1), 5),
       });
+    }
+
+    if (action === "fallback_no_cooldown") {
+      log.info(
+        "route failed (no cooldown)",
+        requestLogFields({
+          msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
+        }),
+      );
       emit({
         type: "route.failed",
         at: nowIso(),
@@ -2067,9 +2288,12 @@ export class FallbackRouter {
     }
 
     if (isFallbackWorthy(err)) {
-      log.warn("route failed (will fallback)", {
-        msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
-      });
+      log.warn(
+        "route failed (will fallback)",
+        requestLogFields({
+          msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
+        }),
+      );
       emit({
         type: "route.failed",
         at: nowIso(),
@@ -2101,9 +2325,12 @@ export class FallbackRouter {
       return "continue_key";
     }
 
-    log.error("route failed (non-recoverable)", {
-      msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
-    });
+    log.error(
+      "route failed (non-recoverable)",
+      requestLogFields({
+        msg: formatErrorForLog(err, route.provider, route.model, resolved.apiKey),
+      }),
+    );
     emit({
       type: "route.failed",
       at: nowIso(),
@@ -2228,9 +2455,16 @@ export class FallbackRouter {
     const errors: Array<Record<string, unknown>> = [];
     let attemptNumber = 1;
 
-    // Circuit-breaker skips are decided per pass by circuitSkipReason(): a route
-    // with an open circuit is skipped only if another eligible route is closed.
-    const overloadState: OverloadRetryState = { routeIndex: -1, passes: 0, startMs: Date.now() };
+    // Circuit-breaker skips are decided per pass by circuitSkipReason(): an open
+    // circuit is skipped even for a single-route model (fail fast + Retry-After).
+    const overloadState: OverloadRetryState = {
+      routeIndex: -1,
+      passes: 0,
+      startMs: Date.now(),
+      timeoutAttempts: 0,
+      attemptedThisRequest: new Set(),
+      forceRetrySameRoute: false,
+    };
     let passErrorStart = 0;
     outer: for (
       let routeIndex = 0;
@@ -2246,6 +2480,7 @@ export class FallbackRouter {
       ),
         passErrorStart = errors.length
     ) {
+      throwIfAborted(signal);
       const { routeConfig, isFallback, sourceModel } = routeTuples[routeIndex]!;
       if (overloadState.routeIndex !== routeIndex) {
         overloadState.routeIndex = routeIndex;
@@ -2262,40 +2497,60 @@ export class FallbackRouter {
       const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, poolScope);
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
-      const breakerReason = circuitSkipReason(routeTuples, routeIndex);
+      const breakerReason = circuitSkipReason(routeTuples, routeIndex, overloadState);
       if (breakerReason !== undefined) {
-        log.info("skipping route (circuit open)", {
-          provider: routeConfig.provider,
-          model: routeConfig.model,
-        });
-        // Transient like the cooled-route skip below, so an open circuit never
-        // ends this route's overload retry.
-        errors.push(
-          markTransient({
-            attempt: attemptNumber,
+        log.info(
+          "skipping route (circuit open)",
+          requestLogFields({
             provider: routeConfig.provider,
             model: routeConfig.model,
-            error: breakerReason,
-            error_type: "RouteCircuitOpen",
-            status_code: 503,
           }),
         );
+        const retryAfter =
+          routeBreakerRetryAfterSeconds(routeConfig.provider, routeConfig.model) ?? 1;
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: breakerReason,
+          error_type: "RouteCircuitOpen",
+          status_code: 503,
+          retry_after_seconds: retryAfter,
+        });
         continue;
       }
       const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
       if (skipReason !== undefined) {
+        const cooldownSkip =
+          tracker.allKeysInCooldown() ||
+          (routeProxyTracker !== undefined &&
+            routeProxyTracker.totalProxies > 0 &&
+            routeProxyTracker.allProxiesInCooldown());
+        const waitSeconds = cooldownSkip
+          ? Math.max(
+              tracker.soonestCooldownSeconds(),
+              routeProxyTracker?.soonestCooldownSeconds() ?? 0,
+            )
+          : 0;
+        if (
+          cooldownSkip &&
+          (await waitForCooldownRecovery(routeConfig, waitSeconds, overloadState, signal))
+        ) {
+          overloadState.forceRetrySameRoute = true;
+          continue;
+        }
+        throwIfAborted(signal);
         // Record WHY the only/first route was skipped so a fully-cooled route
         // surfaces an actionable client error instead of "0 routes / 0 errors".
-        errors.push(
-          markTransient({
-            attempt: attemptNumber,
-            provider: routeConfig.provider,
-            model: routeConfig.model,
-            error: skipReason,
-            error_type: "RouteEligibilityError",
-            status_code: 503,
-          }),
-        );
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: skipReason,
+          error_type: "RouteEligibilityError",
+          status_code: 503,
+          ...(waitSeconds > 0 ? { retry_after_seconds: waitSeconds } : {}),
+        });
         continue;
       }
 
@@ -2341,20 +2596,37 @@ export class FallbackRouter {
             },
           );
 
-          const attempt: Attempt = {
+          const prepared = prepareAttemptRoute(
             route,
+            routeConfig,
+            overloadState,
+            signal,
+            attemptNumber,
+          );
+          if ("blocked" in prepared) {
+            errors.push(prepared.blocked);
+            continue outer;
+          }
+          const attemptRoute = prepared.route;
+          overloadState.attemptedThisRequest.add(routeAttemptKey(routeConfig));
+
+          const attempt: Attempt = {
+            route: attemptRoute,
             attemptNumber,
             isFallbackRoute: isFallback,
           };
           allAttempts.push(attempt);
 
-          log.info("attempting route", {
-            attempt: attemptNumber,
-            provider: route.provider,
-            model: route.model,
-            isFallback,
-            ...(proxyEntry !== undefined ? { egressProxy: proxyEntry.envVar } : {}),
-          });
+          log.info(
+            "attempting route",
+            requestLogFields({
+              attempt: attemptNumber,
+              provider: attemptRoute.provider,
+              model: attemptRoute.model,
+              isFallback,
+              ...(proxyEntry !== undefined ? { egressProxy: proxyEntry.envVar } : {}),
+            }),
+          );
           emit({
             type: "route.attempted",
             at: nowIso(),
@@ -2377,18 +2649,21 @@ export class FallbackRouter {
           const routeStartMs = performance.now();
           try {
             const result = await execute({
-              route,
+              route: attemptRoute,
               requestData,
               targetProtocol,
               ...(validateResponse !== undefined ? { validateResponse } : {}),
               ...(signal !== undefined ? { signal } : {}),
             });
-            closeRouteBreaker(route.provider, route.model);
-            this.notifyRouteSelected(args, route, routeConfig, isFallback);
-            log.info("route succeeded", {
-              provider: route.provider,
-              model: route.model,
-            });
+            closeRouteBreaker(attemptRoute.provider, attemptRoute.model);
+            this.notifyRouteSelected(args, attemptRoute, routeConfig, isFallback);
+            log.info(
+              "route succeeded",
+              requestLogFields({
+                provider: attemptRoute.provider,
+                model: attemptRoute.model,
+              }),
+            );
             emit({
               type: "route.succeeded",
               at: nowIso(),
@@ -2405,13 +2680,17 @@ export class FallbackRouter {
               continue proxyLoop;
             }
             if (signal?.aborted === true) throw err;
-            const actionInfo = resolveErrorAction(route.provider, err);
+            if (isProviderTimeout(err)) overloadState.timeoutAttempts += 1;
+            const actionInfo = resolveErrorAction(attemptRoute.provider, err);
             if (actionInfo.action === "auto_fix_tool_responses") {
               if (targetProtocol === "responses") throw err;
-              log.info("attempting auto-fix for missing tool responses", {
-                provider: route.provider,
-                model: route.model,
-              });
+              log.info(
+                "attempting auto-fix for missing tool responses",
+                requestLogFields({
+                  provider: attemptRoute.provider,
+                  model: attemptRoute.model,
+                }),
+              );
               emit({
                 type: "autofix.applied",
                 at: nowIso(),
@@ -2426,7 +2705,7 @@ export class FallbackRouter {
               const fixStartMs = performance.now();
               try {
                 const result = await execute({
-                  route,
+                  route: attemptRoute,
                   requestData: fixed,
                   targetProtocol,
                   ...(validateResponse !== undefined ? { validateResponse } : {}),
@@ -2436,17 +2715,18 @@ export class FallbackRouter {
                   type: "route.succeeded",
                   at: nowIso(),
                   attempt: attemptNumber,
-                  provider: route.provider,
-                  model: route.model,
+                  provider: attemptRoute.provider,
+                  model: attemptRoute.model,
                   latencyMs: Math.round(performance.now() - fixStartMs),
                 });
-                this.notifyRouteSelected(args, route, routeConfig, isFallback);
+                this.notifyRouteSelected(args, attemptRoute, routeConfig, isFallback);
                 return result;
               } catch (retryErr) {
                 if (signal?.aborted) throw retryErr;
+                if (isProviderTimeout(retryErr)) overloadState.timeoutAttempts += 1;
                 const disposition = this.handleAttemptError(
                   retryErr,
-                  route,
+                  attemptRoute,
                   resolved,
                   tracker,
                   proxyTracker,
@@ -2464,7 +2744,7 @@ export class FallbackRouter {
 
             const disposition = this.handleAttemptError(
               err,
-              route,
+              attemptRoute,
               resolved,
               tracker,
               proxyTracker,
@@ -2489,8 +2769,12 @@ export class FallbackRouter {
       }
     }
 
+    throwIfAborted(signal);
     const message = this.formatRoutingErrorMessage(logicalModel, allAttempts, errors);
-    log.error("all routes failed", { logicalModel, attempts: allAttempts.length });
+    log.error(
+      "all routes failed",
+      requestLogFields({ logicalModel, attempts: allAttempts.length }),
+    );
     const routingError = new RoutingError(logicalModel, allAttempts, errors, message);
     if (targetProtocol === "decisions" && this.lastDecisionsUpstreamError !== undefined) {
       routingError.upstreamHttpError = this.lastDecisionsUpstreamError;
@@ -2544,9 +2828,16 @@ export class FallbackRouter {
     let attemptNumber = 1;
     const allowEmptyPassthrough = routeTuples.length === 1;
 
-    // Circuit-breaker skips are decided per pass by circuitSkipReason(): a route
-    // with an open circuit is skipped only if another eligible route is closed.
-    const overloadState: OverloadRetryState = { routeIndex: -1, passes: 0, startMs: Date.now() };
+    // Circuit-breaker skips are decided per pass by circuitSkipReason(): an open
+    // circuit is skipped even for a single-route model (fail fast + Retry-After).
+    const overloadState: OverloadRetryState = {
+      routeIndex: -1,
+      passes: 0,
+      startMs: Date.now(),
+      timeoutAttempts: 0,
+      attemptedThisRequest: new Set(),
+      forceRetrySameRoute: false,
+    };
     let passErrorStart = 0;
     outer: for (
       let routeIndex = 0;
@@ -2562,6 +2853,7 @@ export class FallbackRouter {
       ),
         passErrorStart = errors.length
     ) {
+      throwIfAborted(signal);
       const { routeConfig, isFallback, sourceModel } = routeTuples[routeIndex]!;
       if (overloadState.routeIndex !== routeIndex) {
         overloadState.routeIndex = routeIndex;
@@ -2578,40 +2870,60 @@ export class FallbackRouter {
       const tracker = this.createTrackerForRoute(routeConfig, modelConfig, maxKeyCycles, poolScope);
       const routeProxyTracker = this.createProxyTrackerForRoute(routeConfig, undefined);
 
-      const breakerReason = circuitSkipReason(routeTuples, routeIndex);
+      const breakerReason = circuitSkipReason(routeTuples, routeIndex, overloadState);
       if (breakerReason !== undefined) {
-        log.info("skipping route (circuit open)", {
-          provider: routeConfig.provider,
-          model: routeConfig.model,
-        });
-        // Transient like the cooled-route skip below, so an open circuit never
-        // ends this route's overload retry.
-        errors.push(
-          markTransient({
-            attempt: attemptNumber,
+        log.info(
+          "skipping route (circuit open)",
+          requestLogFields({
             provider: routeConfig.provider,
             model: routeConfig.model,
-            error: breakerReason,
-            error_type: "RouteCircuitOpen",
-            status_code: 503,
           }),
         );
+        const retryAfter =
+          routeBreakerRetryAfterSeconds(routeConfig.provider, routeConfig.model) ?? 1;
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: breakerReason,
+          error_type: "RouteCircuitOpen",
+          status_code: 503,
+          retry_after_seconds: retryAfter,
+        });
         continue;
       }
       const skipReason = this.routeSkipReason(routeConfig, tracker, routeProxyTracker);
       if (skipReason !== undefined) {
+        const cooldownSkip =
+          tracker.allKeysInCooldown() ||
+          (routeProxyTracker !== undefined &&
+            routeProxyTracker.totalProxies > 0 &&
+            routeProxyTracker.allProxiesInCooldown());
+        const waitSeconds = cooldownSkip
+          ? Math.max(
+              tracker.soonestCooldownSeconds(),
+              routeProxyTracker?.soonestCooldownSeconds() ?? 0,
+            )
+          : 0;
+        if (
+          cooldownSkip &&
+          (await waitForCooldownRecovery(routeConfig, waitSeconds, overloadState, signal))
+        ) {
+          overloadState.forceRetrySameRoute = true;
+          continue;
+        }
+        throwIfAborted(signal);
         // Record WHY the only/first route was skipped so a fully-cooled route
         // surfaces an actionable client error instead of "0 routes / 0 errors".
-        errors.push(
-          markTransient({
-            attempt: attemptNumber,
-            provider: routeConfig.provider,
-            model: routeConfig.model,
-            error: skipReason,
-            error_type: "RouteEligibilityError",
-            status_code: 503,
-          }),
-        );
+        errors.push({
+          attempt: attemptNumber,
+          provider: routeConfig.provider,
+          model: routeConfig.model,
+          error: skipReason,
+          error_type: "RouteEligibilityError",
+          status_code: 503,
+          ...(waitSeconds > 0 ? { retry_after_seconds: waitSeconds } : {}),
+        });
         continue;
       }
 
@@ -2657,20 +2969,37 @@ export class FallbackRouter {
             },
           );
 
-          const attempt: Attempt = {
+          const prepared = prepareAttemptRoute(
             route,
+            routeConfig,
+            overloadState,
+            signal,
+            attemptNumber,
+          );
+          if ("blocked" in prepared) {
+            errors.push(prepared.blocked);
+            continue outer;
+          }
+          const attemptRoute = prepared.route;
+          overloadState.attemptedThisRequest.add(routeAttemptKey(routeConfig));
+
+          const attempt: Attempt = {
+            route: attemptRoute,
             attemptNumber,
             isFallbackRoute: isFallback,
           };
           allAttempts.push(attempt);
 
-          log.info("attempting streaming route", {
-            attempt: attemptNumber,
-            provider: route.provider,
-            model: route.model,
-            isFallback,
-            ...(proxyEntry !== undefined ? { egressProxy: proxyEntry.envVar } : {}),
-          });
+          log.info(
+            "attempting streaming route",
+            requestLogFields({
+              attempt: attemptNumber,
+              provider: attemptRoute.provider,
+              model: attemptRoute.model,
+              isFallback,
+              ...(proxyEntry !== undefined ? { egressProxy: proxyEntry.envVar } : {}),
+            }),
+          );
           emit({
             type: "route.attempted",
             at: nowIso(),
@@ -2695,22 +3024,22 @@ export class FallbackRouter {
           let ttftMs: number | undefined;
           try {
             const stream = executeStream({
-              route,
+              route: attemptRoute,
               requestData,
               targetProtocol,
               ...(signal !== undefined ? { signal } : {}),
             });
             for await (const chunk of requireMeaningfulStream(
               stream,
-              route,
+              attemptRoute,
               requestData,
               streamProtocolOf(targetProtocol),
               { allowEmptyPassthrough },
             )) {
               if (!rlYielded) {
                 ttftMs = performance.now() - streamStartMs;
-                closeRouteBreaker(route.provider, route.model);
-                this.notifyRouteSelected(args, route, routeConfig, isFallback);
+                closeRouteBreaker(attemptRoute.provider, attemptRoute.model);
+                this.notifyRouteSelected(args, attemptRoute, routeConfig, isFallback);
               }
               rlYielded = true;
               yield chunk;
@@ -2732,7 +3061,7 @@ export class FallbackRouter {
               if (signal?.aborted !== true) {
                 this.handleAttemptError(
                   err,
-                  route,
+                  attemptRoute,
                   resolved,
                   tracker,
                   proxyTracker,
@@ -2751,7 +3080,8 @@ export class FallbackRouter {
               continue proxyLoop;
             }
             if (signal?.aborted === true) throw err;
-            const actionInfo = resolveErrorAction(route.provider, err);
+            if (isProviderTimeout(err)) overloadState.timeoutAttempts += 1;
+            const actionInfo = resolveErrorAction(attemptRoute.provider, err);
             if (actionInfo.action === "auto_fix_tool_responses") {
               if (targetProtocol === "responses") throw err;
               const fixed =
@@ -2761,21 +3091,21 @@ export class FallbackRouter {
               let fixYielded = false;
               try {
                 const retryStream = executeStream({
-                  route,
+                  route: attemptRoute,
                   requestData: fixed,
                   targetProtocol,
                   ...(signal !== undefined ? { signal } : {}),
                 });
                 for await (const chunk of requireMeaningfulStream(
                   retryStream,
-                  route,
+                  attemptRoute,
                   fixed,
                   streamProtocolOf(targetProtocol),
                   { allowEmptyPassthrough },
                 )) {
                   if (!fixYielded) {
                     fixYielded = true;
-                    this.notifyRouteSelected(args, route, routeConfig, isFallback);
+                    this.notifyRouteSelected(args, attemptRoute, routeConfig, isFallback);
                   }
                   yield chunk;
                 }
@@ -2783,16 +3113,17 @@ export class FallbackRouter {
                   type: "route.succeeded",
                   at: nowIso(),
                   attempt: attemptNumber,
-                  provider: route.provider,
-                  model: route.model,
+                  provider: attemptRoute.provider,
+                  model: attemptRoute.model,
                   latencyMs: Math.round(performance.now() - streamStartMs),
                 });
                 return;
               } catch (retryErr) {
                 if (signal?.aborted) throw retryErr;
+                if (isProviderTimeout(retryErr)) overloadState.timeoutAttempts += 1;
                 const disposition = this.handleAttemptError(
                   retryErr,
-                  route,
+                  attemptRoute,
                   resolved,
                   tracker,
                   proxyTracker,
@@ -2813,7 +3144,7 @@ export class FallbackRouter {
 
             const disposition = this.handleAttemptError(
               err,
-              route,
+              attemptRoute,
               resolved,
               tracker,
               proxyTracker,
@@ -2839,6 +3170,7 @@ export class FallbackRouter {
       }
     }
 
+    throwIfAborted(signal);
     throw new RoutingError(
       logicalModel,
       allAttempts,

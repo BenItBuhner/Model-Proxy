@@ -234,7 +234,11 @@ function resolveRoutingErrorResponse(
   const dominant = err.dominantError();
   if (dominant !== undefined) {
     const retryAfterSeconds =
-      dominant.status === 429 ? (dominant.retryAfterSeconds ?? 30) : undefined;
+      dominant.status === 429
+        ? (dominant.retryAfterSeconds ?? 30)
+        : dominant.status === 503
+          ? dominant.retryAfterSeconds
+          : undefined;
     return {
       status: dominant.status as ContentfulStatusCode,
       type: STATUS_TYPE_MAP[dominant.status] ?? "api_error",

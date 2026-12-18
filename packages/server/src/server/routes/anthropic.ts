@@ -373,8 +373,11 @@ export function createAnthropicRoutes(): Hono {
       } catch (err) {
         const totalMs = Math.round(performance.now() - startedAt);
         if (err instanceof RoutingError) {
+          const dominant = err.dominantError();
           const message = `All routes failed for model '${request.model}': ${err.summary()}`;
           const status = routingErrorStatus(err);
+          const retryAfterSeconds =
+            dominant?.retryAfterSeconds ?? (status === 429 ? 30 : undefined);
           recordRequestFinish({
             requestId,
             responseStatus: status,
@@ -391,7 +394,11 @@ export function createAnthropicRoutes(): Hono {
             errorType: err.name,
             errorMessage: message,
           });
-          return c.json(formatAnthropicError(status, message), status);
+          return c.json(
+            formatAnthropicError(status, message),
+            status,
+            retryAfterSeconds !== undefined ? { "Retry-After": String(retryAfterSeconds) } : {},
+          );
         }
         if (err instanceof RouteExecutionError) {
           const status = (err.statusCode ?? 502) as ContentfulStatusCode;

@@ -34,12 +34,7 @@ function keyOf(provider: string, model: string): string {
   return `${provider}\u0000${model}`;
 }
 
-/** Returns a human-readable reason when the route is open (skip it), else undefined. */
-export function routeBreakerOpenReason(
-  provider: string,
-  model: string,
-  now: number = Date.now(),
-): string | undefined {
+function openState(provider: string, model: string, now: number): OpenState | undefined {
   const key = keyOf(provider, model);
   const state = openRoutes.get(key);
   if (state === undefined) return undefined;
@@ -47,6 +42,28 @@ export function routeBreakerOpenReason(
     openRoutes.delete(key);
     return undefined;
   }
+  return state;
+}
+
+/** Seconds until the open circuit expires, or undefined when the route is closed. */
+export function routeBreakerRetryAfterSeconds(
+  provider: string,
+  model: string,
+  now: number = Date.now(),
+): number | undefined {
+  const state = openState(provider, model, now);
+  if (state === undefined) return undefined;
+  return Math.max(1, Math.ceil((state.until - now) / 1000));
+}
+
+/** Returns a human-readable reason when the route is open (skip it), else undefined. */
+export function routeBreakerOpenReason(
+  provider: string,
+  model: string,
+  now: number = Date.now(),
+): string | undefined {
+  const state = openState(provider, model, now);
+  if (state === undefined) return undefined;
   const left = Math.ceil((state.until - now) / 1000);
   return `Route ${provider}/${model} temporarily skipped (circuit open ${left}s more): ${state.reason}`;
 }

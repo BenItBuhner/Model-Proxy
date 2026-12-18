@@ -81,6 +81,12 @@ export const RouteConfigSchema = z
         base_delay_seconds: z.number().positive().default(2),
         max_delay_seconds: z.number().positive().default(15),
         max_passes: z.number().int().min(1).max(500).default(100),
+        /**
+         * Extra first-token / header timeout attempts on THIS request after the
+         * first timeout. Default 1: a single fluke stall can recover, but a hung
+         * upstream cannot burn N × timeout_seconds. 503/429 retries are unchanged.
+         */
+        max_timeout_retries: z.number().int().min(0).max(5).default(1),
       })
       .strict()
       .optional(),
@@ -248,11 +254,13 @@ export class RoutingError extends Error {
     const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
     const type =
       typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
-    // Every route was throttled: hint the longest retry-after any route asked for.
+    // Hint the longest retry-after any route asked for (429 throttle or 503
+    // circuit-open / cooldown fail-fast).
     const ras = withStatus
       .map((e) => e["retry_after_seconds"])
       .filter((v): v is number => typeof v === "number" && v > 0);
-    const retryAfterSeconds = status === 429 && ras.length > 0 ? Math.max(...ras) : undefined;
+    const retryAfterSeconds =
+      (status === 429 || status === 503) && ras.length > 0 ? Math.max(...ras) : undefined;
     return {
       message,
       status,

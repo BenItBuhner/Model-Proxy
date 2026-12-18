@@ -203,6 +203,21 @@ export class ProxyCycleTracker {
     return true;
   }
 
+  /** Seconds until the soonest proxy leaves cooldown. 0 when one is usable now. */
+  soonestCooldownSeconds(now: number = Date.now()): number {
+    if (this.allProxies.length === 0) return 0;
+    const state = getState(this.provider);
+    let soonestMs = Number.POSITIVE_INFINITY;
+    for (const proxy of this.allProxies) {
+      const entry = state.failedProxies.get(proxy.url);
+      if (entry === undefined || !isProxyInCooldown(entry, now)) return 0;
+      const left = Math.max(0, entry.cooldownSeconds * 1000 - (now - entry.failedAtMs));
+      if (left < soonestMs) soonestMs = left;
+    }
+    if (!Number.isFinite(soonestMs) || soonestMs <= 0) return 0;
+    return Math.max(1, Math.ceil(soonestMs / 1000));
+  }
+
   markFailed(proxyUrl: string, options: { cooldownSeconds?: number } = {}): void {
     const duration =
       options.cooldownSeconds !== undefined

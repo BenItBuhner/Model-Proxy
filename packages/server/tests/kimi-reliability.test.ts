@@ -223,6 +223,7 @@ afterAll(() => {
 
 beforeEach(() => {
   resetKeyState("ovfake");
+  resetRouteBreakers();
   OvProvider.calls = [];
   OvProvider.byModel = new Map();
   OvProvider.streams = [];
@@ -341,7 +342,7 @@ describe("overload_retry (same route, backoff, key rotation, no fallback)", () =
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RoutingError);
     expect(Date.now() - t0).toBeLessThan(3000);
-    expect(OvProvider.calls.length).toBeGreaterThan(3);
+    expect(OvProvider.calls.length).toBeGreaterThanOrEqual(3);
     expect((err as RoutingError).dominantError()?.status).toBe(503);
     expect((err as RoutingError).message.split("\n").length).toBeLessThan(20);
   });
@@ -559,7 +560,7 @@ describe("circuit breaker vs retries (2026-12-03 follow-up)", () => {
     expect(routeBreakerOpenReason("ovfake", "ov-plain")).toBeUndefined();
   });
 
-  test("single-route stream keeps retrying after its own first-token timeout opened the circuit", async () => {
+  test("single-route stream may half-open once after its own first-token timeout", async () => {
     OvProvider.streams = [
       firstTokenTimeout(),
       overloaded(),
@@ -576,29 +577,42 @@ describe("circuit breaker vs retries (2026-12-03 follow-up)", () => {
     expect(OvProvider.calls.length).toBe(3);
   });
 
-  test("single-route stream keeps retrying when another request opened the circuit", async () => {
+  test("single-route stream fails fast when another request opened the circuit", async () => {
     tripRouteBreaker("ovfake", "ov-circuit", "no response within 300s", 180);
     OvProvider.streams = [overloaded(), [chunk("ok", "stop"), "data: [DONE]\n\n"]];
-    const out: string[] = [];
-    for await (const c of router().streamWithFallback({
-      logicalModel: "ov-circuit",
-      requestData: { ...req, stream: true },
-      targetProtocol: "openai",
-    }))
-      out.push(c);
-    expect(out.join("")).toContain("ok");
-    expect(OvProvider.calls.length).toBe(2);
+    const err = await (async () => {
+      try {
+        for await (const _ of router().streamWithFallback({
+          logicalModel: "ov-circuit",
+          requestData: { ...req, stream: true },
+          targetProtocol: "openai",
+        })) {
+          /* drain */
+        }
+        return undefined;
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(err).toBeInstanceOf(RoutingError);
+    expect(OvProvider.calls.length).toBe(0);
+    expect((err as RoutingError).dominantError()?.status).toBe(503);
+    expect((err as RoutingError).dominantError()?.retryAfterSeconds).toBeGreaterThan(0);
   });
 
-  test("single-route non-stream keeps retrying when the circuit is open", async () => {
+  test("single-route non-stream fails fast when the circuit is open", async () => {
     tripRouteBreaker("ovfake", "ov-circuit", "no response within 300s", 180);
     OvProvider.byModel.set("ov-circuit", [overloaded(), ok("fine")]);
-    const res = await router().callWithFallback({
-      logicalModel: "ov-circuit",
-      requestData: { ...req },
-      targetProtocol: "openai",
-    });
-    expect(JSON.stringify(res)).toContain("fine");
+    const err = await router()
+      .callWithFallback({
+        logicalModel: "ov-circuit",
+        requestData: { ...req },
+        targetProtocol: "openai",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RoutingError);
+    expect(OvProvider.calls.length).toBe(0);
+    expect((err as RoutingError).dominantError()?.retryAfterSeconds).toBeGreaterThan(0);
   });
 
   test("multi-route: an open circuit is skipped when another eligible route is closed", async () => {

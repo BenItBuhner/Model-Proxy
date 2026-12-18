@@ -130,6 +130,12 @@ function isKeyInCooldown(entry: FailEntry | undefined, nowMs: number): boolean {
   return elapsed < entry.cooldownSeconds * 1000;
 }
 
+function cooldownRemainingMs(entry: FailEntry | undefined, nowMs: number): number {
+  if (entry === undefined) return 0;
+  if (KEY_COOLDOWN_SECONDS <= 0) return 0;
+  return Math.max(0, entry.cooldownSeconds * 1000 - (nowMs - entry.failedAtMs));
+}
+
 export type ErrorAction =
   | "model_key_failure"
   | "global_key_failure"
@@ -262,6 +268,33 @@ export class KeyCycleTracker {
       return false;
     }
     return true;
+  }
+
+  /**
+   * Seconds until the soonest key (or provider-wide bench) becomes usable.
+   * 0 when at least one key can be tried now.
+   */
+  soonestCooldownSeconds(now: number = Date.now()): number {
+    if (this.allKeys.length === 0) return 0;
+    const state = getState(this.provider);
+    if (state.providerFailedUntilMs > now) {
+      return Math.max(1, Math.ceil((state.providerFailedUntilMs - now) / 1000));
+    }
+    if (KEY_COOLDOWN_SECONDS <= 0) return 0;
+
+    let soonestMs = Number.POSITIVE_INFINITY;
+    for (const key of this.allKeys) {
+      const globalLeft = cooldownRemainingMs(state.failedKeys.get(key), now);
+      const scoped =
+        this.model !== undefined
+          ? cooldownRemainingMs(state.modelFailedKeys.get(this.routeKey)?.get(key), now)
+          : 0;
+      const left = Math.max(globalLeft, scoped);
+      if (left <= 0) return 0;
+      if (left < soonestMs) soonestMs = left;
+    }
+    if (!Number.isFinite(soonestMs)) return 0;
+    return Math.max(1, Math.ceil(soonestMs / 1000));
   }
 
   markFailed(

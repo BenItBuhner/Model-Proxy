@@ -4,7 +4,7 @@ import { setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
 import type {
   AnthropicCallArgs,
@@ -18,6 +18,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { resetProxyState } from "../src/providers/egress-proxy-manager.ts";
 import { providerConfigLoader } from "../src/config/provider-loader.ts";
 import { FallbackRouter } from "../src/routing/fallback.ts";
+import { resetRouteBreakers } from "../src/routing/route-breaker.ts";
 import { RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
 import { clearImageDescriptionCache } from "../src/routing/image-describer.ts";
 import type { Principal } from "../src/storage/identity-store.ts";
@@ -42,6 +43,10 @@ function makeRouter(
 ): FallbackRouter {
   return new FallbackRouter({ ...options, principal: ownerPrincipal });
 }
+
+beforeEach(() => {
+  resetRouteBreakers();
+});
 
 // Replace the singleton loader's config dir at module-scope by a fresh loader
 // pointing at our sandbox (via monkey-patched internals).

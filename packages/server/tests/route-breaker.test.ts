@@ -3,6 +3,7 @@ import {
   closeRouteBreaker,
   resetRouteBreakers,
   routeBreakerOpenReason,
+  routeBreakerRetryAfterSeconds,
   tripRouteBreaker,
 } from "../src/routing/route-breaker.ts";
 
@@ -14,6 +15,7 @@ describe("route circuit breaker", () => {
     expect(routeBreakerOpenReason("nvidia", "m", t0)).toBeUndefined();
     tripRouteBreaker("nvidia", "m", "timeout", 60, t0);
     expect(routeBreakerOpenReason("nvidia", "m", t0 + 1_000)).toContain("timeout");
+    expect(routeBreakerRetryAfterSeconds("nvidia", "m", t0 + 1_000)).toBe(59);
     expect(routeBreakerOpenReason("nvidia", "other", t0 + 1_000)).toBeUndefined();
     expect(routeBreakerOpenReason("nvidia", "m", t0 + 61_000)).toBeUndefined();
   });
