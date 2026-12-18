@@ -203,6 +203,23 @@ export class ProxyCycleTracker {
     return true;
   }
 
+  /** Milliseconds until at least one egress proxy is out of cooldown (0 = one is usable now). */
+  msUntilProxyAvailable(now: number = Date.now()): number {
+    if (this.allProxies.length === 0) return 0;
+    const state = getState(this.provider);
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const proxy of this.allProxies) {
+      const entry = state.failedProxies.get(proxy.url);
+      const wait =
+        entry === undefined
+          ? 0
+          : Math.max(0, entry.failedAtMs + entry.cooldownSeconds * 1000 - now);
+      if (wait < soonest) soonest = wait;
+      if (soonest === 0) break;
+    }
+    return soonest;
+  }
+
   markFailed(proxyUrl: string, options: { cooldownSeconds?: number } = {}): void {
     const duration =
       options.cooldownSeconds !== undefined
