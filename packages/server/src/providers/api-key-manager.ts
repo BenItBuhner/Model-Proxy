@@ -10,6 +10,7 @@ import type { Principal } from "../storage/identity-store.ts";
 import { matchEnvKeys, providerNameToEnvToken } from "./env-matcher.ts";
 import { orderPool, poolFamilyOf } from "../accounts/pool.ts";
 import { isClaudeCodeClient, type PoolScope } from "../accounts/session-key.ts";
+import { keyConcurrency, type KeySlot } from "./key-concurrency.ts";
 
 const log = createLogger("api-keys");
 
@@ -148,6 +149,19 @@ export interface KeyCycleTrackerOptions {
   routeCooldownSeconds?: number;
   /** Request context for pooled-subscription providers. */
   pool?: PoolScope;
+  /**
+   * Per-key concurrency cap. When set, selection skips keys already carrying
+   * this many in-flight requests and prefers the least-loaded key (round-robin
+   * order breaks ties; pooled subscriptions keep scheduler order). Unset keeps
+   * plain round-robin.
+   */
+  maxConcurrentPerKey?: number;
+}
+
+function normalizeCap(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value)) return undefined;
+  const cap = Math.floor(value);
+  return cap >= 1 ? cap : undefined;
 }
 
 /**
@@ -170,6 +184,8 @@ export class KeyCycleTracker {
   private keyIndex: number;
   /** Keys arrive pre-ordered (subscription pool): no shared round-robin cursor. */
   private readonly ordered: boolean;
+  readonly maxConcurrentPerKey: number | undefined;
+  private concurrencyBlocked = false;
 
   constructor(options: KeyCycleTrackerOptions) {
     this.provider = options.provider;
@@ -187,6 +203,25 @@ export class KeyCycleTracker {
     this.ordered = pooled !== undefined;
     this.allKeys = pooled ?? parseProviderKeys(options.provider, options.principal);
     this.keyIndex = this.ordered ? -1 : getState(options.provider).lastUsedIndex;
+    this.maxConcurrentPerKey = normalizeCap(options.maxConcurrentPerKey);
+  }
+
+  /**
+   * True when the last `getNextKey()` found no key only because every
+   * otherwise-usable key was at its concurrency cap (load, not failure).
+   */
+  get blockedByConcurrency(): boolean {
+    return this.concurrencyBlocked;
+  }
+
+  /** In-flight requests on `key` for this provider. */
+  activeRequests(key: string): number {
+    return keyConcurrency.activeCount(this.provider, key);
+  }
+
+  /** Hold an in-flight slot on `key` until the returned slot is released/disposed. */
+  acquireSlot(key: string): KeySlot {
+    return keyConcurrency.acquire(this.provider, key);
   }
 
   get totalKeys(): number {
@@ -199,6 +234,7 @@ export class KeyCycleTracker {
 
     const state = getState(this.provider);
     const now = Date.now();
+    this.concurrencyBlocked = false;
 
     if (state.providerFailedUntilMs > now) {
       log.info("provider in provider-wide cooldown", { provider: this.provider });
@@ -206,9 +242,12 @@ export class KeyCycleTracker {
     }
 
     const numKeys = this.allKeys.length;
+    const cap = this.maxConcurrentPerKey;
+    let chosen: { index: number; key: string; active: number } | undefined;
+    let index = this.keyIndex;
     for (let i = 0; i < numKeys; i++) {
-      this.keyIndex = (this.keyIndex + 1) % numKeys;
-      const candidate = this.allKeys[this.keyIndex];
+      index = (index + 1) % numKeys;
+      const candidate = this.allKeys[index];
       if (candidate === undefined) continue;
       if (this.keysTriedThisCycle.has(candidate)) continue;
 
@@ -220,16 +259,48 @@ export class KeyCycleTracker {
         }
       }
 
-      this.keysTriedThisCycle.add(candidate);
-      this.keysAttempted.add(candidate);
+      if (cap === undefined) {
+        chosen = { index, key: candidate, active: 0 };
+        break;
+      }
+      // Concurrency-aware: skip full keys (load, not failure: they stay
+      // eligible for a later call), prefer the least-loaded one. The scan
+      // starts after the round-robin cursor, so ties keep round-robin order.
+      const active = keyConcurrency.activeCount(this.provider, candidate, now);
+      if (active >= cap) {
+        this.concurrencyBlocked = true;
+        continue;
+      }
+      if (chosen === undefined || (!this.ordered && active < chosen.active)) {
+        chosen = { index, key: candidate, active };
+      }
+      // Pooled subscriptions keep scheduler order; an idle key cannot be beaten.
+      if (this.ordered || active === 0) break;
+    }
+
+    if (chosen !== undefined) {
+      this.concurrencyBlocked = false;
+      this.keyIndex = chosen.index;
+      this.keysTriedThisCycle.add(chosen.key);
+      this.keysAttempted.add(chosen.key);
       if (!this.ordered) state.lastUsedIndex = this.keyIndex;
-      const keyHint = candidate.length >= 4 ? `...${candidate.slice(-4)}` : "****";
+      const keyHint = chosen.key.length >= 4 ? `...${chosen.key.slice(-4)}` : "****";
       log.info("using api key", {
         provider: this.provider,
         model: this.model,
         keyHint,
+        ...(cap !== undefined ? { activeRequests: chosen.active, maxConcurrentPerKey: cap } : {}),
       });
-      return candidate;
+      return chosen.key;
+    }
+
+    if (this.concurrencyBlocked) {
+      log.info("all usable keys at concurrency cap", {
+        provider: this.provider,
+        model: this.model,
+        maxConcurrentPerKey: cap,
+      });
+      return undefined;
     }
 
     if (this.keysTriedThisCycle.size >= this.allKeys.length) {
@@ -366,4 +437,63 @@ export function getKeyCooldownSeconds(): number {
 
 export function getMaxKeyRetryCycles(): number {
   return MAX_KEY_RETRY_CYCLES;
+}
+
+export interface KeyConcurrencyStatus {
+  provider: string;
+  /** Provider-level cap (route-level overrides are not listed); null = unlimited. */
+  max_concurrent_requests_per_key: number | null;
+  total_active: number;
+  keys: Array<{ key_hint: string; active: number; at_capacity: boolean }>;
+}
+
+/**
+ * In-flight requests per provider key (4-character key hints only) for every
+ * provider with a configured per-key cap or with requests in flight.
+ */
+export function keyConcurrencyStatus(): KeyConcurrencyStatus[] {
+  const snapshot = new Map(keyConcurrency.snapshot().map((s) => [s.provider, s]));
+  let providers: string[] = [];
+  try {
+    providers = providerConfigLoader.getAvailableProviders();
+  } catch {
+    providers = [];
+  }
+  const names = new Set<string>([...providers, ...snapshot.keys()]);
+  const out: KeyConcurrencyStatus[] = [];
+  for (const provider of [...names].sort()) {
+    let cap: number | null = null;
+    try {
+      const configured =
+        providerConfigLoader.loadProvider(provider).concurrency?.max_concurrent_requests_per_key;
+      cap = typeof configured === "number" && configured >= 1 ? configured : null;
+    } catch {
+      cap = null;
+    }
+    const live = snapshot.get(provider);
+    if (cap === null && (live === undefined || live.total_active === 0)) continue;
+    const keys: KeyConcurrencyStatus["keys"] = [];
+    const seen = new Set<string>();
+    const add = (key: string) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      const active = keyConcurrency.activeCount(provider, key);
+      keys.push({
+        key_hint: key.length >= 4 ? `...${key.slice(-4)}` : "****",
+        active,
+        at_capacity: cap !== null && active >= cap,
+      });
+    };
+    if (cap !== null) {
+      for (const key of parseProviderKeys(provider)) add(key);
+    }
+    for (const entry of keyConcurrency.activeKeys(provider)) add(entry);
+    out.push({
+      provider,
+      max_concurrent_requests_per_key: cap,
+      total_active: keys.reduce((sum, k) => sum + k.active, 0),
+      keys,
+    });
+  }
+  return out;
 }

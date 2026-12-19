@@ -89,6 +89,24 @@ export const RateLimitingSchema = z
   })
   .passthrough();
 
+/**
+ * Per-key concurrency limits (e.g. an upstream that allows N concurrent
+ * streams per account). Omitted / null = unlimited (plain round-robin).
+ */
+export const KeyConcurrencySchema = z
+  .object({
+    /** Max in-flight requests (streaming + non-streaming) per API key. */
+    max_concurrent_requests_per_key: z.number().int().positive().nullable().optional(),
+    /**
+     * How long a request waits for a free slot when every usable key is at
+     * its cap before the route gives up (429 + Retry-After, or the next
+     * fallback route). 0 = never wait. Default 30 s, or the route's remaining
+     * `overload_retry.max_total_seconds` budget when that is configured.
+     */
+    queue_timeout_seconds: z.number().nonnegative().max(1800).optional(),
+  })
+  .passthrough();
+
 export const ErrorActionSchema = z
   .object({
     action: z.enum([
@@ -174,6 +192,7 @@ export const ProviderConfigSchema = z
       .optional(),
     model_mapping: z.record(z.string(), z.string()).default({}),
     egress_proxies: EgressProxiesSchema.optional(),
+    concurrency: KeyConcurrencySchema.optional(),
   })
   .passthrough();
 

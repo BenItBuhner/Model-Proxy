@@ -37,6 +37,8 @@ export const RouteConfigSchema = z
      */
     stream_idle_timeout_seconds: z.number().int().positive().optional(),
     cooldown_seconds: z.number().int().nonnegative().optional(),
+    /** Per-key in-flight cap for this route; overrides the provider's `concurrency.max_concurrent_requests_per_key`. */
+    max_concurrent_requests_per_key: z.number().int().positive().optional(),
     /** Override context window (tokens) when upstream catalog lacks this route's model. */
     context_window: z.number().int().positive().optional(),
     /** Declared route capabilities used for request-aware preflight routing. */

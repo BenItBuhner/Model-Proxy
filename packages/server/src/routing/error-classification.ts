@@ -419,3 +419,21 @@ export function resolveErrorAction(providerName: string, err: unknown): ErrorAct
   if (status === 401 || status === 403) return { action: "global_key_failure" };
   return { action: "model_key_failure" };
 }
+
+const CONCURRENCY_LIMIT_PATTERN =
+  /concurren|simultaneous|parallel (?:request|stream|connection)|too many (?:active|open|in-?flight|ongoing|running) (?:request|stream|connection|session)/i;
+
+/**
+ * True when an upstream 429 says the account's concurrent-request/stream limit
+ * was hit (load), as opposed to a quota or request-rate limit.
+ */
+export function isConcurrencyLimitError(err: unknown): boolean {
+  if (extractStatusCode(err) !== 429) return false;
+  const providerErr = unwrapProviderError(err);
+  const texts = [
+    err instanceof Error ? err.message : undefined,
+    providerErr?.message,
+    providerErr?.body,
+  ];
+  return texts.some((t) => typeof t === "string" && CONCURRENCY_LIMIT_PATTERN.test(t));
+}
