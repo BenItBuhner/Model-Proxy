@@ -81,6 +81,19 @@ export const RouteConfigSchema = z
         base_delay_seconds: z.number().positive().default(2),
         max_delay_seconds: z.number().positive().default(15),
         max_passes: z.number().int().min(1).max(500).default(100),
+        /**
+         * Extra passes allowed after a first-token / no-response timeout on
+         * this route within one request (0 = never retry a timeout). Other
+         * transient failures (429 / 503 / 502 ...) are unaffected. The first
+         * attempt always gets the full configured timeout.
+         */
+        max_timeout_retries: z.number().int().min(0).max(20).default(1),
+        /**
+         * No new retry attempt starts unless at least this much of
+         * `max_total_seconds` remains; retry attempts are also capped to the
+         * remaining budget. Default: min(30, max_total_seconds / 10).
+         */
+        min_attempt_seconds: z.number().positive().optional(),
       })
       .strict()
       .optional(),
@@ -186,6 +199,11 @@ export class RoutingError extends Error {
    * can relay the provider's error body untouched.
    */
   upstreamHttpError?: { status: number; body: string; contentType?: string };
+  /**
+   * Seconds after which a retry may succeed (open circuit, every key cooling
+   * down, retry budget exhausted). Surfaced to clients as `Retry-After`.
+   */
+  retryAfterSeconds?: number;
 
   constructor(
     logicalModel: string,

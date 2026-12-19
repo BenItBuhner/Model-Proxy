@@ -234,7 +234,11 @@ function resolveRoutingErrorResponse(
   const dominant = err.dominantError();
   if (dominant !== undefined) {
     const retryAfterSeconds =
-      dominant.status === 429 ? (dominant.retryAfterSeconds ?? 30) : undefined;
+      dominant.status === 429
+        ? (dominant.retryAfterSeconds ?? 30)
+        : dominant.status === 503
+          ? err.retryAfterSeconds
+          : undefined;
     return {
       status: dominant.status as ContentfulStatusCode,
       type: STATUS_TYPE_MAP[dominant.status] ?? "api_error",
@@ -249,6 +253,9 @@ function resolveRoutingErrorResponse(
     type,
     message: `All routes failed for model '${model}': ${err.summary()}`,
     code: undefined,
+    ...(status === 503 && err.retryAfterSeconds !== undefined
+      ? { retryAfterSeconds: err.retryAfterSeconds }
+      : {}),
   };
 }
 
@@ -1358,6 +1365,17 @@ async function handleChatCompletions(
   const clientWantsUsageChunks = clientRequestedUsageChunks(requestDict);
 
   if (isStream) {
+    // Set when routing fails before any upstream chunk: if response headers
+    // have not gone out yet, the client gets a real HTTP error status (with
+    // Retry-After) instead of a 200 SSE stream carrying an in-band error.
+    let upstreamChunkSeen = false;
+    let earlyRoutingFailure:
+      | {
+          status: ContentfulStatusCode;
+          payload: Record<string, unknown>;
+          retryAfterSeconds: number | undefined;
+        }
+      | undefined;
     let resolveRouteHeaders: (served: ServedRouteInfo | undefined) => void = () => {};
     const routeHeadersReady = new Promise<ServedRouteInfo | undefined>((resolve) => {
       resolveRouteHeaders = resolve;
@@ -1427,6 +1445,7 @@ async function handleChatCompletions(
                   });
               let firstChunk = true;
               for await (const chunk of generator) {
+                upstreamChunkSeen = true;
                 if (firstChunk) {
                   firstChunk = false;
                   resolveRouteHeaders(servedRoute);
@@ -1471,6 +1490,13 @@ async function handleChatCompletions(
                 resolved?.message ??
                 (err instanceof Error ? err.message : `Streaming error: ${String(err)}`);
               const errorPayload = formatOpenAIError(status, message, type, resolved?.code);
+              if (resolved !== undefined && !upstreamChunkSeen) {
+                earlyRoutingFailure = {
+                  status,
+                  payload: errorPayload,
+                  retryAfterSeconds: resolved.retryAfterSeconds,
+                };
+              }
               safeEnqueue(`data: ${JSON.stringify(errorPayload)}\n\n`);
               safeEnqueue("data: [DONE]\n\n");
               try {
@@ -1520,6 +1546,17 @@ async function handleChatCompletions(
     ]);
     if (headerTimer !== undefined) clearTimeout(headerTimer);
     signal.removeEventListener("abort", onAbort);
+
+    if (earlyRoutingFailure !== undefined) {
+      const failure = earlyRoutingFailure;
+      void stream.cancel().catch(() => {});
+      return c.json(failure.payload, failure.status, {
+        ...ctxHeaders,
+        ...(failure.retryAfterSeconds !== undefined
+          ? { "Retry-After": String(failure.retryAfterSeconds) }
+          : {}),
+      });
+    }
 
     return new Response(stream, {
       headers: {

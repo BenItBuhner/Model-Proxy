@@ -391,7 +391,13 @@ export function createAnthropicRoutes(): Hono {
             errorType: err.name,
             errorMessage: message,
           });
-          return c.json(formatAnthropicError(status, message), status);
+          return c.json(
+            formatAnthropicError(status, message),
+            status,
+            status === 503 && err.retryAfterSeconds !== undefined
+              ? { "Retry-After": String(err.retryAfterSeconds) }
+              : {},
+          );
         }
         if (err instanceof RouteExecutionError) {
           const status = (err.statusCode ?? 502) as ContentfulStatusCode;

@@ -1,5 +1,6 @@
 import { envInt as envNumber } from "../shared/utils.ts";
 import { createLogger } from "../observability/logger.ts";
+import { currentRequestId } from "../observability/request-context.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import {
   accountRef,
@@ -128,6 +129,11 @@ function isKeyInCooldown(entry: FailEntry | undefined, nowMs: number): boolean {
   if (KEY_COOLDOWN_SECONDS <= 0) return false;
   const elapsed = nowMs - entry.failedAtMs;
   return elapsed < entry.cooldownSeconds * 1000;
+}
+
+function remainingCooldownMs(entry: FailEntry | undefined, nowMs: number): number {
+  if (entry === undefined) return 0;
+  return Math.max(0, entry.failedAtMs + entry.cooldownSeconds * 1000 - nowMs);
 }
 
 export type ErrorAction =
@@ -264,6 +270,29 @@ export class KeyCycleTracker {
     return true;
   }
 
+  /**
+   * Milliseconds until at least one key of this route can be used again
+   * (0 when one is usable now). Accounts for provider-wide, key-wide and
+   * (model, key) cooldowns. Infinity when the route has no keys at all.
+   */
+  msUntilKeyAvailable(now: number = Date.now()): number {
+    if (this.allKeys.length === 0) return Number.POSITIVE_INFINITY;
+    const state = getState(this.provider);
+    const providerWait = Math.max(0, state.providerFailedUntilMs - now);
+    if (KEY_COOLDOWN_SECONDS <= 0) return providerWait;
+    const scoped = this.model !== undefined ? state.modelFailedKeys.get(this.routeKey) : undefined;
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const key of this.allKeys) {
+      const wait = Math.max(
+        remainingCooldownMs(state.failedKeys.get(key), now),
+        remainingCooldownMs(scoped?.get(key), now),
+      );
+      if (wait < soonest) soonest = wait;
+      if (soonest === 0) break;
+    }
+    return Math.max(providerWait, soonest);
+  }
+
   markFailed(
     key: string,
     options: {
@@ -274,6 +303,7 @@ export class KeyCycleTracker {
     const action = options.action ?? "model_key_failure";
     const keyHint = key.length >= 4 ? `...${key.slice(-4)}` : "****";
     log.warn("api key failed", {
+      request_id: currentRequestId() ?? null,
       provider: this.provider,
       action,
       keyHint,
