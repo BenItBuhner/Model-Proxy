@@ -468,7 +468,7 @@ function keySlotWaitBudgetMs(
   return configured !== undefined ? Math.min(configured * 1000, remaining) : remaining;
 }
 
-function abortError(signal: AbortSignal): Error {
+function keySlotAbortError(signal: AbortSignal): Error {
   const reason: unknown = signal.reason;
   if (reason instanceof Error && reason.name === "AbortError") return reason;
   const err = new Error("The operation was aborted");
@@ -883,7 +883,7 @@ export class FallbackRouter {
         waitMs: Math.max(0, deadline - now),
       });
     }
-    if (signal?.aborted === true) throw abortError(signal);
+    if (signal?.aborted === true) throw keySlotAbortError(signal);
     const remaining = deadline - now;
     if (remaining > 0) {
       await keyConcurrency.waitForRelease(
@@ -892,7 +892,7 @@ export class FallbackRouter {
         signal,
       );
       // Re-read after the await (TS narrowing does not see the async change).
-      if (signal !== undefined && (signal as AbortSignal).aborted) throw abortError(signal);
+      if (signal !== undefined && (signal as AbortSignal).aborted) throw keySlotAbortError(signal);
       return true;
     }
     const message =
