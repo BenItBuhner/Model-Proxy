@@ -22,6 +22,11 @@ import { createLogger } from "../observability/logger.ts";
 import { currentRequestId, emit, nowIso } from "../observability/request-context.ts";
 import { canUseLogicalModel, canUseRouteConfig } from "../policy/access-control.ts";
 import { KeyCycleTracker } from "../providers/api-key-manager.ts";
+import {
+  KEY_CONCURRENCY_429_COOLDOWN_SECONDS,
+  keyConcurrency,
+  type KeySlot,
+} from "../providers/key-concurrency.ts";
 import { deriveSessionKey, type PoolScope } from "../accounts/session-key.ts";
 import {
   ProxyCycleTracker,
@@ -56,6 +61,7 @@ import {
   isProviderTimeout,
   resolveErrorAction,
   isTransientRouteError,
+  isConcurrencyLimitError,
   shouldCooldownProxyForError,
 } from "./error-classification.ts";
 import { streamErrorFromChunk } from "../providers/stream-error.ts";
@@ -399,6 +405,56 @@ function timeoutStallPhase(err: unknown): StreamStallPhase | undefined {
 function markTransient<T extends object>(record: T): T {
   TRANSIENT_ERROR_RECORDS.add(record);
   return record;
+}
+
+/** Default wait for a free key slot when every key is at its concurrency cap. */
+const KEY_SLOT_WAIT_DEFAULT_SECONDS = 30;
+/** Re-check interval while waiting (also picks up cooldown expiry / leaked-slot expiry). */
+const KEY_SLOT_WAIT_POLL_MS = 1000;
+/** Retry-After sent when a request gives up waiting for a key slot. */
+const KEY_SLOT_RETRY_AFTER_SECONDS = 5;
+/** Slot-wait deadline per route visit (one tracker per visit). */
+const KEY_SLOT_WAIT_DEADLINES = new WeakMap<KeyCycleTracker, number>();
+
+/** Per-key concurrency cap for a route: route override, else provider config. */
+export function routeConcurrencyCap(routeConfig: RouteConfig): number | undefined {
+  if (routeConfig.max_concurrent_requests_per_key !== undefined) {
+    return routeConfig.max_concurrent_requests_per_key;
+  }
+  try {
+    const cap = providerConfigLoader.loadProvider(routeConfig.provider).concurrency
+      ?.max_concurrent_requests_per_key;
+    return typeof cap === "number" && cap >= 1 ? cap : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function keySlotWaitBudgetMs(
+  routeConfig: RouteConfig,
+  overload: OverloadRetryState,
+  now: number,
+): number {
+  let configured: number | undefined;
+  try {
+    configured = providerConfigLoader.loadProvider(routeConfig.provider).concurrency
+      ?.queue_timeout_seconds;
+  } catch {
+    configured = undefined;
+  }
+  const cfg = routeConfig.overload_retry;
+  if (cfg === undefined) return (configured ?? KEY_SLOT_WAIT_DEFAULT_SECONDS) * 1000;
+  // Honour the route's overload-retry budget: never wait past it.
+  const remaining = Math.max(0, (cfg.max_total_seconds ?? 300) * 1000 - (now - overload.startMs));
+  return configured !== undefined ? Math.min(configured * 1000, remaining) : remaining;
+}
+
+function keySlotAbortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error && reason.name === "AbortError") return reason;
+  const err = new Error("The operation was aborted");
+  err.name = "AbortError";
+  return err;
 }
 
 interface OverloadRetryState {
@@ -903,7 +959,108 @@ export class FallbackRouter {
     if (maxKeyCycles !== undefined) options.maxCycles = maxKeyCycles;
     if (providerCooldown !== undefined) options.providerCooldownSeconds = providerCooldown;
     if (routeCooldown !== undefined) options.routeCooldownSeconds = routeCooldown;
+    const cap = routeConcurrencyCap(routeConfig);
+    if (cap !== undefined) options.maxConcurrentPerKey = cap;
     return new KeyCycleTracker(options);
+  }
+
+  /**
+   * Hold an in-flight slot on the chosen key for the lifetime of the attempt
+   * (`using` releases it exactly once on every exit path, including a stream
+   * consumer that stops early). The synthetic public key is not tracked.
+   */
+  private acquireKeySlot(
+    tracker: KeyCycleTracker,
+    resolved: { apiKey: string; envVar: string },
+  ): KeySlot | undefined {
+    if (usesPublicAuth(resolved.apiKey)) return undefined;
+    return tracker.acquireSlot(resolved.apiKey);
+  }
+
+  /**
+   * Every usable key of the route is at its concurrency cap: wait (bounded)
+   * for a slot to free instead of failing or cooling keys down. Returns true
+   * when the caller should try to pick a key again; false when the wait is
+   * over (a transient 429 record with Retry-After is then recorded) or the
+   * route is not blocked by concurrency at all.
+   */
+  private async waitForKeySlot(
+    routeConfig: RouteConfig,
+    tracker: KeyCycleTracker,
+    overload: OverloadRetryState,
+    signal: AbortSignal | undefined,
+    attemptNumber: number,
+    errors: Array<Record<string, unknown>>,
+  ): Promise<boolean> {
+    if (!tracker.blockedByConcurrency) return false;
+    const now = Date.now();
+    let deadline = KEY_SLOT_WAIT_DEADLINES.get(tracker);
+    if (deadline === undefined) {
+      deadline = now + keySlotWaitBudgetMs(routeConfig, overload, now);
+      KEY_SLOT_WAIT_DEADLINES.set(tracker, deadline);
+      log.info("all keys at concurrency cap; waiting for a free slot", {
+        request_id: currentRequestId() ?? null,
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        maxConcurrentPerKey: tracker.maxConcurrentPerKey,
+        totalKeys: tracker.totalKeys,
+        waitMs: Math.max(0, deadline - now),
+      });
+    }
+    if (signal?.aborted === true) throw keySlotAbortError(signal);
+    const remaining = deadline - now;
+    if (remaining > 0) {
+      await keyConcurrency.waitForRelease(
+        routeConfig.provider,
+        Math.min(remaining, KEY_SLOT_WAIT_POLL_MS),
+        signal,
+      );
+      // Re-read after the await (TS narrowing does not see the async change).
+      if (signal !== undefined && (signal as AbortSignal).aborted) throw keySlotAbortError(signal);
+      return true;
+    }
+    const message =
+      `All ${tracker.totalKeys} API key(s) for provider '${routeConfig.provider}' are at their ` +
+      `concurrency limit (${tracker.maxConcurrentPerKey} in-flight request(s) per key); ` +
+      `no slot freed in time. Retry shortly.`;
+    log.warn("key slot wait timed out", {
+      request_id: currentRequestId() ?? null,
+      provider: routeConfig.provider,
+      model: routeConfig.model,
+      maxConcurrentPerKey: tracker.maxConcurrentPerKey,
+    });
+    errors.push(
+      markTransient({
+        attempt: attemptNumber,
+        provider: routeConfig.provider,
+        model: routeConfig.model,
+        error: message,
+        error_type: "KeyConcurrencyLimitError",
+        status_code: 429,
+        error_code: "key_concurrency_limit",
+        retry_after_seconds: KEY_SLOT_RETRY_AFTER_SECONDS,
+      }),
+    );
+    return false;
+  }
+
+  /**
+   * An upstream 429 on a key the proxy already has at (or one below) its
+   * configured cap, or one whose body names a concurrency limit, is load,
+   * not a broken key: bench the key only briefly so traffic moves to other
+   * keys, instead of the full 429 cooldown. Only applies when a cap is set.
+   */
+  private isConcurrencyLoad429(
+    err: unknown,
+    errStatus: number | undefined,
+    resolved: { apiKey: string; envVar: string },
+    tracker: KeyCycleTracker,
+  ): boolean {
+    if (errStatus !== 429) return false;
+    const cap = tracker.maxConcurrentPerKey;
+    if (cap === undefined) return false;
+    if (isConcurrencyLimitError(err)) return true;
+    return tracker.activeRequests(resolved.apiKey) >= Math.max(1, cap - 1);
   }
 
   private createProxyTrackerForRoute(
@@ -1561,6 +1718,7 @@ export class FallbackRouter {
       emitHedgeCancelled(candidate, "not_started");
       return { type: "cancelled", candidate };
     }
+    using _keySlot = this.acquireKeySlot(candidate.tracker, candidate.resolved);
 
     const onClientAbort = () => controller.abort();
     if (signal !== undefined) {
@@ -1813,6 +1971,10 @@ export class FallbackRouter {
       queue.push({ type: "cancelled", state: streamState });
       return;
     }
+    using _keySlot = this.acquireKeySlot(
+      streamState.candidate.tracker,
+      streamState.candidate.resolved,
+    );
 
     const onClientAbort = () => streamState.controller.abort();
     if (signal !== undefined) {
@@ -2367,6 +2529,31 @@ export class FallbackRouter {
       if (proxyTracker !== undefined && !proxyTracker.exhausted()) {
         return "continue_proxy";
       }
+    } else if (this.isConcurrencyLoad429(err, errStatus, resolved, tracker)) {
+      markTransient(errorInfo);
+      log.warn("upstream 429 at key concurrency cap; treating as load", {
+        request_id: currentRequestId() ?? null,
+        provider: route.provider,
+        model: route.model,
+        keyHint: keyHintOf(resolved.apiKey),
+        activeRequests: tracker.activeRequests(resolved.apiKey),
+        maxConcurrentPerKey: tracker.maxConcurrentPerKey,
+        cooldownSeconds: KEY_CONCURRENCY_429_COOLDOWN_SECONDS,
+      });
+      if (KEY_CONCURRENCY_429_COOLDOWN_SECONDS > 0) {
+        tracker.markFailed(resolved.apiKey, {
+          action: "model_key_failure",
+          cooldownSeconds: KEY_CONCURRENCY_429_COOLDOWN_SECONDS,
+        });
+        emit({
+          type: "key.cooldown",
+          at: nowIso(),
+          provider: route.provider,
+          model: route.model,
+          action: "concurrency_limit",
+          cooldownSeconds: KEY_CONCURRENCY_429_COOLDOWN_SECONDS,
+        });
+      }
     } else {
       tracker.markFailed(resolved.apiKey, {
         action,
@@ -2620,7 +2807,22 @@ export class FallbackRouter {
 
       while (!tracker.exhausted()) {
         const resolved = this.resolveApiKeyForRoute(routeConfig, tracker);
-        if (resolved === undefined) break;
+        if (resolved === undefined) {
+          if (
+            await this.waitForKeySlot(
+              routeConfig,
+              tracker,
+              overloadState,
+              signal,
+              attemptNumber,
+              errors,
+            )
+          ) {
+            continue;
+          }
+          break;
+        }
+        using _keySlot = this.acquireKeySlot(tracker, resolved);
 
         // Fresh tracker per key so every key retries the full proxy pool.
         // Proxy cooldown state is shared globally, so proxies cooled down by
@@ -2964,7 +3166,22 @@ export class FallbackRouter {
 
       while (!tracker.exhausted()) {
         const resolved = this.resolveApiKeyForRoute(routeConfig, tracker);
-        if (resolved === undefined) break;
+        if (resolved === undefined) {
+          if (
+            await this.waitForKeySlot(
+              routeConfig,
+              tracker,
+              overloadState,
+              signal,
+              attemptNumber,
+              errors,
+            )
+          ) {
+            continue;
+          }
+          break;
+        }
+        using _keySlot = this.acquireKeySlot(tracker, resolved);
 
         // Fresh tracker per key so every key retries the full proxy pool.
         // Proxy cooldown state is shared globally, so proxies cooled down by

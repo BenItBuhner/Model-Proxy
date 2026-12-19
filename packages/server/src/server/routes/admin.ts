@@ -31,6 +31,7 @@ import {
   type ProxyDiscoveryProgress,
   type ProxyDiscoveryReport,
 } from "../../providers/proxy-discovery.ts";
+import { keyConcurrencyStatus } from "../../providers/api-key-manager.ts";
 import { exportBundle } from "../../config/bundle-exporter.ts";
 import { applyBundle, parseBundle, previewBundle } from "../../config/bundle-importer.ts";
 import type { ImportOptions } from "@model-proxy/contracts/schemas/config-bundle.ts";
@@ -1042,6 +1043,12 @@ export function createAdminRoutes(): Hono {
     report?: ProxyDiscoveryReport;
   }
   let proxyDiscoveryJob: ProxyDiscoveryJobSnapshot | undefined;
+
+  // Live in-flight requests per provider key vs. the configured per-key cap
+  // (key hints only).
+  protectedApp.get("/v1/admin/key-concurrency", (c) =>
+    c.json({ providers: keyConcurrencyStatus() }),
+  );
 
   protectedApp.get("/v1/admin/proxies", (c) => {
     const providersParam = c.req.query("providers");
