@@ -160,7 +160,8 @@ export class Hub {
       );
       Object.assign(p, policy.parse(settings), { approved });
     } else delete this.peers[id];
-    this.links.get(id)?.close();
+    if (settings) this.links.get(id)?.applyPolicy();
+    else this.links.get(id)?.close();
     this.save();
   }
   status() {
@@ -316,8 +317,11 @@ const message = z.discriminatedUnion("type", [
 export class Link {
   offers: Offer[] = [];
   latency = 0;
-  pending = new Map<string, ReadableStreamDefaultController<string>>();
-  private running = new Map<string, AbortController>();
+  pending = new Map<
+    string,
+    { controller: ReadableStreamDefaultController<string>; route: string }
+  >();
+  private running = new Map<string, { controller: AbortController; route: string }>();
   private last = Date.now();
   private sent = 0;
   private received = 0;
@@ -337,13 +341,27 @@ export class Link {
     log.info("peer online", { id });
     this.pulse();
   }
+  applyPolicy() {
+    for (const [id, { controller, route }] of this.running) {
+      if (this.peer.share.includes(route)) continue;
+      controller.abort();
+      this.send({ type: "error", id });
+    }
+    for (const [id, { controller, route }] of this.pending) {
+      if (this.peer.accept.includes(route)) continue;
+      this.pending.delete(id);
+      controller.error(Error("Peer permission revoked"));
+      this.send({ type: "cancel", id });
+    }
+    this.pulse();
+  }
   close() {
     if (this.closed) return;
     this.closed = true;
     this.hub.links.delete(this.id);
-    for (const c of this.pending.values()) c.error(Error("Peer disconnected"));
+    for (const c of this.pending.values()) c.controller.error(Error("Peer disconnected"));
     this.pending.clear();
-    for (const c of this.running.values()) c.abort();
+    for (const c of this.running.values()) c.controller.abort();
     this.socket.close();
     log.info("peer offline", { id: this.id });
   }
@@ -386,7 +404,7 @@ export class Link {
       return;
     }
     if (m.type === "cancel") {
-      this.running.get(m.id)?.abort();
+      this.running.get(m.id)?.controller.abort();
       return;
     }
     if (m.type === "call") {
@@ -403,7 +421,7 @@ export class Link {
       void this.run(m.id, route, m.body);
       return;
     }
-    const c = this.pending.get(m.id);
+    const c = this.pending.get(m.id)?.controller;
     if (!c) return;
     if (m.type === "chunk") {
       if ((c.desiredSize ?? 0) < 0) return this.close();
@@ -416,7 +434,7 @@ export class Link {
   }
   private async run(id: string, route: Offer, body: Body) {
     const controller = new AbortController();
-    this.running.set(id, controller);
+    this.running.set(id, { controller, route: route.id });
     try {
       for await (const data of this.hub.serve(
         route,
@@ -426,9 +444,9 @@ export class Link {
         if (controller.signal.aborted || Buffer.byteLength(data) > 5000000) throw Error();
         this.send({ type: "chunk", id, data });
       }
-      this.send({ type: "end", id });
+      if (!controller.signal.aborted) this.send({ type: "end", id });
     } catch {
-      this.send({ type: "error", id });
+      if (!controller.signal.aborted) this.send({ type: "error", id });
     } finally {
       this.running.delete(id);
     }
@@ -454,13 +472,13 @@ export class Link {
       stream = new ReadableStream<string>(
         {
           start: (c) => {
-            this.pending.set(id, c);
+            this.pending.set(id, { controller: c, route: route.id });
           },
         },
         { highWaterMark: 4000000, size: (s) => s?.length ?? 0 },
       );
     const abort = () => {
-      this.pending.get(id)?.error(Error("Peer request cancelled"));
+      this.pending.get(id)?.controller.error(Error("Peer request cancelled"));
       if (this.pending.delete(id)) this.send({ type: "cancel", id });
     };
     const timeout = setTimeout(abort, 300000);

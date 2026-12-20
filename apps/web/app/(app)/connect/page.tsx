@@ -161,7 +161,7 @@ function PeerPanel({
               })
             }
           >
-            Save and reconnect
+            Save permissions
           </Button>
           <Button
             disabled={busy}
@@ -281,8 +281,8 @@ export default function ConnectPage() {
         </p>
       )}
       <p className="mt-6 text-sm text-bone-500">
-        Only accept trusted deployments. They receive prompts, attachments and tool data. Saving
-        permissions interrupts active requests on that connection.
+        Only accept trusted deployments. They receive prompts, attachments and tool data. Revoking a
+        route stops requests on that route. Other streams stay connected.
       </p>
       {status?.peers.map((peer) => (
         <PeerPanel key={peer.id} peer={peer} routes={status.routes} submit={submit} busy={busy} />
