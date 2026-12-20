@@ -13,7 +13,11 @@ const key = z
   .string()
   .length(43)
   .refine((s) => encode(decode(s)) === s);
-const name = z.string().min(1).max(256);
+const name = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[ -~]+$/);
 const offer = z.object({
   id: name,
   logical: name,
@@ -32,8 +36,10 @@ export const policy = z.object({
   accept: z.array(name).max(512),
   limit: z.number().int().min(1).max(128),
   preferLocal: z.boolean(),
+  rpm: z.number().int().min(0).max(60000).optional(),
 });
 type Peer = z.infer<typeof policy> & {
+  approved?: Record<string, string>;
   secret: string;
   remote: string;
   url?: string;
@@ -42,35 +48,49 @@ type Peer = z.infer<typeof policy> & {
 type Body = Record<string, unknown>;
 type Socket = { send: (raw: string) => unknown; close: () => void };
 type Handler = (route: Offer, body: Body, signal: AbortSignal) => AsyncIterable<string>;
-const defaults = () => ({ share: [], accept: [], limit: 4, preferLocal: true });
+const identity = (r: Offer) => JSON.stringify([r.logical, r.provider, r.model]);
+const defaults = () => ({ share: [], accept: [], limit: 4, rpm: 0, preferLocal: true });
 function pair() {
   const keys = nacl.box.keyPair();
   return { secret: encode(keys.secretKey), pub: encode(keys.publicKey) };
 }
+// NaCl box uses fresh 192-bit nonces. Cache only in memory for per-token frames.
+const sharedKeys = new WeakMap<Peer, Uint8Array>();
+function sharedKey(p: Peer) {
+  let key = sharedKeys.get(p);
+  if (!key) {
+    key = nacl.box.before(decode(p.remote), decode(p.secret));
+    sharedKeys.set(p, key);
+  }
+  return key;
+}
 function seal(data: unknown, p: Peer) {
   const nonce = nacl.randomBytes(24);
   return encode(
-    Buffer.concat([
-      nonce,
-      nacl.box(Buffer.from(JSON.stringify(data)), nonce, decode(p.remote), decode(p.secret)),
-    ]),
+    Buffer.concat([nonce, nacl.box.after(Buffer.from(JSON.stringify(data)), nonce, sharedKey(p))]),
   );
 }
 function open(raw: string, p: Peer) {
   const bytes = decode(raw);
-  const data = nacl.box.open(
-    bytes.subarray(24),
-    bytes.subarray(0, 24),
-    decode(p.remote),
-    decode(p.secret),
-  );
+  const data = nacl.box.open.after(bytes.subarray(24), bytes.subarray(0, 24), sharedKey(p));
   if (!data) throw Error("Invalid frame");
   return JSON.parse(Buffer.from(data).toString());
 }
 export class Hub {
-  peers: Record<string, Peer> = {};
+  private peers: Record<string, Peer> = {};
   links = new Map<string, Link>();
   private invites = new Map<string, { secret: string; expires: number }>();
+  private calls = new Map<string, number[]>();
+  admit(id: string) {
+    const rpm = this.peers[id]?.rpm;
+    if (!rpm) return true;
+    const now = Date.now();
+    const recent = (this.calls.get(id) ?? []).filter((t) => t > now - 60000);
+    if (recent.length >= rpm) return false;
+    recent.push(now);
+    this.calls.set(id, recent);
+    return true;
+  }
   private dialing = new Set<string>();
   private retries = new Map<string, { after: number; delay: number }>();
   constructor(
@@ -80,7 +100,7 @@ export class Hub {
   ) {
     if (existsSync(file)) this.peers = JSON.parse(readFileSync(file, "utf8"));
   }
-  save() {
+  private save() {
     const tmp = this.file + "." + random();
     writeFileSync(tmp, JSON.stringify(this.peers), { mode: 0o600, flag: "wx" });
     renameSync(tmp, this.file);
@@ -118,6 +138,7 @@ export class Hub {
       )
     )
       throw Error();
+    if (!nacl.scalarMult(nacl.randomBytes(32), decode(pub)).some(Boolean)) throw Error();
     const id = fingerprint(pub);
     if (this.peers[id]) throw Error();
     this.peers[id] = { ...defaults(), remote: pub, secret: pair().secret, url, invite: token };
@@ -127,8 +148,18 @@ export class Hub {
   }
   configure(id: string, settings?: z.infer<typeof policy>) {
     if (!Object.hasOwn(this.peers, id)) throw Error();
-    if (settings) Object.assign(this.peers[id], policy.parse(settings));
-    else delete this.peers[id];
+    if (settings) {
+      const p = this.peers[id]!;
+      const approved = Object.fromEntries(
+        settings.accept.map((route) => {
+          const current = this.links.get(id)?.offers.find((r) => r.id === route);
+          const binding = p.approved?.[route] ?? (current && identity(current));
+          if (typeof binding !== "string") throw Error();
+          return [route, binding];
+        }),
+      );
+      Object.assign(p, policy.parse(settings), { approved });
+    } else delete this.peers[id];
     this.links.get(id)?.close();
     this.save();
   }
@@ -140,6 +171,7 @@ export class Hub {
         return {
           id,
           ...policy.parse(p),
+          localId: fingerprint(encode(nacl.box.keyPair.fromSecretKey(decode(p.secret)).publicKey)),
           online: !!link,
           offers: link?.offers ?? [],
           latency: link?.latency,
@@ -148,6 +180,8 @@ export class Hub {
       }),
     };
   }
+  // The listener challenges first. Only a proof tied to this socket can consume
+  // an invite. Both random challenges, direction and sequence bind later frames.
   incoming(socket: Socket) {
     const challenge = random();
     let link: Link | undefined;
@@ -160,7 +194,7 @@ export class Hub {
       },
       message: (raw: string) => {
         try {
-          if (raw.length > 8_000_000) throw Error();
+          if (raw.length > (link ? 8_000_000 : 4096)) throw Error();
           if (link) return link.receive(raw);
           const [local, remote, proof] = z
             .tuple([key, key, z.string().max(2048)])
@@ -178,6 +212,7 @@ export class Hub {
             encode(nacl.box.keyPair.fromSecretKey(decode(p.secret)).publicKey) !== local
           )
             throw Error();
+          if (!nacl.scalarMult(decode(p.secret), decode(remote)).some(Boolean)) throw Error();
           const hello = open(proof, p);
           if (hello.challenge !== challenge || hello.kind !== "dial") throw Error();
           const nonce = key.parse(hello.nonce);
@@ -190,7 +225,7 @@ export class Hub {
           }
           clearTimeout(timeout);
           socket.send(seal({ kind: "welcome", challenge, nonce }, p));
-          link = new Link(this, id, socket, challenge + nonce, false);
+          link = new Link(this, id, socket, challenge + nonce, false, p);
         } catch {
           socket.close();
         }
@@ -213,7 +248,13 @@ export class Hub {
       )
         continue;
       this.dialing.add(id);
-      const ws = new WebSocket(p.url);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(p.url);
+      } catch {
+        this.dialing.delete(id);
+        continue;
+      }
       let challenge = "",
         link: Link | undefined;
       const nonce = random(),
@@ -244,7 +285,7 @@ export class Hub {
             delete p.invite;
             this.save();
           }
-          link = new Link(this, id, ws, challenge + nonce, true);
+          link = new Link(this, id, ws, challenge + nonce, true, p);
         } catch {
           ws.close();
         }
@@ -288,8 +329,9 @@ export class Link {
     private socket: Socket,
     private session: string,
     private dial: boolean,
+    peer: Peer,
   ) {
-    this.peer = hub.peers[id]!;
+    this.peer = peer;
     hub.links.get(id)?.close();
     hub.links.set(id, this);
     log.info("peer online", { id });
@@ -318,7 +360,10 @@ export class Link {
     if (Date.now() - this.last > 12000) return this.close();
     this.send({
       type: "catalog",
-      routes: this.hub.routes().filter((r) => this.peer.share.includes(r.id)),
+      routes: this.hub
+        .routes()
+        .filter((r) => this.peer.share.includes(r.id))
+        .slice(0, 512),
       time: Date.now(),
     });
   }
@@ -348,7 +393,12 @@ export class Link {
       const route = this.hub
         .routes()
         .find((r) => r.id === m.route && this.peer.share.includes(r.id));
-      if (!route || this.running.size >= this.peer.limit || this.running.has(m.id))
+      if (
+        !route ||
+        this.running.size >= this.peer.limit ||
+        this.running.has(m.id) ||
+        !this.hub.admit(this.id)
+      )
         return this.send({ type: "error", id: m.id });
       void this.run(m.id, route, m.body);
       return;
@@ -373,7 +423,7 @@ export class Link {
         body,
         AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]),
       )) {
-        if (controller.signal.aborted) throw Error();
+        if (controller.signal.aborted || Buffer.byteLength(data) > 5000000) throw Error();
         this.send({ type: "chunk", id, data });
       }
       this.send({ type: "end", id });
@@ -384,13 +434,21 @@ export class Link {
     }
   }
   accepted() {
-    return this.offers.filter((r) => this.peer.accept.includes(r.id));
+    return this.offers.filter(
+      (r) => this.peer.accept.includes(r.id) && this.peer.approved?.[r.id] === identity(r),
+    );
   }
   get preferLocal() {
     return this.peer.preferLocal;
   }
   async *request(route: Offer, body: Body, signal?: AbortSignal) {
-    if (this.closed || !this.accepted().includes(route) || this.pending.size >= this.peer.limit)
+    signal?.throwIfAborted();
+    if (Buffer.byteLength(JSON.stringify(body)) > 5900000) throw Error("Peer request too large");
+    if (
+      this.closed ||
+      !this.accepted().some((r) => r.id === route.id && r.logical === route.logical) ||
+      this.pending.size >= this.peer.limit
+    )
       throw Error("Unavailable peer");
     const id = random(),
       stream = new ReadableStream<string>(
@@ -399,7 +457,7 @@ export class Link {
             this.pending.set(id, c);
           },
         },
-        { highWaterMark: 4000000, size: (s) => s.length },
+        { highWaterMark: 4000000, size: (s) => s?.length ?? 0 },
       );
     const abort = () => {
       this.pending.get(id)?.error(Error("Peer request cancelled"));
