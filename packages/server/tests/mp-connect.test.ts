@@ -87,17 +87,59 @@ test("outbound-only node pairs, serves reverse chat, reconnects and loses access
     fetch: (req, s) => handleProxyFetch(req, s, app),
   });
   const file = join(dir, "dial.json");
-  let drop: "before" | "after" | undefined;
+  let drop: "before" | "after" | "tool" | "pause" | undefined;
+  let aborted = 0;
+  let release = () => {};
   let backup: Hub | undefined;
   let advertised = offer;
   const dial = () =>
     new Hub(
       file,
       () => [advertised],
-      async function* (_, request) {
+      async function* (_, request, signal) {
+        if (drop === "pause") {
+          const resume = new Promise<void>((resolve) => {
+            release = resolve;
+            signal.addEventListener(
+              "abort",
+              () => {
+                aborted++;
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          yield event("Hello world");
+          await resume;
+          if (!signal.aborted) yield event(" unchanged") + done;
+          return;
+        }
         if (drop) {
+          if (drop === "tool")
+            yield (
+              "data: " +
+              JSON.stringify({
+                id: "chat",
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "call",
+                          type: "function",
+                          function: { name: "lookup", arguments: "{" },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              }) +
+              "\n\n"
+            );
           if (drop === "after") yield event("Hello world");
-          await Bun.sleep(40);
+          await Bun.sleep(drop === "before" ? 1200 : 100);
           for (const link of box.links.values()) link.close();
           throw Error("disconnected");
         }
@@ -182,21 +224,68 @@ test("outbound-only node pairs, serves reverse chat, reconnects and loses access
     backup.configure(backupId, { ...settings, share: [offer.id] });
     await until(() => hub.links.get(backupRemote)?.offers.length === 1);
     hub.configure(backupRemote, { ...settings, accept: [offer.id] });
-    for (const mode of ["before", "after"] as const) {
-      await until(() => available().length === 2);
-      expect((await list()).split(body.model).length).toBe(2);
-      drop = mode;
-      const response = await app.request("/v1/chat/completions", {
+    box.configure(id, { ...settings, rpm: 0, share: [offer.id] });
+    await until(() => available().length === 2);
+    const start = async () =>
+      app.request("/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...body, stream: true }),
       });
-      const text = await response.text();
-      expect(text).toContain(
-        mode === "after" ? event("Hello world") + event("!") : event("world!"),
-      );
-      expect(carried).toBe(mode === "after");
+    const checkStream = (text: string) => {
       expect(text.split("[DONE]")).toHaveLength(2);
+      expect(text.endsWith(done)).toBeTrue();
+      for (const frame of text.split("\n\n")) {
+        if (!frame || frame.startsWith(":") || frame === "data: [DONE]") continue;
+        expect(frame.startsWith("data: ")).toBeTrue();
+        JSON.parse(frame.slice(6));
+      }
+    };
+    const originalLink = hub.links.get(remote);
+    drop = "pause";
+    const ongoing = await start();
+    box.configure(id, { ...settings, limit: 5, share: [offer.id], rpm: 0 });
+    hub.configure(remote, { ...settings, limit: 6, accept: [offer.id] });
+    release();
+    const uninterrupted = await ongoing.text();
+    checkStream(uninterrupted);
+    expect(uninterrupted).toContain(" unchanged");
+    expect(hub.links.get(remote)).toBe(originalLink);
+    expect(aborted).toBe(0);
+
+    const cancelled = await start();
+    await cancelled.body!.cancel();
+    await until(() => aborted === 1);
+    for (const direction of ["share", "accept"]) {
+      const pending = await start();
+      if (direction === "share") box.configure(id, { ...settings, rpm: 0 });
+      else hub.configure(remote, settings);
+      const recovered = await pending.text();
+      checkStream(recovered);
+      expect(recovered).toContain(event("Hello world") + event("!"));
+      expect(hub.links.get(remote)).toBe(originalLink);
+      await until(() => aborted === (direction === "share" ? 2 : 3));
+      box.configure(id, { ...settings, share: [offer.id], rpm: 0 });
+      await until(() => !!hub.links.get(remote)?.offers.length);
+      hub.configure(remote, { ...settings, accept: [offer.id] });
+      await until(() => available().length === 2);
+    }
+
+    for (const mode of ["before", "after", "tool"] as const) {
+      await until(() => available().length === 2);
+      expect((await list()).split(body.model).length).toBe(2);
+      drop = mode;
+      const text = await (await start()).text();
+      checkStream(text);
+      if (mode === "tool") {
+        expect(text).toContain('"error"');
+        expect(text).not.toContain("world!");
+      } else {
+        expect(text).toContain(
+          mode === "after" ? event("Hello world") + event("!") : event("world!"),
+        );
+        expect(carried).toBe(mode === "after");
+      }
     }
     hub.configure(backupRemote);
     drop = undefined;
