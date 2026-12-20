@@ -177,8 +177,7 @@ For each logical model (primary route `model_routings[0]`):
 
 ## CLI
 
-The launcher is deliberately bare-bones — start the server, open the UI,
-configure everything else in the browser:
+The launcher starts the server and opens the admin UI by default. Use [MP Connect headless commands](docs/MP_CONNECT_HEADLESS.md) for browser-free pairing, outbound-only peer operation and permission management.
 
 ```bash
 # Launcher (opens the admin UI in your browser)
