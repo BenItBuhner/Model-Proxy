@@ -8,6 +8,9 @@ export const RouteCapabilitiesSchema = z
   .object({
     /** Whether this route can accept image/multimodal chat content. */
     multimodal: z.boolean().optional(),
+    /** Optional deployment metadata advertised to MP Connect peers. */
+    tools: z.boolean().optional(),
+    streaming: z.boolean().optional(),
   })
   .strict();
 

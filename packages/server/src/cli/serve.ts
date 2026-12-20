@@ -1,3 +1,4 @@
+import { startConnect, connect } from "../connect/runtime.ts";
 import type { ServerWebSocket } from "bun";
 
 import { announceOwnerSetup } from "../auth/account-flows.ts";
@@ -34,7 +35,12 @@ import { getKimiWorkerHub } from "../providers/kimi/worker-hub.ts";
 import { hasKimiWorkerToken, KIMI_WORKER_WS_PATH } from "../server/routes/kimi-worker.ts";
 import { ownerUserExists } from "../storage/identity-store.ts";
 
-export type ServeWsData = WsData & GeminiLiveSocketData & { kimiWorker?: string };
+export type ServeWsData = WsData &
+  GeminiLiveSocketData & {
+    kimiWorker?: string;
+    peer?: boolean;
+    channel?: ReturnType<ReturnType<typeof connect>["incoming"]>;
+  };
 
 type UpgradeServer = {
   upgrade: (req: Request, options: { data: ServeWsData }) => boolean;
@@ -47,6 +53,12 @@ export async function handleProxyFetch(
   app: { fetch: (req: Request, server: UpgradeServer) => Response | Promise<Response> },
 ): Promise<Response | undefined> {
   const url = new URL(req.url);
+  if (url.pathname === "/mp-connect") {
+    if (req.headers.has("origin")) return new Response("Forbidden", { status: 403 });
+    return server.upgrade(req, { data: { request: req, peer: true } })
+      ? undefined
+      : new Response("WebSocket required", { status: 426 });
+  }
   const upgradeHeader = req.headers.get("upgrade")?.toLowerCase();
   if (url.pathname === KIMI_WORKER_WS_PATH) {
     if (upgradeHeader !== "websocket") return new Response("WebSocket required", { status: 426 });
@@ -88,21 +100,36 @@ export async function handleProxyFetch(
 
 export const proxyWebSocket = {
   open(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.peer) {
+      ws.data.channel = connect().incoming(ws);
+      return;
+    }
     if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onOpen(ws, ws.data.kimiWorker);
     else if (ws.data.geminiLive !== undefined) onGeminiLiveOpen(ws);
     else onWsOpen(ws);
   },
   message(ws: ServerWebSocket<ServeWsData>, raw: string | Buffer) {
+    if (ws.data.peer) {
+      ws.data.channel?.message(raw.toString());
+      return;
+    }
     if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onMessage(ws, raw);
     else if (ws.data.geminiLive !== undefined) onGeminiLiveMessage(ws, raw);
     else onWsMessage(ws, raw);
   },
   close(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.peer) {
+      ws.data.channel?.close();
+      return;
+    }
     if (ws.data.kimiWorker !== undefined) getKimiWorkerHub().onClose(ws);
     else if (ws.data.geminiLive !== undefined) onGeminiLiveClose(ws);
     else onWsClose(ws);
   },
   drain(ws: ServerWebSocket<ServeWsData>) {
+    if (ws.data.peer) {
+      return;
+    }
     if (ws.data.kimiWorker === undefined) onWsDrain(ws);
   },
 };
@@ -163,7 +190,7 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function serve(argv: string[]): void {
+export function serve(argv: string[], options: { headless?: boolean } = {}): void {
   const args = parseArgs(argv);
   if (args.logLevel !== undefined) setLogLevel(args.logLevel);
 
@@ -176,6 +203,7 @@ export function serve(argv: string[]): void {
   startMemoryGuard();
 
   const app = createApp();
+  startConnect();
 
   const server = Bun.serve<ServeWsData>({
     fetch: (req, bunServer) => handleProxyFetch(req, bunServer, app),
@@ -214,7 +242,7 @@ export function serve(argv: string[]): void {
   startControlPlane();
 
   // First run (local profile): print the one-time link that creates the owner account.
-  if (isAuthConfigured() && authProvider() === "local") {
+  if (!options.headless && isAuthConfigured() && authProvider() === "local") {
     const host =
       server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
     announceOwnerSetup(`http://${host}:${server.port}`);

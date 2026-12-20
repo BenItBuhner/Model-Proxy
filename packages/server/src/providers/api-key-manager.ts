@@ -323,22 +323,34 @@ export class KeyCycleTracker {
     return undefined;
   }
 
-  allKeysInCooldown(): boolean {
-    if (this.allKeys.length === 0) return true;
+  /** A read-only snapshot for routing. Never advances the round-robin cursor. */
+  private *healthyKeys() {
     const state = getState(this.provider);
     const now = Date.now();
-    if (state.providerFailedUntilMs > now) return true;
-    if (KEY_COOLDOWN_SECONDS <= 0) return false;
-
+    if (state.providerFailedUntilMs > now) return;
+    const scoped = this.model === undefined ? undefined : state.modelFailedKeys.get(this.routeKey);
     for (const key of this.allKeys) {
-      if (isKeyInCooldown(state.failedKeys.get(key), now)) continue;
-      if (this.model !== undefined) {
-        const scoped = state.modelFailedKeys.get(this.routeKey);
-        if (isKeyInCooldown(scoped?.get(key), now)) continue;
-      }
-      return false;
+      if (
+        KEY_COOLDOWN_SECONDS > 0 &&
+        (isKeyInCooldown(state.failedKeys.get(key), now) || isKeyInCooldown(scoped?.get(key), now))
+      )
+        continue;
+      yield key;
     }
-    return true;
+  }
+
+  allKeysInCooldown(): boolean {
+    return this.healthyKeys().next().done === true;
+  }
+
+  utilization() {
+    let load = 0,
+      capacity = 0;
+    for (const key of new Set(this.healthyKeys())) {
+      load += this.activeRequests(key);
+      capacity += this.maxConcurrentPerKey ?? 1;
+    }
+    return { load, capacity };
   }
 
   /**

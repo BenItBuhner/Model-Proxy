@@ -1,3 +1,5 @@
+import { chatConfig, ConnectRouter } from "../../connect/router.ts";
+import { available } from "../../connect/runtime.ts";
 import {
   retiredModelInfo,
   retiredModelMessage,
@@ -513,10 +515,21 @@ export function createOpenAIRoutes(): Hono {
 
   app.get("/v1/models", async (c) => {
     const p = principal(c);
-    const models = modelConfigLoader.getAvailableModels().filter((name) => canListModel(p, name));
+    const local = modelConfigLoader.getAvailableModels();
+    const remote = available();
+    const models = [...new Set([...local, ...remote.map((x) => x.route.logical)])].filter((name) =>
+      canListModel(p, name),
+    );
     const data = await Promise.all(
       models.map(async (name) => {
         try {
+          if (!local.includes(name))
+            return buildOpenAIModelListEntry(
+              name,
+              remote.find((x) => x.route.logical === name)?.route.context ??
+                SYSTEM_DEFAULT_CONTEXT_WINDOW,
+              "mp-connect",
+            );
           return await buildLogicalModelListEntry(name);
         } catch (err) {
           log.warn("failed to resolve model for listing", {
@@ -655,7 +668,7 @@ async function handleResponsesNative(
   }
   let modelConfig: ModelRoutingConfig;
   try {
-    modelConfig = modelConfigLoader.loadConfig(model);
+    modelConfig = chatConfig(model);
   } catch (err) {
     if (err instanceof ConfigNotFoundError) {
       const retired = retiredModelInfo(model);
@@ -754,12 +767,16 @@ async function handleResponsesNative(
     enforceEnabled: false,
   });
 
-  const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
+  const fallback = new ConnectRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
   const extraHeaders = buildUpstreamExtraHeaders(c);
-  const signal = c.req.raw.signal;
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
 
   if (isStream) {
     const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.abort();
+      },
       async start(controller) {
         const encoder = new TextEncoder();
         let clientGone = false;
@@ -1262,7 +1279,7 @@ async function handleChatCompletions(
   // Confirm the logical model is known up front.
   let modelConfig: ModelRoutingConfig;
   try {
-    modelConfig = modelConfigLoader.loadConfig(request.model);
+    modelConfig = chatConfig(request.model);
   } catch (err) {
     if (err instanceof ConfigNotFoundError) {
       const retired = retiredModelInfo(request.model);
@@ -1303,7 +1320,7 @@ async function handleChatCompletions(
     );
   }
 
-  const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
+  const fallback = new ConnectRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
   // Planned-route headers are NOT sent: the route that actually serves is
   // reported once known (servedRouteHeaders). Only plan-time facts remain.
   const ctxHeaders = withoutPlannedRouteHeaders(
@@ -1348,7 +1365,8 @@ async function handleChatCompletions(
     );
   }
 
-  const signal = c.req.raw.signal;
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
   const recordAbort = () => {
     recordRequestAbort({
       requestId,
@@ -1381,6 +1399,9 @@ async function handleChatCompletions(
       resolveRouteHeaders = resolve;
     });
     const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.abort();
+      },
       async start(controller) {
         const encoder = new TextEncoder();
         // If the client disconnects, controller.enqueue throws. Every write

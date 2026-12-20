@@ -11,6 +11,7 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 - **API key fallback** — rotate keys and cool down failed keys per provider
 - **Format conversion** — OpenAI ↔ Anthropic at the proxy boundary
 - **Streaming** — SSE for chat completions
+- **[MP Connect](docs/MP_CONNECT.md)** — pair deployments and pool explicitly shared OpenAI chat routes over a bidirectional encrypted connection
 - **Context window metadata** — `GET /v1/models` exposes `context_window`, `context_length`, and `limit.context` for harness compaction
 - **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Groq Whisper models with Gemini 3.5 Transcribe (native API) as fallback
 - **Subscription pool** — attach your own ChatGPT (Codex) and Claude subscriptions; requests use the account whose weekly window resets soonest, stay on one account per conversation, and fail over when a 5-hour or weekly limit is hit. See [Subscription pool](docs/SUBSCRIPTION_POOL.md)
@@ -176,8 +177,7 @@ For each logical model (primary route `model_routings[0]`):
 
 ## CLI
 
-The launcher is deliberately bare-bones — start the server, open the UI,
-configure everything else in the browser:
+The launcher starts the server and opens the admin UI by default. Use [MP Connect headless commands](docs/MP_CONNECT_HEADLESS.md) for browser-free pairing, outbound-only peer operation and permission management.
 
 ```bash
 # Launcher (opens the admin UI in your browser)

@@ -1,3 +1,5 @@
+import { connect } from "../../connect/runtime.ts";
+import { policy } from "../../connect/hub.ts";
 import { readJsonObject } from "../read-json-object.ts";
 import { isSameOriginMutation } from "../same-origin.ts";
 import { matchesLogFilters } from "../../shared/log-filters.ts";
@@ -655,6 +657,32 @@ export function createAdminRoutes(): Hono {
   };
   protectedApp.use("/v1/admin/*", adminGate);
   protectedApp.use("/v1/user/*", authenticatedGate);
+
+  protectedApp.get("/v1/admin/connect", (c) => c.json(connect().status()));
+  protectedApp.post("/v1/admin/connect", async (c) => {
+    c.header("Cache-Control", "no-store");
+    try {
+      const body = await c.req.json();
+      const hub = connect();
+      switch (body.action) {
+        case "invite":
+          return c.json({ code: hub.invite(body.url) });
+        case "accept":
+          return c.json({ id: hub.accept(body.code) });
+        case "configure":
+          hub.configure(body.id, policy.parse(body));
+          break;
+        case "remove":
+          hub.configure(body.id);
+          break;
+        default:
+          throw Error();
+      }
+      return c.json({ ok: true });
+    } catch {
+      return c.json({ error: "Invalid MP Connect request" }, 400);
+    }
+  });
 
   protectedApp.get("/v1/admin/users", (c) => {
     const p = principal(c);

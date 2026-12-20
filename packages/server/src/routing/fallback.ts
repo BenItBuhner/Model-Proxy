@@ -233,6 +233,8 @@ type HedgedStreamEvent =
   | { type: "cancelled"; state: HedgedStreamState };
 
 interface FallbackRouterOptions {
+  /** Restrict inbound MP Connect calls to a single approved deployment. */
+  sharedConfig?: ModelRoutingConfig;
   random?: () => number;
   principal?: Principal;
   /** Inbound client headers for this request (see CallWithFallbackArgs.clientHeaders). */
@@ -714,6 +716,8 @@ export class FallbackRouter {
   private readonly clientHeaders: Record<string, string> | undefined;
 
   constructor(options: FallbackRouterOptions = {}) {
+    if (options.sharedConfig)
+      this.modelConfigCache.set(options.sharedConfig.logical_name, options.sharedConfig);
     this.random = options.random ?? Math.random;
     this.principal = options.principal;
     this.clientHeaders = options.clientHeaders;
@@ -2805,7 +2809,12 @@ export class FallbackRouter {
         continue;
       }
 
-      while (!tracker.exhausted()) {
+      // Public and explicitly keyed routes resolve independently of the provider pool.
+      while (
+        routeConfig.auth_mode === "public" ||
+        routeConfig.api_key_env?.length ||
+        !tracker.exhausted()
+      ) {
         const resolved = this.resolveApiKeyForRoute(routeConfig, tracker);
         if (resolved === undefined) {
           if (
@@ -3164,7 +3173,12 @@ export class FallbackRouter {
         continue;
       }
 
-      while (!tracker.exhausted()) {
+      // Public and explicitly keyed routes resolve independently of the provider pool.
+      while (
+        routeConfig.auth_mode === "public" ||
+        routeConfig.api_key_env?.length ||
+        !tracker.exhausted()
+      ) {
         const resolved = this.resolveApiKeyForRoute(routeConfig, tracker);
         if (resolved === undefined) {
           if (

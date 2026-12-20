@@ -76,6 +76,7 @@ const NAV: NavItem[] = [
     icon: FlaskConical,
     group: "admin",
   },
+  { label: "MP Connect", href: "/connect", audience: "admin", icon: Network, group: "admin" },
   { label: "Proxies", href: "/proxies", audience: "admin", icon: Network, group: "admin" },
   { label: "Users", href: "/users", audience: "admin", icon: Users, group: "admin" },
   { label: "Invites", href: "/invites", audience: "admin", icon: Mail, group: "admin" },
