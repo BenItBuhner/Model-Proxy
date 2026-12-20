@@ -190,7 +190,7 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function serve(argv: string[]): void {
+export function serve(argv: string[], options: { headless?: boolean } = {}): void {
   const args = parseArgs(argv);
   if (args.logLevel !== undefined) setLogLevel(args.logLevel);
 
@@ -242,7 +242,7 @@ export function serve(argv: string[]): void {
   startControlPlane();
 
   // First run (local profile): print the one-time link that creates the owner account.
-  if (isAuthConfigured() && authProvider() === "local") {
+  if (!options.headless && isAuthConfigured() && authProvider() === "local") {
     const host =
       server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
     announceOwnerSetup(`http://${host}:${server.port}`);

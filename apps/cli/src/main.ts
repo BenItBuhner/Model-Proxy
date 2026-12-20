@@ -3,7 +3,7 @@
  * Model-Proxy launcher — the entire CLI.
  *
  * `model-proxy` starts the server and opens the admin UI in a browser.
- * Everything else (providers, API keys, models, users) is configured from
+ * MP Connect also supports headless operation. Other settings live in
  * the UI. Config bootstrap runs BEFORE the server module is imported so
  * stored settings hydrate process.env ahead of any env-derived constants.
  */
@@ -75,6 +75,7 @@ function printHelp(): void {
 
   Usage:
     model-proxy [start]           Start the proxy and open the admin UI
+    model-proxy connect <action>  peer | listen | invite | join | status | fingerprint | share | accept | limits | remove
     model-proxy --version         Print the version
     model-proxy --help            Show this help
 
@@ -84,8 +85,7 @@ function printHelp(): void {
     --data-dir <path>            Data directory (default: ~/.model-proxy)
     --no-open                    Do not open the browser
 
-  Everything else is configured from the admin UI. On first boot an admin
-  API key is generated and printed here — log in with it.
+  Connect reads CLIENT_API_KEY or MP_CONNECT_ADMIN_FILE. See docs/MP_CONNECT.md.
   `);
 }
 
@@ -114,6 +114,10 @@ if (args.help) {
   printHelp();
 } else if (args.version) {
   console.log(VERSION);
+} else if (args.rest[0] === "connect") {
+  if (args.dataDir) setDataDir(args.dataDir);
+  const { connectCommand } = await import("./connect.ts");
+  await connectCommand(args.rest.slice(1), args.port);
 } else {
   if (args.dataDir !== undefined) setDataDir(args.dataDir);
   bootstrapConfig();
