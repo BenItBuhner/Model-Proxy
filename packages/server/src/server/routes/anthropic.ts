@@ -14,7 +14,6 @@ import {
   ConfigNotFoundError,
   ConfigParseError,
   ConfigValidationError,
-  modelConfigLoader,
 } from "../../config/model-loader.ts";
 import { createLogger } from "../../observability/logger.ts";
 import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
@@ -22,7 +21,7 @@ import { StreamUsageTracker } from "../../observability/stream-usage.ts";
 import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
 import { RouteExecutionError } from "../../providers/errors.ts";
 import { EnforceRouter, EnforceValidationError } from "../../routing/enforce/index.ts";
-import { FallbackRouter } from "../../routing/fallback.ts";
+import { chatConfig, ConnectRouter } from "../../connect/router.ts";
 // Fusion is an optional module: only type imports are static; the runtime
 // implementation is loaded lazily when a fusion-enabled model is requested.
 import type { FusionRouter } from "../../routing/fusion/fusion-router.ts";
@@ -117,7 +116,7 @@ export function createAnthropicRoutes(): Hono {
     }
     let modelConfig: ModelRoutingConfig;
     try {
-      modelConfig = modelConfigLoader.loadConfig(request.model);
+      modelConfig = chatConfig(request.model);
     } catch (err) {
       if (err instanceof ConfigNotFoundError) {
         const retired = retiredModelInfo(request.model);
@@ -141,7 +140,7 @@ export function createAnthropicRoutes(): Hono {
       throw err;
     }
 
-    const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
+    const fallback = new ConnectRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
     const enforce = new EnforceRouter(fallback);
     const overrides = {
       header: c.req.header("x-enforce-tool-call"),
@@ -173,7 +172,8 @@ export function createAnthropicRoutes(): Hono {
       return c.json(formatAnthropicError(429, limitDecision.reason ?? "Rate limit exceeded"), 429);
     }
 
-    const signal = c.req.raw.signal;
+    const cancelled = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
     const recordAbort = () => {
       recordRequestAbort({
         requestId,
@@ -202,6 +202,9 @@ export function createAnthropicRoutes(): Hono {
 
     if (isStream) {
       const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled.abort();
+        },
         async start(controller) {
           const encoder = new TextEncoder();
           // If the client disconnects, controller.enqueue throws. Every write

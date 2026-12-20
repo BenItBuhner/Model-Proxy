@@ -190,7 +190,7 @@ function anthropicArgsFor(
   return anthropicArgsFromRequest(request, model);
 }
 
-function convertRequest(
+export function convertRequest(
   request: Record<string, unknown>,
   from: ExecProtocol,
   to: ExecProtocol,
@@ -344,7 +344,7 @@ export function routeBodyDefaultsFor(
   return out;
 }
 
-function convertResponse(
+export function convertResponse(
   response: Record<string, unknown>,
   from: ExecProtocol,
   to: ExecProtocol,

@@ -1,3 +1,6 @@
+import { convertRequest, convertResponse } from "../routing/executor.ts";
+import { clientStream } from "./protocol.ts";
+import { hasCompactionTrigger } from "../format/compaction.ts";
 import { ModelRoutingConfigSchema, RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
 import { ConfigNotFoundError, modelConfigLoader } from "../config/model-loader.ts";
 import { FallbackRouter, type CallWithFallbackArgs } from "../routing/fallback.ts";
@@ -33,6 +36,13 @@ function selected(args: CallWithFallbackArgs, { route, link }: Candidate) {
 }
 export class ConnectRouter extends FallbackRouter {
   private plan(args: CallWithFallbackArgs) {
+    if (
+      args.targetProtocol === "responses" &&
+      (args.requestData.background ||
+        args.requestData.conversation !== undefined ||
+        hasCompactionTrigger(args.requestData))
+    )
+      return [];
     const peers = available().filter((x) => x.route.logical === args.logicalModel);
     if (!peers.length) return [];
     const image = analyzeRequestForRouting(args.requestData).hasMultimodalContent;
@@ -84,13 +94,19 @@ export class ConnectRouter extends FallbackRouter {
         let result;
         for await (const data of link.request(
           route,
-          { ...args.requestData, stream: false },
+          { ...convertRequest(args.requestData, args.targetProtocol, "openai"), stream: false },
           args.signal,
         ))
           result = JSON.parse(data);
         if (!result?.choices?.length) throw Error("Invalid peer response");
         selected(args, candidate);
-        return result as Record<string, unknown>;
+        return convertResponse(
+          result,
+          "openai",
+          args.targetProtocol,
+          args.logicalModel,
+          args.requestData,
+        );
       } catch (error) {
         last = error;
         log.warn("chat attempt failed", { peer: candidate?.link.id });
@@ -103,10 +119,26 @@ export class ConnectRouter extends FallbackRouter {
   ): AsyncGenerator<string, void, unknown> {
     const plan = this.plan(args);
     if (!plan.length) return yield* super.streamWithFallback(args);
-    yield* recover(
-      args.requestData,
+    // Keep native local streams untouched when local capacity wins.
+    if (args.targetProtocol !== "openai" && !plan[0]?.candidate) {
+      plan.shift();
+      let committed = false;
+      try {
+        for await (const chunk of super.streamWithFallback(args)) {
+          committed = true;
+          yield chunk;
+        }
+        return;
+      } catch (error) {
+        if (committed || !plan.length || args.signal?.aborted) throw error;
+      }
+    }
+    const chat = convertRequest(args.requestData, args.targetProtocol, "openai");
+    const stream = recover(
+      chat,
       plan.map(({ candidate }) => (requestData) => {
-        if (!candidate) return super.streamWithFallback({ ...args, requestData });
+        if (!candidate)
+          return super.streamWithFallback({ ...args, requestData, targetProtocol: "openai" });
         return (async function* () {
           let first = true;
           for await (const chunk of candidate.link.request(
@@ -122,5 +154,6 @@ export class ConnectRouter extends FallbackRouter {
       }),
       args.signal,
     );
+    yield* clientStream(args, stream);
   }
 }

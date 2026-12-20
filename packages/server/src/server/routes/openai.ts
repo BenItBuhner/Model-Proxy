@@ -668,7 +668,7 @@ async function handleResponsesNative(
   }
   let modelConfig: ModelRoutingConfig;
   try {
-    modelConfig = modelConfigLoader.loadConfig(model);
+    modelConfig = chatConfig(model);
   } catch (err) {
     if (err instanceof ConfigNotFoundError) {
       const retired = retiredModelInfo(model);
@@ -767,12 +767,16 @@ async function handleResponsesNative(
     enforceEnabled: false,
   });
 
-  const fallback = new FallbackRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
+  const fallback = new ConnectRouter({ principal: p, clientHeaders: captureClientHeaders(c) });
   const extraHeaders = buildUpstreamExtraHeaders(c);
-  const signal = c.req.raw.signal;
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
 
   if (isStream) {
     const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.abort();
+      },
       async start(controller) {
         const encoder = new TextEncoder();
         let clientGone = false;
@@ -1361,7 +1365,8 @@ async function handleChatCompletions(
     );
   }
 
-  const signal = c.req.raw.signal;
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([c.req.raw.signal, cancelled.signal]);
   const recordAbort = () => {
     recordRequestAbort({
       requestId,
@@ -1394,6 +1399,9 @@ async function handleChatCompletions(
       resolveRouteHeaders = resolve;
     });
     const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.abort();
+      },
       async start(controller) {
         const encoder = new TextEncoder();
         // If the client disconnects, controller.enqueue throws. Every write
