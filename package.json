@@ -30,8 +30,9 @@
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run build:web && bun run build:cli"
   },
   "overrides": {
+    "es-toolkit": "1.53.1",
     "postcss": "8.5.31",
-    "postcss-selector-parser": "7.1.7",
+    "postcss-selector-parser": "7.1.8",
     "protobufjs": "7.6.6",
     "source-map-js": "1.2.2"
   },
