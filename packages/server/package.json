@@ -20,21 +20,21 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@clerk/backend": "3.36.2",
-    "@grpc/grpc-js": "^1.14.6",
-    "@grpc/proto-loader": "^0.8.0",
+    "@clerk/backend": "3.41.0",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@model-proxy/contracts": "workspace:*",
-    "convex": "1.51.1",
-    "hono": "^4.13.13",
-    "nodemailer": "7.0.13",
+    "convex": "1.52.0",
+    "hono": "^5.0.3",
+    "nodemailer": "10.6.8",
     "tweetnacl": "1.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.1.14",
+    "@types/bun": "^1.5.0",
     "@types/nodemailer": "8.0.2",
-    "openai": "^6.49.0",
-    "typescript": "^5.6.3"
+    "openai": "^7.80.0",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "bun": ">=1.4.4 <2"
