@@ -9,6 +9,7 @@ import {
   getRawModelConfig,
   listModelConfigs,
 } from "./model-writer.ts";
+import { privacyConfigLoader, readCustomRulesFile } from "../privacy/config.ts";
 
 /**
  * Compose a configuration bundle from the current on-disk state so another
@@ -65,6 +66,11 @@ export function exportBundle(): ConfigBundle {
     if (group.length > 0) apiKeys[providerName] = group;
   }
 
+  const privacySnapshot = privacyConfigLoader.getSnapshot();
+  const customPrivacyRules = readCustomRulesFile()
+    .filter((rule) => rule.type !== "literal")
+    .map((rule) => rule as unknown as Record<string, unknown>);
+
   const bundle: ConfigBundle = {
     version: "1.0.0",
     exported_at: new Date().toISOString(),
@@ -79,6 +85,10 @@ export function exportBundle(): ConfigBundle {
       models,
       environment,
       api_keys: apiKeys,
+    },
+    privacy: {
+      policy: privacySnapshot.globalConfig as Record<string, unknown>,
+      rules: customPrivacyRules,
     },
   };
 

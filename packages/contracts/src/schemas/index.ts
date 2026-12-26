@@ -10,3 +10,4 @@ export * from "./reasoning.ts";
 export * from "./config-bundle.ts";
 export * from "./audio-wire.ts";
 export * from "./audio-routing.ts";
+export * from "./privacy.ts";

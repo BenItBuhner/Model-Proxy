@@ -9,9 +9,12 @@ import { createAnthropicRoutes } from "./routes/anthropic.ts";
 import { createAudioRoutes } from "./routes/audio.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createOpenAIRoutes } from "./routes/openai.ts";
+import { createPrivacyAdminRoutes } from "./routes/privacy.ts";
+import { createKimiWorkerRoutes } from "./routes/kimi-worker.ts";
 import { createPrismWorkerRoutes } from "./routes/prism-worker.ts";
 import { createStaticUIRoutes } from "./routes/static-ui.ts";
 import { isDraining } from "./lifecycle.ts";
+import { getPrivacyContext, unregisterPrivacyContext } from "../privacy/request-registry.ts";
 
 const log = createLogger("server");
 
@@ -44,7 +47,9 @@ export function createApp(): Hono {
   app.route("/", createAudioRoutes());
   app.route("/", createAccountRoutes());
   app.route("/", createAdminRoutes());
+  app.route("/", createPrivacyAdminRoutes());
   app.route("/", createPrismWorkerRoutes());
+  app.route("/", createKimiWorkerRoutes());
   // Mounted last: serves the admin UI for every non-API path, including `/`.
   app.route("/", createStaticUIRoutes());
 
@@ -62,16 +67,23 @@ export function createApp(): Hono {
 
   app.onError((err, c) => {
     const requestId = c.get("requestId");
+    const privacy = requestId !== undefined ? getPrivacyContext(requestId) : undefined;
+    const rawMessage = err.message || "Internal server error";
+    const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
     log.error("unhandled error", {
       requestId,
       err,
       path: c.req.path,
       method: c.req.method,
     });
+    if (privacy !== undefined && requestId !== undefined) {
+      privacy.finish();
+      unregisterPrivacyContext(requestId);
+    }
     return c.json(
       {
         error: {
-          message: err.message || "Internal server error",
+          message,
           type: "internal_server_error",
           request_id: requestId,
         },

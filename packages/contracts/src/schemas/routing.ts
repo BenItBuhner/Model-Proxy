@@ -3,6 +3,7 @@ import { EnforceToolCallConfigSchema } from "./enforce.ts";
 import { FusionConfigSchema } from "./fusion.ts";
 import { HedgedRoutingConfigSchema } from "./hedged.ts";
 import { PricingConfigSchema } from "./pricing.ts";
+import { PrivacyConfigSchema } from "./privacy.ts";
 
 export const RouteCapabilitiesSchema = z
   .object({
@@ -79,6 +80,8 @@ export const ModelRoutingConfigSchema = z
     hedged_routing: HedgedRoutingConfigSchema.optional(),
     /** When present, the request is dispatched to FusionRouter for multi-model orchestration. */
     fusion: FusionConfigSchema.optional(),
+    /** Optional Privacy Shield override for this logical model. */
+    privacy: PrivacyConfigSchema.optional(),
     /** Buffer streamed tool-call deltas until the upstream completes the tool call. */
     buffer_partial_tool_calls: z.boolean().default(false),
     /** Re-chunk streamed content deltas into a smooth, paced stream. */

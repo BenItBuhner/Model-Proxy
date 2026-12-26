@@ -47,6 +47,13 @@ import {
   recordRequestProgress,
   recordRequestStart,
 } from "../request-log.ts";
+import type { PrivacyContext } from "../../privacy/context.ts";
+import {
+  createPrivacyStreamProcessor,
+  privacyBlockedResponse,
+  privacyContextForRequest,
+  requestToolsFromRequest,
+} from "../../privacy/integration.ts";
 
 const log = createLogger("routes.anthropic");
 const MAX_CAPTURED_STREAM_CHARS = parsePositiveInt(process.env.STREAM_CAPTURE_MAX_CHARS) ?? 250_000;
@@ -88,7 +95,7 @@ export function createAnthropicRoutes(): Hono {
     }
 
     const request = parsed.data;
-    const requestDict: Record<string, unknown> = { ...request };
+    let requestDict: Record<string, unknown> = { ...request };
     const isStream = Boolean(requestDict["stream"]);
     const p = principal(c);
     const estimatedPromptTokens = estimateRequestTokens(requestDict);
@@ -123,6 +130,24 @@ export function createAnthropicRoutes(): Hono {
         );
       }
       throw err;
+    }
+
+    const privacy = privacyContextForRequest(c, {
+      requestId,
+      model: request.model,
+      modelConfig,
+      requestDict,
+      ...(p !== undefined ? { principalId: p.userId ?? p.id } : {}),
+    });
+    let requestTools: unknown[] | undefined;
+    if (privacy !== undefined) {
+      await privacy.prepareRequest(requestDict);
+      const sanitizedRequest = privacy.sanitizeRequest(requestDict, "anthropic");
+      if (sanitizedRequest.blocked !== undefined) {
+        return privacyBlockedResponse(c, "anthropic", sanitizedRequest.blocked);
+      }
+      requestDict = sanitizedRequest.request;
+      requestTools = requestToolsFromRequest(requestDict);
     }
 
     const fallback = new FallbackRouter({ principal: p });
@@ -180,6 +205,8 @@ export function createAnthropicRoutes(): Hono {
         isStream,
         signal,
         principalValue: p,
+        privacy,
+        requestTools,
       });
     }
 
@@ -224,6 +251,12 @@ export function createAnthropicRoutes(): Hono {
                   captureText: captureStreamPayload,
                   maxCapturedChars: MAX_CAPTURED_STREAM_CHARS,
                 });
+                const privacyStream = privacy !== undefined
+                  ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
+                  : undefined;
+                const privacyStorageStream = privacy !== undefined
+                  ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools, { rehydrate: false, recordFindings: false })
+                  : undefined;
                 const generator = enforceConfig.enabled
                   ? enforce.stream({
                       logicalModel: request.model,
@@ -241,13 +274,33 @@ export function createAnthropicRoutes(): Hono {
                       ...(signal !== undefined ? { signal } : {}),
                     });
                 for await (const chunk of generator) {
-                  streamUsage.ingest(chunk);
-                  if (!safeEnqueue(chunk)) break;
-                  recordRequestProgress({
-                    requestId,
-                    streamBytes: Buffer.byteLength(chunk, "utf8"),
-                    streamChunkCount: 1,
-                  });
+                  if (privacyStorageStream !== undefined) {
+                    for (const storageChunk of privacyStorageStream.push(chunk)) streamUsage.ingest(storageChunk);
+                  } else {
+                    streamUsage.ingest(chunk);
+                  }
+                  const outChunks = privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
+                  for (const outChunk of outChunks) {
+                    if (!safeEnqueue(outChunk)) break;
+                    recordRequestProgress({
+                      requestId,
+                      streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                      streamChunkCount: 1,
+                    });
+                  }
+                }
+                if (privacyStorageStream !== undefined) {
+                  for (const storageChunk of privacyStorageStream.finish()) streamUsage.ingest(storageChunk);
+                }
+                if (privacyStream !== undefined) {
+                  for (const outChunk of privacyStream.finish()) {
+                    if (!safeEnqueue(outChunk)) break;
+                    recordRequestProgress({
+                      requestId,
+                      streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                      streamChunkCount: 1,
+                    });
+                  }
                 }
                 try {
                   controller.close();
@@ -268,8 +321,9 @@ export function createAnthropicRoutes(): Hono {
                 });
               } catch (err) {
                 const status = err instanceof RoutingError ? routingErrorStatus(err) : 500;
-                const message =
+                const rawMessage =
                   err instanceof Error ? err.message : `Streaming error: ${String(err)}`;
+                const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
                 const errorPayload = formatAnthropicError(status, message);
                 safeEnqueue(`data: ${JSON.stringify(errorPayload)}\n\n`);
                 try {
@@ -340,23 +394,51 @@ export function createAnthropicRoutes(): Hono {
               ...(p !== undefined ? { principal: p } : {}),
               ...(signal !== undefined ? { signal } : {}),
             });
-        const responseObj: Record<string, unknown> = {
+        let responseObj: Record<string, unknown> = {
           ...response,
           model: request.model,
         };
+        if (privacy !== undefined) {
+          await privacy.prepareResponse(responseObj);
+          const sanitizedResponse = privacy.sanitizeResponse(responseObj, "anthropic", { requestTools });
+          if (sanitizedResponse.blocked !== undefined) {
+            const totalMs = Math.round(performance.now() - startedAt);
+            recordRequestFinish({
+              requestId,
+              responseStatus: sanitizedResponse.blocked.status,
+              responseTimeMs: totalMs,
+              errorMessage: sanitizedResponse.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            emit({
+              type: "request.finished",
+              at: nowIso(),
+              status: sanitizedResponse.blocked.status,
+              totalMs,
+              errorType: "PrivacyBlocked",
+              errorMessage: sanitizedResponse.blocked.message,
+            });
+            return privacyBlockedResponse(c, "anthropic", sanitizedResponse.blocked);
+          }
+          responseObj = sanitizedResponse.response as Record<string, unknown>;
+        }
+        const storageResponseObj = privacy !== undefined
+          ? privacy.sanitizeForStorage({ ...response, model: request.model }, { recordFindings: false })
+          : responseObj;
         const totalMs = Math.round(performance.now() - startedAt);
         recordRequestFinish({
           requestId,
           responseStatus: 200,
           responseTimeMs: totalMs,
-          responseBody: responseObj,
+          responseBody: storageResponseObj,
         });
         emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
         return c.json(responseObj);
       } catch (err) {
         const totalMs = Math.round(performance.now() - startedAt);
         if (err instanceof RoutingError) {
-          const message = `All routes failed for model '${request.model}': ${err.summary()}`;
+          const rawMessage = `All routes failed for model '${request.model}': ${err.summary()}`;
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           const status = routingErrorStatus(err);
           recordRequestFinish({
             requestId,
@@ -378,13 +460,14 @@ export function createAnthropicRoutes(): Hono {
         }
         if (err instanceof RouteExecutionError) {
           const status = (err.statusCode ?? 502) as ContentfulStatusCode;
+          const message = privacy !== undefined ? privacy.sanitizeError(err.message) : err.message;
           recordRequestFinish({
             requestId,
             responseStatus: status,
             responseTimeMs: totalMs,
-            errorMessage: err.message,
+            errorMessage: message,
             errorType: err.name,
-            responseBody: formatAnthropicError(status, err.message),
+            responseBody: formatAnthropicError(status, message),
           });
           emit({
             type: "request.finished",
@@ -392,12 +475,13 @@ export function createAnthropicRoutes(): Hono {
             status,
             totalMs,
             errorType: err.name,
-            errorMessage: err.message,
+            errorMessage: message,
           });
-          return c.json(formatAnthropicError(status, err.message), status);
+          return c.json(formatAnthropicError(status, message), status);
         }
         if (err instanceof EnforceValidationError) {
-          const message = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
+          const rawMessage = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           recordRequestFinish({
             requestId,
             responseStatus: 502,
@@ -417,7 +501,8 @@ export function createAnthropicRoutes(): Hono {
           return c.json(formatAnthropicError(502, message), 502);
         }
         log.error("unexpected error in /v1/messages", { err });
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
         const errType = err instanceof Error ? err.name : "Unknown";
         recordRequestFinish({
           requestId,
@@ -456,6 +541,8 @@ async function handleAnthropicFusionRequest({
   isStream,
   signal,
   principalValue,
+  privacy,
+  requestTools,
 }: {
   c: Context;
   requestId: string;
@@ -466,6 +553,8 @@ async function handleAnthropicFusionRequest({
   isStream: boolean;
   signal: AbortSignal;
   principalValue: ReturnType<typeof principal>;
+  privacy?: PrivacyContext;
+  requestTools?: unknown[];
 }): Promise<Response> {
   const fusionConfig = modelConfig.fusion;
   if (!fusionConfig?.enabled) {
@@ -474,11 +563,14 @@ async function handleAnthropicFusionRequest({
   const { getSharedFusionRouter } = await import("../../routing/fusion/fusion-router.ts");
   const fusionRouter = getSharedFusionRouter();
   const messages = (requestDict["messages"] as unknown[]) ?? [];
+  const effectiveFusionConfig = privacy !== undefined && fusionConfig.cache?.enabled === true
+    ? { ...fusionConfig, cache: { ...fusionConfig.cache, enabled: false } }
+    : fusionConfig;
   const fusionCtx: FusionRequestContext = {
     logicalModel,
     fusionConfig: {
-      ...fusionConfig,
-      fusion: { ...fusionConfig.fusion, wire_protocol: "anthropic" },
+      ...effectiveFusionConfig,
+      fusion: { ...effectiveFusionConfig.fusion, wire_protocol: "anthropic" },
     },
     requestData: requestDict,
     clientProtocol: "anthropic",
@@ -501,17 +593,46 @@ async function handleAnthropicFusionRequest({
     });
     try {
       if (isStream) {
-        return handleAnthropicFusionStream(fusionRouter, fusionCtx, requestId, startedAt);
+        return handleAnthropicFusionStream(fusionRouter, fusionCtx, requestId, startedAt, privacy, requestTools);
       }
 
       const result = await fusionRouter.route(fusionCtx);
-      const response = anthropicFusionResponse(requestId, logicalModel, result);
+      let response = anthropicFusionResponse(requestId, logicalModel, result);
+      if (privacy !== undefined) {
+        await privacy.prepareResponse(response);
+        const sanitized = privacy.sanitizeResponse(response, "anthropic", { requestTools });
+        if (sanitized.blocked !== undefined) {
+          const totalMs = Math.round(performance.now() - startedAt);
+          recordRequestFinish({
+            requestId,
+            responseStatus: sanitized.blocked.status,
+            responseTimeMs: totalMs,
+            errorMessage: sanitized.blocked.message,
+            errorType: "PrivacyBlocked",
+            resolvedProvider: "fusion",
+            resolvedModel: result.fusedByModelRouting,
+          });
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status: sanitized.blocked.status,
+            totalMs,
+            errorType: "PrivacyBlocked",
+            errorMessage: sanitized.blocked.message,
+          });
+          return privacyBlockedResponse(c, "anthropic", sanitized.blocked);
+        }
+        response = sanitized.response as Record<string, unknown>;
+      }
+      const storageResponse = privacy !== undefined
+        ? privacy.sanitizeForStorage(anthropicFusionResponse(requestId, logicalModel, result), { recordFindings: false })
+        : response;
       const totalMs = Math.round(performance.now() - startedAt);
       recordRequestFinish({
         requestId,
         responseStatus: 200,
         responseTimeMs: totalMs,
-        responseBody: response,
+        responseBody: storageResponse,
         promptTokens: result.usage?.promptTokens,
         completionTokens: result.usage?.completionTokens,
         totalTokens: result.usage?.totalTokens,
@@ -520,11 +641,15 @@ async function handleAnthropicFusionRequest({
         resolvedProvider: "fusion",
         resolvedModel: result.fusedByModelRouting,
       });
-      emit({ type: "request.finished", at: nowIso(), status: 200, totalMs, fusionTrace: result.fusionTrace } as any);
+      const sanitizedTrace = privacy !== undefined
+        ? privacy.sanitizeForStorage(result.fusionTrace, { recordFindings: false })
+        : result.fusionTrace;
+      emit({ type: "request.finished", at: nowIso(), status: 200, totalMs, fusionTrace: sanitizedTrace } as any);
       return c.json(response);
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);
-      const message = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
       const errorType = err instanceof Error ? err.name : "FusionError";
       const errorPayload = formatAnthropicError(500, `Fusion error: ${message}`);
       recordRequestFinish({
@@ -546,6 +671,8 @@ function handleAnthropicFusionStream(
   fusionCtx: FusionRequestContext,
   requestId: string,
   startedAt: number,
+  privacy?: PrivacyContext,
+  requestTools?: unknown[],
 ): Response {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -570,13 +697,25 @@ function handleAnthropicFusionStream(
       }, Math.max(1_000, Math.floor(STREAM_HEARTBEAT_MS / 2)));
 
       let status = 200;
+      const privacyStream = privacy !== undefined
+        ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
+        : undefined;
       try {
         for await (const event of fusionRouter.stream(fusionCtx)) {
-          if (!safeEnqueue(event)) break;
+          const outEvents = privacyStream !== undefined ? privacyStream.push(event) : [event];
+          for (const outEvent of outEvents) {
+            if (!safeEnqueue(outEvent)) break;
+          }
+        }
+        if (privacyStream !== undefined) {
+          for (const outEvent of privacyStream.finish()) {
+            if (!safeEnqueue(outEvent)) break;
+          }
         }
       } catch (err) {
         status = 500;
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
         const payload = { type: "error", error: { type: "api_error", message: `Fusion error: ${message}` } };
         safeEnqueue(`event: error\ndata: ${JSON.stringify(payload)}\n\n`);
       } finally {
@@ -633,7 +772,9 @@ function handleAnthropicFusionStream(
         totalMs,
       };
       if (fusionCtx.streamFusionTrace !== undefined) {
-        finishEvent["fusionTrace"] = fusionCtx.streamFusionTrace;
+        finishEvent["fusionTrace"] = privacy !== undefined
+          ? privacy.sanitizeForStorage(fusionCtx.streamFusionTrace, { recordFindings: false })
+          : fusionCtx.streamFusionTrace;
       }
       emit(finishEvent as never);
     },

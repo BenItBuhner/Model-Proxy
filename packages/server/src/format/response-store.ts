@@ -26,6 +26,8 @@ export interface StoredResponseEntry {
   instructions?: string;
   /** Snapshot of the Responses object returned to the client. */
   response: Record<string, unknown>;
+  /** Sealed Privacy Shield vault snapshot for previous_response_id chaining. */
+  vaultBlob?: string;
   store: boolean;
 }
 
@@ -56,7 +58,7 @@ export class ResponseStore {
     let entry = this.map.get(id);
     if (entry === undefined) {
       const row = getOperationalDb().query(
-        `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json
+        `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, vault_blob
          FROM responses WHERE id = $id AND expires_at > $now`,
       ).get({ $id: id, $now: new Date().toISOString() }) as ResponseRow | null;
       if (row !== null) {
@@ -88,9 +90,9 @@ export class ResponseStore {
     const expiresAt = new Date(entry.createdAt * 1000 + this.ttlMs).toISOString();
     getOperationalDb().query(
       `INSERT INTO responses (
-         id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, expires_at
+         id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, vault_blob, expires_at
        ) VALUES (
-         $id, $owner_id, $model, $created_at, $status, $messages_json, $response_json, $store_enabled, $input_json, $expires_at
+         $id, $owner_id, $model, $created_at, $status, $messages_json, $response_json, $store_enabled, $input_json, $vault_blob, $expires_at
        ) ON CONFLICT(id) DO UPDATE SET
          owner_id = excluded.owner_id,
          model = excluded.model,
@@ -100,6 +102,7 @@ export class ResponseStore {
          response_json = excluded.response_json,
          store_enabled = excluded.store_enabled,
          input_json = excluded.input_json,
+         vault_blob = excluded.vault_blob,
          expires_at = excluded.expires_at`,
     ).run({
       $id: entry.id,
@@ -111,6 +114,7 @@ export class ResponseStore {
       $response_json: JSON.stringify(entry.response),
       $store_enabled: entry.store ? 1 : 0,
       $input_json: JSON.stringify(entry.inputItems ?? []),
+      $vault_blob: entry.vaultBlob ?? null,
       $expires_at: expiresAt,
     });
     while (this.map.size > this.maxEntries) {
@@ -155,6 +159,7 @@ interface ResponseRow {
   response_json: string;
   store_enabled: number;
   input_json: string;
+  vault_blob: string | null;
 }
 
 function rowToEntry(row: ResponseRow): StoredResponseEntry | undefined {
@@ -174,6 +179,7 @@ function rowToEntry(row: ResponseRow): StoredResponseEntry | undefined {
       messages: messages as Array<Record<string, unknown>>,
       inputItems,
       response: response as Record<string, unknown>,
+      ...(row.vault_blob !== null ? { vaultBlob: row.vault_blob } : {}),
       store: row.store_enabled !== 0,
     };
   } catch {

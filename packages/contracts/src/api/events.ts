@@ -231,6 +231,55 @@ export type RequestEvent =
       trace?: Record<string, unknown>;
     }
   | {
+      type: "privacy.started";
+      at: string;
+      mode: "off" | "audit" | "enforce";
+      profile: "fast" | "balanced" | "strict";
+      model?: string;
+    }
+  | {
+      type: "privacy.finding";
+      at: string;
+      ruleId: string;
+      kind: string;
+      action: string;
+      source: string;
+      direction: string;
+      fieldPath?: string;
+      spanLength: number;
+      confidence?: number;
+      tokenId?: string;
+    }
+  | {
+      type: "privacy.classifier";
+      at: string;
+      model: string;
+      latencyMs: number;
+      timeout: boolean;
+      degraded: boolean;
+    }
+  | {
+      type: "privacy.blocked";
+      at: string;
+      reason: string;
+      ruleId?: string;
+      kind?: string;
+      tool?: string;
+      status?: number;
+    }
+  | {
+      type: "privacy.finished";
+      at: string;
+      findings: number;
+      blocked: boolean;
+      blockedToolCalls: number;
+      latencyMs: number;
+      rehydrations: number;
+      vaultEntries: number;
+      byKind?: Record<string, number>;
+      byAction?: Record<string, number>;
+    }
+  | {
       type: "request.finished";
       at: string;
       status: number;

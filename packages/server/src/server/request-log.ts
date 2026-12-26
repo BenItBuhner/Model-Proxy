@@ -12,6 +12,7 @@ import {
 import { commitRequestUsage } from "../storage/limit-store.ts";
 import { writeCompletionEnvelope } from "../storage/completion-store.ts";
 import { writeRequestMetric } from "../storage/metrics-store.ts";
+import { getPrivacyContext, unregisterPrivacyContext } from "../privacy/request-registry.ts";
 import type { CompletionEnvelope } from "../storage/types.ts";
 
 export interface StartEntry {
@@ -86,6 +87,7 @@ const STALE_INFLIGHT_MS =
   parseOptionalPositiveInt(process.env.REQUEST_LOG_STALE_RUNNING_MS) ?? 30 * 60 * 1000;
 
 export function recordRequestStart(entry: StartEntry): void {
+  const privacy = getPrivacyContext(entry.requestId);
   inflight.set(entry.requestId, {
     requestId: entry.requestId,
     timestamp: new Date().toISOString(),
@@ -134,6 +136,15 @@ export function recordRequestStart(entry: StartEntry): void {
     startedAtEpochMs: Date.now(),
     requestBody: entry.requestBody,
     persistCompletions: entry.persistCompletions,
+    ...(privacy !== undefined
+      ? {
+          privacyMode: privacy.policy.mode,
+          privacyProfile: privacy.policy.profile,
+          privacyFindings: 0,
+          privacyBlocked: false,
+          privacyLatencyMs: 0,
+        }
+      : {}),
   });
 }
 
@@ -167,6 +178,7 @@ export function recordRequestFinish(entry: FinishEntry): void {
   const base = inflight.get(entry.requestId);
   if (base === undefined) return;
   inflight.delete(entry.requestId);
+  const privacy = getPrivacyContext(entry.requestId);
   const completedAt = new Date().toISOString();
   const resolvedProvider = entry.resolvedProvider ?? base.resolvedProvider;
   const resolvedModel = entry.resolvedModel ?? base.resolvedModel;
@@ -258,6 +270,15 @@ export function recordRequestFinish(entry: FinishEntry): void {
     savedCostUsd: costs.savedCostUsd,
     streamChunkCount: base?.streamChunkCount,
     streamBytes: base?.streamBytes,
+    ...(privacy !== undefined
+      ? {
+          privacyMode: privacy.policy.mode,
+          privacyProfile: privacy.policy.profile,
+          privacyFindings: privacy.findings.length,
+          privacyBlocked: privacy.blocked !== undefined,
+          privacyLatencyMs: Date.now() - privacy.startedAt,
+        }
+      : {}),
   };
 
   requestLogRingBuffer.record(record);
@@ -265,6 +286,10 @@ export function recordRequestFinish(entry: FinishEntry): void {
   commitUsage(record);
   if ((base.persistCompletions ?? completionPersistenceDefault()) === true) {
     persistCompletion(record, base, entry, usageForAnalytics, costs, cache);
+  }
+  if (privacy !== undefined) {
+    privacy.finish();
+    unregisterPrivacyContext(entry.requestId);
   }
 }
 

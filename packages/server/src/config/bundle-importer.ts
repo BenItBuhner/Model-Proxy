@@ -17,6 +17,12 @@ import {
   type ImportOptions,
   type ImportReport,
 } from "@model-proxy/contracts/schemas/config-bundle.ts";
+import {
+  PrivacyConfigSchema,
+  PrivacyRuleSchema,
+  type PrivacyRule,
+} from "@model-proxy/contracts/schemas/privacy.ts";
+import { writeCustomRulesFile, writePrivacyPolicyFile } from "../privacy/config.ts";
 import { createLogger } from "../observability/logger.ts";
 import {
   getRawProviderConfig,
@@ -50,12 +56,14 @@ function defaultSections(opts: ImportOptions | undefined): {
   providers: boolean;
   models: boolean;
   env: boolean;
+  privacy: boolean;
 } {
   const s = opts?.sections ?? {};
   return {
     providers: s.providers !== false,
     models: s.models !== false,
     env: s.env !== false,
+    privacy: s.privacy !== false,
   };
 }
 
@@ -397,6 +405,50 @@ export function applyBundle(
     envDiff = computeEnvDiff(bundle, false);
   }
 
+  let privacyReport: ImportReport["privacy"];
+  let appliedPrivacy = 0;
+  if (sections.privacy && bundle.privacy !== undefined) {
+    const errors: string[] = [];
+    let policyApplied = false;
+    let rulesApplied = 0;
+    if (bundle.privacy.policy !== undefined) {
+      const parsedPolicy = PrivacyConfigSchema.safeParse(bundle.privacy.policy);
+      if (parsedPolicy.success) {
+        try {
+          writePrivacyPolicyFile(parsedPolicy.data);
+          policyApplied = true;
+          appliedPrivacy += 1;
+        } catch (err) {
+          errors.push(`privacy policy: ${(err as Error).message}`);
+        }
+      } else {
+        errors.push(`privacy policy: ${parsedPolicy.error.message}`);
+      }
+    }
+    if (Array.isArray(bundle.privacy.rules)) {
+      const rules: PrivacyRule[] = [];
+      for (const rawRule of bundle.privacy.rules) {
+        if (typeof rawRule === "object" && rawRule !== null && (rawRule as Record<string, unknown>)["type"] === "literal") {
+          errors.push("privacy rules: literal rules are not imported from bundles");
+          continue;
+        }
+        const parsedRule = PrivacyRuleSchema.safeParse(rawRule);
+        if (parsedRule.success) rules.push(parsedRule.data);
+        else errors.push(`privacy rule: ${parsedRule.error.message}`);
+      }
+      if (rules.length > 0) {
+        try {
+          writeCustomRulesFile(rules);
+          rulesApplied = rules.length;
+          appliedPrivacy += rules.length;
+        } catch (err) {
+          errors.push(`privacy rules: ${(err as Error).message}`);
+        }
+      }
+    }
+    privacyReport = { policy_applied: policyApplied, rules_applied: rulesApplied, errors };
+  }
+
   return {
     providers: staged.providerDiff,
     models: staged.modelDiff,
@@ -407,9 +459,11 @@ export function applyBundle(
       providers: appliedProviders,
       models: appliedModels,
       env: appliedEnv,
+      ...(privacyReport !== undefined ? { privacy: appliedPrivacy } : {}),
     },
     paths,
     aborted: false,
+    ...(privacyReport !== undefined ? { privacy: privacyReport } : {}),
   };
 }
 

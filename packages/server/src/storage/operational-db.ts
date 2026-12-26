@@ -324,4 +324,24 @@ function runMigrations(database: Database): void {
       INSERT INTO schema_migrations (version, applied_at) VALUES (8, datetime('now'));
     `);
   }
+  if (version < 9) {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS privacy_vault (
+        token_id TEXT PRIMARY KEY,
+        session_hash TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        action TEXT NOT NULL,
+        value_ciphertext TEXT NOT NULL,
+        surrogate TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_privacy_vault_session ON privacy_vault(session_hash);
+      CREATE INDEX IF NOT EXISTS idx_privacy_vault_expires ON privacy_vault(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_privacy_vault_surrogate ON privacy_vault(session_hash, surrogate);
+      ALTER TABLE responses ADD COLUMN vault_blob TEXT;
+      INSERT INTO schema_migrations (version, applied_at) VALUES (9, datetime('now'));
+    `);
+  }
 }

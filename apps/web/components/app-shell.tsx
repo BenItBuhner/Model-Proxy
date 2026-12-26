@@ -32,6 +32,7 @@ const NAV: NavItem[] = [
   { label: "Models", href: "/models", audience: "admin" },
   { label: "Providers", href: "/providers", audience: "admin" },
   { label: "Config", href: "/config", audience: "admin" },
+  { label: "Privacy", href: "/privacy", audience: "admin" },
   { label: "Test environment", href: "/test-environment", audience: "admin" },
   { label: "Proxies", href: "/proxies", audience: "admin" },
   { label: "Users", href: "/users", audience: "admin" },
