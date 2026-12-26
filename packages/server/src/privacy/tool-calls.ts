@@ -90,7 +90,8 @@ function pathMatches(pattern: string, path: string): boolean {
   const normalizedPattern = normalizePath(pattern);
   const normalizedPath = normalizePath(path);
   if (normalizedPattern === normalizedPath) return true;
-  if (!normalizedPattern.includes(".") && normalizedPath.endsWith(`.${normalizedPattern}`)) return true;
+  if (!normalizedPattern.includes(".") && normalizedPath.endsWith(`.${normalizedPattern}`))
+    return true;
   const patternParts = normalizedPattern.split(".");
   const pathParts = normalizedPath.length === 0 ? [] : normalizedPath.split(".");
   const match = (pi: number, si: number): boolean => {

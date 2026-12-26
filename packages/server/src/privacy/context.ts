@@ -406,7 +406,9 @@ export class PrivacyContext {
         ...span,
         start: segment.start,
         end: segment.end,
-        ...(span.value !== undefined ? { value: span.value.slice(segment.start - span.start, segment.end - span.start) } : {}),
+        ...(span.value !== undefined
+          ? { value: span.value.slice(segment.start - span.start, segment.end - span.start) }
+          : {}),
       }));
   }
 

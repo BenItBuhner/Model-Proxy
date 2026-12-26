@@ -756,10 +756,7 @@ describe("wire-leak canary harness", () => {
     assertNoCanaries(recentRequestLogs(20), "request log");
     assertNoCanaries(readCompletionEnvelope(nonstreamId), "completion archive");
     assertNoCanaries(eventSink.get(nonstreamId), "event sink");
-    const stored = getGlobalResponseStore().get(
-      String(nonstreamBody["id"]),
-      "admin-key-owner",
-    );
+    const stored = getGlobalResponseStore().get(String(nonstreamBody["id"]), "admin-key-owner");
     expect(stored).toBeDefined();
     assertNoCanaries(stored, "response store");
     expect(stored?.vaultBlob).toBeDefined();

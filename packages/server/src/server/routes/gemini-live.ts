@@ -113,9 +113,7 @@ export function liveMediaBlockedForModel(model: LiveModelId): boolean {
   try {
     const modelConfig = modelConfigLoader.loadConfig(model);
     const policy = privacyConfigLoader.resolveForModel(modelConfig.privacy);
-    return (
-      policy.mode === "enforce" && (policy.audio === "block" || policy.images === "block")
-    );
+    return policy.mode === "enforce" && (policy.audio === "block" || policy.images === "block");
   } catch {
     return false;
   }

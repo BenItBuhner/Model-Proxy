@@ -435,7 +435,8 @@ export class PrivacyStreamProcessor {
             `openai:${choiceIndex}:reasoning_content`,
             delta["reasoning_content"],
             "reasoning",
-            (sanitized) => this.makeOpenAiTextEvent(obj, choiceIndex, "reasoning_content", sanitized),
+            (sanitized) =>
+              this.makeOpenAiTextEvent(obj, choiceIndex, "reasoning_content", sanitized),
             out,
           );
         }
@@ -931,12 +932,11 @@ export class PrivacyStreamProcessor {
         const itemId =
           typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
         const outputIndex = typeof obj["output_index"] === "number" ? obj["output_index"] : 0;
-        const rawArgs =
-          custom
-            ? item["input"]
-            : toolType === "local_shell_call" || toolType === "shell_call"
-              ? JSON.stringify(item["action"] ?? item["command"] ?? {})
-              : item["arguments"];
+        const rawArgs = custom
+          ? item["input"]
+          : toolType === "local_shell_call" || toolType === "shell_call"
+            ? JSON.stringify(item["action"] ?? item["command"] ?? {})
+            : item["arguments"];
         this.responsesTools.set(itemId, {
           itemId,
           outputIndex,
@@ -1012,12 +1012,11 @@ export class PrivacyStreamProcessor {
           buffer.doneEvent = cloneObject(obj);
           if (typeof item["name"] === "string" && buffer.name.length === 0)
             buffer.name = item["name"];
-          const rawArgs =
-            custom
-              ? item["input"]
-              : toolType === "local_shell_call" || toolType === "shell_call"
-                ? JSON.stringify(item["action"] ?? item["command"] ?? {})
-                : item["arguments"];
+          const rawArgs = custom
+            ? item["input"]
+            : toolType === "local_shell_call" || toolType === "shell_call"
+              ? JSON.stringify(item["action"] ?? item["command"] ?? {})
+              : item["arguments"];
           if (typeof rawArgs === "string" && buffer.args.length === 0) buffer.args = rawArgs;
           this.flushResponsesTool(itemId, out);
           return;

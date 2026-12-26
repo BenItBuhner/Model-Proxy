@@ -349,14 +349,7 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
   private rowToEntry(row: VaultRow): PrivacyVaultEntry {
     const value = openCredentialWithAad(
       row.value_ciphertext,
-      this.aad(
-        row.session_hash,
-        row.token_id,
-        row.kind,
-        row.action,
-        row.surrogate,
-        row.expires_at,
-      ),
+      this.aad(row.session_hash, row.token_id, row.kind, row.action, row.surrogate, row.expires_at),
     );
     return {
       tokenId: row.token_id,
@@ -972,10 +965,7 @@ export class PrivacyVault {
     this.backend.cleanup(Date.now());
     const now = Date.now();
     for (const [surrogate, entry] of [...this.surrogateMap.entries()]) {
-      if (
-        entry.expiresAt <= now ||
-        !this.backend.has(entry.tokenId, this.sessionHash)
-      ) {
+      if (entry.expiresAt <= now || !this.backend.has(entry.tokenId, this.sessionHash)) {
         this.surrogateMap.delete(surrogate);
       }
     }

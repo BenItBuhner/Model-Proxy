@@ -648,7 +648,12 @@ export class FusionRouter {
     // subagent should get another chance on the next equivalent turn instead
     // of being replayed from cache as degraded reasoning.
     if (cacheKey !== undefined && this.shouldCacheSubagentResults(subagentResults)) {
-      const cache = this.fusionCachePayload(ctx, subagentResults, subTasks, fusionResult.content ?? undefined);
+      const cache = this.fusionCachePayload(
+        ctx,
+        subagentResults,
+        subTasks,
+        fusionResult.content ?? undefined,
+      );
       this.reasoningCache.set(
         cacheKey,
         cache.subagentResults,
@@ -1614,10 +1619,7 @@ export class FusionRouter {
     fusedContent: string | undefined;
     messages: unknown[];
   } {
-    if (
-      ctx.privacy === undefined ||
-      ctx.privacy.policy?.storage.redactFusionCache === false
-    ) {
+    if (ctx.privacy === undefined || ctx.privacy.policy?.storage.redactFusionCache === false) {
       return {
         subagentResults,
         subTasks,
@@ -1636,10 +1638,7 @@ export class FusionRouter {
     return {
       subagentResults: sanitize(subagentResults) as SubagentResult[],
       subTasks: sanitize(subTasks) as SubTask[],
-      fusedContent:
-        fusedContent !== undefined
-          ? (sanitize(fusedContent) as string)
-          : undefined,
+      fusedContent: fusedContent !== undefined ? (sanitize(fusedContent) as string) : undefined,
       messages: sanitize(ctx.messages) as unknown[],
     };
   }

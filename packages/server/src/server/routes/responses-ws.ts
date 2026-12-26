@@ -42,10 +42,7 @@ import {
   requestToolsFromRequest,
   sealVaultBlob,
 } from "../../privacy/integration.ts";
-import {
-  getPrivacyContext,
-  unregisterPrivacyContext,
-} from "../../privacy/request-registry.ts";
+import { getPrivacyContext, unregisterPrivacyContext } from "../../privacy/request-registry.ts";
 
 export type WsData = { request: Request; principal?: Principal };
 

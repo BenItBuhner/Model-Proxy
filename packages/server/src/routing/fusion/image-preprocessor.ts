@@ -70,11 +70,7 @@ export class ImagePreprocessor {
     // Describe each message's images in sequence (or parallel for multiple images)
     const allDescriptions: string[] = [];
     for (const entry of imageMessages) {
-      const rawDescriptions = await this.describeImages(
-        ctx,
-        entry.images,
-        entry.assistantContext,
-      );
+      const rawDescriptions = await this.describeImages(ctx, entry.images, entry.assistantContext);
       const descriptions =
         ctx.privacy !== undefined
           ? rawDescriptions.map(

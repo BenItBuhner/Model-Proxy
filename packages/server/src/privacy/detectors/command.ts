@@ -128,12 +128,42 @@ function tokenizeShell(input: string): TokenizeResult {
             i += 3;
             continue;
           }
-          if (next === "n") { word += "\n"; hasWord = true; i++; continue; }
-          if (next === "r") { word += "\r"; hasWord = true; i++; continue; }
-          if (next === "t") { word += "\t"; hasWord = true; i++; continue; }
-          if (next === "\\") { word += "\\"; hasWord = true; i++; continue; }
-          if (next === "'") { word += "'"; hasWord = true; i++; continue; }
-          if (next === '"') { word += '"'; hasWord = true; i++; continue; }
+          if (next === "n") {
+            word += "\n";
+            hasWord = true;
+            i++;
+            continue;
+          }
+          if (next === "r") {
+            word += "\r";
+            hasWord = true;
+            i++;
+            continue;
+          }
+          if (next === "t") {
+            word += "\t";
+            hasWord = true;
+            i++;
+            continue;
+          }
+          if (next === "\\") {
+            word += "\\";
+            hasWord = true;
+            i++;
+            continue;
+          }
+          if (next === "'") {
+            word += "'";
+            hasWord = true;
+            i++;
+            continue;
+          }
+          if (next === '"') {
+            word += '"';
+            hasWord = true;
+            i++;
+            continue;
+          }
           word += next;
           hasWord = true;
           i++;
@@ -530,10 +560,7 @@ function parseTokens(
     }
   };
 
-  const skipOptions = (
-    args: string[],
-    optionsWithValue: Set<string>,
-  ): number => {
+  const skipOptions = (args: string[], optionsWithValue: Set<string>): number => {
     let index = 0;
     while (index < args.length) {
       const arg = args[index]!;
@@ -640,10 +667,7 @@ function parseTokens(
       }
     }
     if (argv0 === "timeout") {
-      const index = skipOptions(
-        args,
-        new Set(["-s", "-k", "--signal", "--kill-after"]),
-      );
+      const index = skipOptions(args, new Set(["-s", "-k", "--signal", "--kill-after"]));
       const commandIndex = index + 1;
       if (commandIndex < args.length) {
         const generated: ParsedSimpleCommand = {

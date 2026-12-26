@@ -116,7 +116,9 @@ export function privacySessionSeedFromRequest(c: Context): string | undefined {
 
 let sharedMemoryVaultBackend: MemoryVaultBackend | undefined;
 
-function vaultBackendForPolicy(backend: "memory" | "shared-sqlite"): MemoryVaultBackend | ReturnType<typeof createVaultBackend> {
+function vaultBackendForPolicy(
+  backend: "memory" | "shared-sqlite",
+): MemoryVaultBackend | ReturnType<typeof createVaultBackend> {
   if (backend === "shared-sqlite") return createVaultBackend("shared-sqlite");
   if (sharedMemoryVaultBackend === undefined) sharedMemoryVaultBackend = new MemoryVaultBackend();
   return sharedMemoryVaultBackend;

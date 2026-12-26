@@ -263,7 +263,9 @@ function parseHeaderMode(raw: string | undefined): PrivacyMode | undefined {
     .map((value) => value.trim().toLowerCase())
     .filter((value) => value === "off" || value === "audit" || value === "enforce");
   if (values.length === 0) return undefined;
-  return values.sort((a, b) => MODE_RANK[b as PrivacyMode] - MODE_RANK[a as PrivacyMode])[0] as PrivacyMode;
+  return values.sort(
+    (a, b) => MODE_RANK[b as PrivacyMode] - MODE_RANK[a as PrivacyMode],
+  )[0] as PrivacyMode;
 }
 
 function normalizeActions(

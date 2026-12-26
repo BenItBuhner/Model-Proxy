@@ -45,7 +45,12 @@ describe("bundle import option transitions", () => {
     const withoutModels = withSection(current, "models", false);
     const withoutEnv = withSection(withoutModels, "env", false);
 
-    expect(withoutModels.sections).toEqual({ providers: true, models: false, env: true, privacy: true });
+    expect(withoutModels.sections).toEqual({
+      providers: true,
+      models: false,
+      env: true,
+      privacy: true,
+    });
     expect(withoutEnv).toEqual({
       conflict_policy: "skip",
       sections: { providers: true, models: false, env: false, privacy: true },
