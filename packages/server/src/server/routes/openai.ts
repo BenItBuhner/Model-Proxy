@@ -882,6 +882,7 @@ async function handleResponsesNative(
                 streamChunkCount: 1,
               });
             }
+            if (privacy?.blocked !== undefined) break;
           }
           if (privacyStorageStream !== undefined) {
             for (const storageChunk of privacyStorageStream.finish())
@@ -898,6 +899,30 @@ async function handleResponsesNative(
             }
           }
           clearInterval(heartbeat);
+          if (privacy?.blocked !== undefined) {
+            try {
+              controller.close();
+            } catch {
+              // stream already errored/cancelled
+            }
+            const totalMs = Math.round(performance.now() - started);
+            recordRequestFinish({
+              requestId,
+              responseStatus: privacy.blocked.status,
+              responseTimeMs: totalMs,
+              errorMessage: privacy.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            emit({
+              type: "request.finished",
+              at: nowIso(),
+              status: privacy.blocked.status,
+              totalMs,
+              errorMessage: privacy.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            return;
+          }
           if (aggregate.terminal !== undefined) {
             completed = finalizeAggregatedResponses(aggregate);
           }
@@ -1703,6 +1728,7 @@ async function handleChatCompletions(
                     streamChunkCount: 1,
                   });
                 }
+                if (privacy?.blocked !== undefined) break;
               }
               if (privacyStorageStream !== undefined) {
                 for (const storageChunk of privacyStorageStream.finish())
@@ -1725,6 +1751,24 @@ async function handleChatCompletions(
                 // stream already errored/cancelled
               }
               const totalMs = Math.round(performance.now() - startedAt);
+              if (privacy?.blocked !== undefined) {
+                emit({
+                  type: "request.finished",
+                  at: nowIso(),
+                  status: privacy.blocked.status,
+                  totalMs,
+                  errorMessage: privacy.blocked.message,
+                  errorType: "PrivacyBlocked",
+                });
+                recordRequestFinish({
+                  requestId,
+                  responseStatus: privacy.blocked.status,
+                  responseTimeMs: totalMs,
+                  errorMessage: privacy.blocked.message,
+                  errorType: "PrivacyBlocked",
+                });
+                return;
+              }
               emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
               const usageResult = streamUsage.finish();
               recordRequestFinish({
@@ -2281,6 +2325,37 @@ async function handleFusionRequest(
   } catch (err) {
     const startedAt = c.get("startedAt") as number;
     const responseTimeMs = Math.round(performance.now() - startedAt);
+    if (privacy?.blocked !== undefined) {
+      const blocked = privacy.blocked;
+      emit({
+        type: "route.failed",
+        at: nowIso(),
+        attempt: 1,
+        provider: "fusion",
+        model: logicalModel,
+        errorType: "PrivacyBlocked",
+        message: blocked.message,
+        willFallback: false,
+      });
+      recordRequestFinish({
+        requestId,
+        responseStatus: blocked.status,
+        responseTimeMs,
+        errorMessage: blocked.message,
+        errorType: "PrivacyBlocked",
+        resolvedModel: logicalModel,
+        resolvedProvider: "fusion",
+      });
+      emit({
+        type: "request.finished",
+        at: nowIso(),
+        status: blocked.status,
+        totalMs: responseTimeMs,
+        errorType: "PrivacyBlocked",
+        errorMessage: blocked.message,
+      });
+      return privacyBlockedResponse(c, "openai", blocked);
+    }
     const rawMessage = err instanceof Error ? err.message : String(err);
     const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
 
@@ -2381,6 +2456,7 @@ async function handleFusionStream(
             if (!safeEnqueue(outEvent)) break;
             lastWrite = Date.now();
           }
+          if (privacy?.blocked !== undefined) break;
         }
         if (privacyStream !== undefined) {
           for (const outEvent of privacyStream.finish()) {
@@ -2389,9 +2465,11 @@ async function handleFusionStream(
           }
         }
       } catch (err) {
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
-        safeEnqueue(`data: ${JSON.stringify({ error: message })}\n\n`);
+        if (privacy?.blocked === undefined) {
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+          safeEnqueue(`data: ${JSON.stringify({ error: message })}\n\n`);
+        }
       } finally {
         clearInterval(heartbeat);
         safeEnqueue("data: [DONE]\n\n");
@@ -2403,6 +2481,8 @@ async function handleFusionStream(
       }
 
       const responseTimeMs = Math.round(performance.now() - startedAt);
+      const blocked = privacy?.blocked;
+      const responseStatus = blocked?.status ?? 200;
 
       // Stream started event
       emit({
@@ -2416,23 +2496,40 @@ async function handleFusionStream(
         keyHint: "fusion",
       });
 
-      // Emit stream finished as route.succeeded — must use latencyMs not durationMs
-      emit({
-        type: "route.succeeded",
-        at: nowIso(),
-        attempt: 1,
-        provider: "fusion",
-        model: "fusion-stream",
-        latencyMs: responseTimeMs,
-      });
+      if (blocked !== undefined) {
+        emit({
+          type: "route.failed",
+          at: nowIso(),
+          attempt: 1,
+          provider: "fusion",
+          model: "fusion-stream",
+          errorType: "PrivacyBlocked",
+          message: blocked.message,
+          willFallback: false,
+        });
+      } else {
+        // Emit stream finished as route.succeeded — must use latencyMs not durationMs
+        emit({
+          type: "route.succeeded",
+          at: nowIso(),
+          attempt: 1,
+          provider: "fusion",
+          model: "fusion-stream",
+          latencyMs: responseTimeMs,
+        });
+      }
 
-      const fusionUsage = fusionUsageFromTrace(fusionCtx.streamFusionTrace);
+      const fusionUsage =
+        blocked === undefined ? fusionUsageFromTrace(fusionCtx.streamFusionTrace) : undefined;
       recordRequestFinish({
         requestId,
-        responseStatus: 200,
+        responseStatus,
         responseTimeMs,
         resolvedModel: "fusion-stream",
         resolvedProvider: "fusion",
+        ...(blocked !== undefined
+          ? { errorMessage: blocked.message, errorType: "PrivacyBlocked" }
+          : {}),
         ...(fusionUsage !== undefined
           ? {
               promptTokens: fusionUsage.promptTokens,
@@ -2447,8 +2544,11 @@ async function handleFusionStream(
       const streamFinishEvent: Record<string, unknown> = {
         type: "request.finished",
         at: nowIso(),
-        status: 200,
+        status: responseStatus,
         totalMs: responseTimeMs,
+        ...(blocked !== undefined
+          ? { errorMessage: blocked.message, errorType: "PrivacyBlocked" }
+          : {}),
       };
       if (fusionCtx.streamFusionTrace !== undefined) {
         streamFinishEvent["fusionTrace"] =

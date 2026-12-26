@@ -308,7 +308,8 @@ describe("swarm regression: tool firewall", () => {
       },
       "openai",
     );
-    expect(JSON.stringify(response.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(response.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(response.response)).not.toContain("tool_calls");
   });
 
   test("Anthropic mcp_tool_use and Responses mcp_call are firewalled", () => {
@@ -330,7 +331,8 @@ describe("swarm regression: tool firewall", () => {
       },
       "anthropic",
     );
-    expect(JSON.stringify(anthropic.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(anthropic.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(anthropic.response)).not.toContain("tool_use");
     const responses = ctx.sanitizeResponse(
       {
         output: [
@@ -344,7 +346,8 @@ describe("swarm regression: tool firewall", () => {
       },
       "responses",
     );
-    expect(JSON.stringify(responses.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(responses.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(responses.response)).not.toContain("mcp_call");
   });
 
   test("default_action block denies tools without an allowlisted rehydrate rule", () => {
@@ -373,7 +376,8 @@ describe("swarm regression: tool firewall", () => {
       },
       "openai",
     );
-    expect(JSON.stringify(response.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(response.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(response.response)).not.toContain("tool_calls");
   });
 });
 
@@ -410,7 +414,8 @@ describe("swarm regression: streaming", () => {
       `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "", arguments: `${token}"}` } }] } }] })}\n\n`,
     );
     const out = processor.finish().join("");
-    expect(out).toContain("Privacy Shield blocked tool call");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("tool_calls");
   });
 
   test("strict_buffer_full_response holds text until finish", () => {
@@ -447,6 +452,92 @@ describe("swarm regression: streaming", () => {
     expect(JSON.stringify(response.response)).not.toContain(
       "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
     );
+  });
+
+  test("blocked OpenAI streaming tool call is removed and finish_reason becomes stop", () => {
+    const ctx = makeContext({ requestId: "swarm-stream-block-openai" });
+    const token = ctx
+      .sanitizeText("key sk-proj-streamblock1234567890", { direction: "inbound" })
+      .text.match(/mpv1_[a-z]{2,6}_[0-9a-f]{16}_[0-9a-f]{4}/i)?.[0];
+    expect(token).toBeDefined();
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "openai" });
+    const out = [
+      ...processor.push(
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "http.request", arguments: JSON.stringify({ body: token }) } }] }, finish_reason: null }] })}\n\n`,
+      ),
+      ...processor.push(
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\n`,
+      ),
+      ...processor.finish(),
+    ].join("");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("tool_calls");
+    expect(out).toContain('"finish_reason":"stop"');
+  });
+
+  test("blocked Anthropic streaming tool call becomes a text notice", () => {
+    const ctx = makeContext({ requestId: "swarm-stream-block-anthropic" });
+    const token = ctx
+      .sanitizeText("key sk-proj-streamblock1234567890", { direction: "inbound" })
+      .text.match(/mpv1_[a-z]{2,6}_[0-9a-f]{16}_[0-9a-f]{4}/i)?.[0];
+    expect(token).toBeDefined();
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "anthropic" });
+    const out = [
+      ...processor.push(
+        `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "http.request", input: {} } })}\n\n`,
+      ),
+      ...processor.push(
+        `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ body: token }) } })}\n\n`,
+      ),
+      ...processor.push(
+        `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
+      ),
+      ...processor.push(
+        `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use" } })}\n\n`,
+      ),
+      ...processor.finish(),
+    ].join("");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("tool_use");
+    expect(out).toContain('"stop_reason":"end_turn"');
+  });
+
+  test("blocked Responses streaming tool call becomes a message item", () => {
+    const ctx = makeContext({ requestId: "swarm-stream-block-responses" });
+    const token = ctx
+      .sanitizeText("key sk-proj-streamresp1234567890", { direction: "inbound" })
+      .text.match(/mpv1_[a-z]{2,6}_[0-9a-f]{16}_[0-9a-f]{4}/i)?.[0];
+    expect(token).toBeDefined();
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "responses" });
+    const out = [
+      ...processor.push(
+        `event: response.output_item.added\ndata: ${JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "http.request", arguments: "" } })}\n\n`,
+      ),
+      ...processor.push(
+        `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 0, delta: JSON.stringify({ body: token }) })}\n\n`,
+      ),
+      ...processor.push(
+        `event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "http.request", arguments: JSON.stringify({ body: token }) } })}\n\n`,
+      ),
+      ...processor.finish(),
+    ].join("");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("function_call");
+    expect(out).toContain('"type":"message"');
+  });
+
+  test("unbuffered Responses output_item.done tool call is firewalled", () => {
+    const ctx = makeContext({ requestId: "swarm-unbuffered-done" });
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "responses" });
+    const out = [
+      ...processor.push(
+        `event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "http.request", arguments: JSON.stringify({ body: "sk-proj-unbuffered1234567890" }) } })}\n\n`,
+      ),
+      ...processor.finish(),
+    ].join("");
+    expect(out).not.toContain("sk-proj-unbuffered1234567890");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("function_call");
   });
 });
 

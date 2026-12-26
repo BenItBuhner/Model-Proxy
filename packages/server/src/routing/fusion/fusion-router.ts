@@ -37,6 +37,10 @@ import {
 
 const log = createLogger("routing.fusion");
 
+function throwIfPrivacyBlocked(ctx: FusionRequestContext): void {
+  if (ctx.privacy?.blocked !== undefined) throw new Error(ctx.privacy.blocked.message);
+}
+
 interface SubagentNeedDecision {
   useSubagents: boolean;
   reason: string;
@@ -1644,8 +1648,10 @@ export class FusionRouter {
   }
 
   private sanitizeSubTasks(ctx: FusionRequestContext, subTasks: SubTask[]): SubTask[] {
-    if (ctx.privacy === undefined || subTasks.length === 0) return subTasks;
-    return subTasks.map((subTask) => ({
+    if (ctx.privacy === undefined) return subTasks;
+    throwIfPrivacyBlocked(ctx);
+    if (subTasks.length === 0) return subTasks;
+    const sanitized = subTasks.map((subTask) => ({
       ...subTask,
       description: ctx.privacy!.sanitizeText(subTask.description, {
         direction: "inbound",
@@ -1656,14 +1662,18 @@ export class FusionRouter {
         fieldPath: "fusion.subtask.focus_area",
       }).text,
     }));
+    throwIfPrivacyBlocked(ctx);
+    return sanitized;
   }
 
   private sanitizeSubagentResults(
     ctx: FusionRequestContext,
     results: SubagentResult[],
   ): SubagentResult[] {
-    if (ctx.privacy === undefined || results.length === 0) return results;
-    return results.map((result) => {
+    if (ctx.privacy === undefined) return results;
+    throwIfPrivacyBlocked(ctx);
+    if (results.length === 0) return results;
+    const sanitized = results.map((result) => {
       const content = ctx.privacy!.sanitizeText(result.content, {
         direction: "inbound",
         fieldPath: "fusion.subagent.content",
@@ -1694,6 +1704,8 @@ export class FusionRouter {
         ...(toolCalls !== undefined ? { toolCalls } : {}),
       };
     });
+    throwIfPrivacyBlocked(ctx);
+    return sanitized;
   }
 
   private makeImageDescriptionResults(ctx: FusionRequestContext): SubagentResult[] {

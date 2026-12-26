@@ -20,6 +20,7 @@ export interface FusionPrivacySanitizer {
       redactFusionCache: boolean;
     };
   };
+  blocked?: { message: string; status: number; ruleId?: string; kind?: string };
   sanitizeText(
     text: string,
     options: {

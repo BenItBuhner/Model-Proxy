@@ -1080,7 +1080,8 @@ describe("wire-leak canary harness", () => {
     expect(http.status).toBe(200);
     const httpId = internalRequestId(http);
     const httpBody = (await http.json()) as Record<string, unknown>;
-    expect(JSON.stringify(httpBody)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(httpBody)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(httpBody)).not.toContain("tool_calls");
     assertNoCanaries(httpBody, "blocked tool client response");
     assertNoCanaries(LeakFakeProvider.captured, "http upstream request");
     assertNoCanaries(readCompletionEnvelope(httpId), "http completion archive");

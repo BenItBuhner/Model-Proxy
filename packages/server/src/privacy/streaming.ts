@@ -1,5 +1,5 @@
 import type { PrivacyContext } from "./context.ts";
-import { processToolCalls } from "./tool-calls.ts";
+import { blockedToolNotice, processToolCalls } from "./tool-calls.ts";
 import type { PrivacyProtocol } from "./types.ts";
 
 interface TextBuffer {
@@ -106,6 +106,15 @@ export class PrivacyStreamProcessor {
   private openAiChunkTemplate: Record<string, unknown> | undefined;
   private readonly anthropicTools = new Map<number, AnthropicToolBuffer>();
   private readonly responsesTools = new Map<string, ResponsesToolBuffer>();
+  private openAiBlockedRuleId: string | undefined;
+  private openAiBlockedChoiceIndex = 0;
+  private openAiBlockedNoticeEmitted = false;
+  private openAiEmittedToolCalls = 0;
+  private anthropicBlockedRuleId: string | undefined;
+  private anthropicBlockedNoticeEmitted = false;
+  private anthropicEmittedToolUse = 0;
+  private responsesBlockedRuleId: string | undefined;
+  private responsesBlockedNoticeEmitted = false;
 
   constructor(ctx: PrivacyContext, options: PrivacyStreamOptions) {
     this.ctx = ctx;
@@ -517,18 +526,49 @@ export class PrivacyStreamProcessor {
         this.flushTextBuffers(out);
         this.flushOpenAiTools(out);
         this.flushOpenAiFunctionCall(out);
+        const effectiveFinishReason = this.effectiveOpenAiFinishReason(finishReason);
         const clone = cloneObject(obj);
         const clonedChoices = clone["choices"] as Array<Record<string, unknown>>;
         for (const clonedChoice of clonedChoices) {
           if (isPlainObject(clonedChoice)) {
             clonedChoice["delta"] = {};
-            clonedChoice["finish_reason"] = finishReason;
+            clonedChoice["finish_reason"] = effectiveFinishReason;
           }
         }
         out.push(formatSse(clone));
       }
     }
     if (!handled) out.push(formatSse(obj));
+  }
+
+  private effectiveOpenAiFinishReason(finishReason: unknown): unknown {
+    if (
+      this.openAiBlockedRuleId !== undefined &&
+      this.openAiEmittedToolCalls === 0 &&
+      (finishReason === "tool_calls" || finishReason === "function_call")
+    ) {
+      return "stop";
+    }
+    return finishReason;
+  }
+
+  private emitOpenAiBlockedNotice(out: string[]): void {
+    if (this.openAiBlockedRuleId === undefined || this.openAiBlockedNoticeEmitted) return;
+    this.openAiBlockedNoticeEmitted = true;
+    const template =
+      this.openAiChunkTemplate ??
+      ({ id: "", object: "chat.completion.chunk", created: 0, model: "", choices: [] } as Record<
+        string,
+        unknown
+      >);
+    out.push(
+      this.makeOpenAiTextEvent(
+        template,
+        this.openAiBlockedChoiceIndex,
+        "content",
+        blockedToolNotice(this.openAiBlockedRuleId),
+      ),
+    );
   }
 
   private flushOpenAiTools(out: string[]): void {
@@ -553,14 +593,23 @@ export class PrivacyStreamProcessor {
         const processed = processToolCalls(this.ctx, synthetic, this.requestTools, {
           rehydrate: this.rehydrate,
           recordFindings: this.recordFindings,
+          onBlocked: (ruleId) => {
+            this.openAiBlockedRuleId ??= ruleId;
+            this.openAiBlockedChoiceIndex = tool.choiceIndex;
+          },
         }) as {
           choices?: Array<{
             message?: { tool_calls?: Array<{ function?: { arguments?: unknown } }> };
           }>;
         };
-        const sanitizedArgs = processed.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+        const processedToolCalls = processed.choices?.[0]?.message?.tool_calls;
+        if (!Array.isArray(processedToolCalls) || processedToolCalls.length === 0) {
+          continue;
+        }
+        const sanitizedArgs = processedToolCalls[0]?.function?.arguments;
         if (typeof sanitizedArgs === "string") args = sanitizedArgs;
       }
+      this.openAiEmittedToolCalls++;
       const chunk: Record<string, unknown> =
         template !== undefined
           ? cloneObject(template)
@@ -584,6 +633,7 @@ export class PrivacyStreamProcessor {
       out.push(formatSse(chunk));
     }
     this.openAiTools.clear();
+    this.emitOpenAiBlockedNotice(out);
   }
 
   private flushOpenAiFunctionCall(out: string[]): void {
@@ -604,12 +654,22 @@ export class PrivacyStreamProcessor {
       const processed = processToolCalls(this.ctx, synthetic, this.requestTools, {
         rehydrate: this.rehydrate,
         recordFindings: this.recordFindings,
+        onBlocked: (ruleId) => {
+          this.openAiBlockedRuleId ??= ruleId;
+          this.openAiBlockedChoiceIndex = 0;
+        },
       }) as {
         choices?: Array<{ message?: { function_call?: { arguments?: unknown } } }>;
       };
-      const sanitizedArgs = processed.choices?.[0]?.message?.function_call?.arguments;
+      const processedFunctionCall = processed.choices?.[0]?.message?.function_call;
+      if (processedFunctionCall === undefined) {
+        this.emitOpenAiBlockedNotice(out);
+        return;
+      }
+      const sanitizedArgs = processedFunctionCall.arguments;
       if (typeof sanitizedArgs === "string") args = sanitizedArgs;
     }
+    this.openAiEmittedToolCalls++;
     const chunk: Record<string, unknown> =
       this.openAiChunkTemplate !== undefined
         ? cloneObject(this.openAiChunkTemplate)
@@ -763,14 +823,19 @@ export class PrivacyStreamProcessor {
     if (type === "message_delta" || type === "message_stop") {
       this.flushTextBuffers(out);
       this.flushAnthropicTools(out);
-      if (
-        type === "message_delta" &&
-        isPlainObject(obj["delta"]) &&
-        typeof obj["delta"]["text"] === "string"
-      ) {
+      if (type === "message_delta" && isPlainObject(obj["delta"])) {
         const clone = cloneObject(obj);
         const clonedDelta = isPlainObject(clone["delta"]) ? clone["delta"] : {};
-        clonedDelta["text"] = this.sanitizeDelta(clonedDelta["text"] as string, "content");
+        if (typeof clonedDelta["text"] === "string") {
+          clonedDelta["text"] = this.sanitizeDelta(clonedDelta["text"], "content");
+        }
+        if (
+          this.anthropicBlockedRuleId !== undefined &&
+          this.anthropicEmittedToolUse === 0 &&
+          clonedDelta["stop_reason"] === "tool_use"
+        ) {
+          clonedDelta["stop_reason"] = "end_turn";
+        }
         clone["delta"] = clonedDelta;
         out.push(formatSse(clone, eventName));
         return;
@@ -802,16 +867,52 @@ export class PrivacyStreamProcessor {
           },
         ],
       };
+      let blockedRuleId: string | undefined;
       const processed = processToolCalls(this.ctx, synthetic, this.requestTools, {
         rehydrate: this.rehydrate,
         recordFindings: this.recordFindings,
+        onBlocked: (ruleId) => {
+          blockedRuleId ??= ruleId;
+        },
       }) as {
         content?: Array<{ input?: unknown }>;
       };
+      if (blockedRuleId !== undefined) {
+        this.anthropicBlockedRuleId ??= blockedRuleId;
+        if (!this.anthropicBlockedNoticeEmitted) {
+          this.anthropicBlockedNoticeEmitted = true;
+          const notice = blockedToolNotice(this.anthropicBlockedRuleId);
+          out.push(
+            formatSse(
+              {
+                type: "content_block_start",
+                index: tool.index,
+                content_block: { type: "text", text: "" },
+              },
+              "content_block_start",
+            ),
+          );
+          out.push(
+            formatSse(
+              {
+                type: "content_block_delta",
+                index: tool.index,
+                delta: { type: "text_delta", text: notice },
+              },
+              "content_block_delta",
+            ),
+          );
+          out.push(
+            formatSse({ type: "content_block_stop", index: tool.index }, "content_block_stop"),
+          );
+        }
+        return;
+      }
       const sanitizedInput = processed.content?.[0]?.input;
       if (typeof sanitizedInput === "string") partialJson = sanitizedInput;
       else if (sanitizedInput !== undefined) partialJson = JSON.stringify(sanitizedInput);
     }
+    this.anthropicEmittedToolUse++;
     const start = cloneObject(tool.startEvent);
     const startBlock = isPlainObject(start["content_block"]) ? start["content_block"] : {};
     startBlock["input"] = {};
@@ -1007,20 +1108,30 @@ export class PrivacyStreamProcessor {
         const toolType = item["type"];
         const itemId =
           typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
-        const buffer = this.responsesTools.get(itemId);
-        if (buffer !== undefined) {
-          buffer.doneEvent = cloneObject(obj);
-          if (typeof item["name"] === "string" && buffer.name.length === 0)
-            buffer.name = item["name"];
-          const rawArgs = custom
-            ? item["input"]
-            : toolType === "local_shell_call" || toolType === "shell_call"
-              ? JSON.stringify(item["action"] ?? item["command"] ?? {})
-              : item["arguments"];
-          if (typeof rawArgs === "string" && buffer.args.length === 0) buffer.args = rawArgs;
-          this.flushResponsesTool(itemId, out);
-          return;
+        const outputIndex = typeof obj["output_index"] === "number" ? obj["output_index"] : 0;
+        let buffer = this.responsesTools.get(itemId);
+        if (buffer === undefined) {
+          buffer = {
+            itemId,
+            outputIndex,
+            name: typeof item["name"] === "string" ? item["name"] : "",
+            args: "",
+            toolType,
+            ...(custom ? { custom: true } : {}),
+          };
+          this.responsesTools.set(itemId, buffer);
         }
+        buffer.doneEvent = cloneObject(obj);
+        if (typeof item["name"] === "string" && buffer.name.length === 0)
+          buffer.name = item["name"];
+        const rawArgs = custom
+          ? item["input"]
+          : toolType === "local_shell_call" || toolType === "shell_call"
+            ? JSON.stringify(item["action"] ?? item["command"] ?? {})
+            : item["arguments"];
+        if (typeof rawArgs === "string" && buffer.args.length === 0) buffer.args = rawArgs;
+        this.flushResponsesTool(itemId, out);
+        return;
       }
       if (isPlainObject(item)) {
         const clone = cloneObject(obj);
@@ -1091,12 +1202,81 @@ export class PrivacyStreamProcessor {
         syntheticItem["action"] = tool.args;
       } else syntheticItem["arguments"] = tool.args;
       const synthetic = { output: [syntheticItem] };
+      let blockedRuleId: string | undefined;
       const processed = processToolCalls(this.ctx, synthetic, this.requestTools, {
         rehydrate: this.rehydrate,
         recordFindings: this.recordFindings,
+        onBlocked: (ruleId) => {
+          blockedRuleId ??= ruleId;
+        },
       }) as {
         output?: Array<Record<string, unknown>>;
       };
+      if (blockedRuleId !== undefined) {
+        this.responsesBlockedRuleId ??= blockedRuleId;
+        if (!this.responsesBlockedNoticeEmitted) {
+          this.responsesBlockedNoticeEmitted = true;
+          const notice = blockedToolNotice(this.responsesBlockedRuleId);
+          const messageId = `msg_privacy_${tool.outputIndex}`;
+          out.push(
+            formatSse(
+              {
+                type: "response.output_item.added",
+                output_index: tool.outputIndex,
+                item: {
+                  type: "message",
+                  id: messageId,
+                  role: "assistant",
+                  status: "in_progress",
+                  content: [],
+                },
+              },
+              "response.output_item.added",
+            ),
+          );
+          out.push(
+            formatSse(
+              {
+                type: "response.output_text.delta",
+                item_id: messageId,
+                output_index: tool.outputIndex,
+                content_index: 0,
+                delta: notice,
+              },
+              "response.output_text.delta",
+            ),
+          );
+          out.push(
+            formatSse(
+              {
+                type: "response.output_text.done",
+                item_id: messageId,
+                output_index: tool.outputIndex,
+                content_index: 0,
+                text: notice,
+              },
+              "response.output_text.done",
+            ),
+          );
+          out.push(
+            formatSse(
+              {
+                type: "response.output_item.done",
+                output_index: tool.outputIndex,
+                item: {
+                  type: "message",
+                  id: messageId,
+                  role: "assistant",
+                  status: "completed",
+                  content: [{ type: "output_text", text: notice, annotations: [] }],
+                },
+              },
+              "response.output_item.done",
+            ),
+          );
+        }
+        return;
+      }
       const processedItem = processed.output?.[0];
       const sanitized = custom
         ? processedItem?.["input"]

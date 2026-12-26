@@ -369,6 +369,9 @@ function runMigrations(database: Database): void {
   if (version < 13) {
     database.transaction(() => migratePrivacyVault(database))();
   }
+  if (version < 14) {
+    database.transaction(() => migratePrivacyVaultSurrogateIndex(database))();
+  }
 }
 
 /**
@@ -397,6 +400,34 @@ function migratePrivacyVault(database: Database): void {
   database.exec(
     "INSERT INTO schema_migrations (version, applied_at) VALUES (13, datetime('now'));",
   );
+}
+
+/**
+ * v14: enforce one surrogate per session so concurrent vault writes cannot
+ * create ambiguous surrogate lookups.
+ */
+function migratePrivacyVaultSurrogateIndex(database: Database): void {
+  database.exec(`
+    DELETE FROM privacy_vault
+    WHERE surrogate IS NOT NULL
+      AND rowid NOT IN (
+        SELECT rowid FROM (
+          SELECT rowid,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY session_hash, surrogate
+                   ORDER BY last_used_at DESC, rowid DESC
+                 ) AS rn
+          FROM privacy_vault
+          WHERE surrogate IS NOT NULL
+        )
+        WHERE rn = 1
+      );
+    DROP INDEX IF EXISTS idx_privacy_vault_surrogate;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_privacy_vault_surrogate
+      ON privacy_vault(session_hash, surrogate)
+      WHERE surrogate IS NOT NULL;
+    INSERT INTO schema_migrations (version, applied_at) VALUES (14, datetime('now'));
+  `);
 }
 
 /**

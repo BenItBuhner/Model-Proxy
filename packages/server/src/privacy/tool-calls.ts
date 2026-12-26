@@ -12,11 +12,13 @@ type DeniedAction = "block" | "keep" | "redact";
 interface ToolCallResult {
   value: unknown;
   blocked: boolean;
+  blockedRuleId?: string;
 }
 
 export interface ToolCallOptions {
   rehydrate?: boolean;
   recordFindings?: boolean;
+  onBlocked?: (ruleId: string) => void;
 }
 
 interface RehydrateState {
@@ -379,6 +381,40 @@ function blockedArgs(originalWasString: boolean, reason: string): unknown {
   return originalWasString ? JSON.stringify(payload) : payload;
 }
 
+export function blockedToolNotice(ruleId: string | undefined): string {
+  return ruleId !== undefined
+    ? `Tool call blocked by privacy policy (rule: ${ruleId}). No command was executed.`
+    : "Tool call blocked by privacy policy. No command was executed.";
+}
+
+function blockedResult(
+  ctx: PrivacyContext,
+  originalWasString: boolean,
+  reason: string,
+  ruleId: string,
+  options: ToolCallOptions,
+): ToolCallResult {
+  options.onBlocked?.(ruleId);
+  return {
+    value: blockedArgs(originalWasString, ctx.sanitizeError(reason)),
+    blocked: true,
+    blockedRuleId: ruleId,
+  };
+}
+
+function appendOpenAiMessageText(message: Record<string, unknown>, text: string): void {
+  const content = message["content"];
+  if (typeof content === "string") {
+    message["content"] = content.length > 0 ? `${content}\n\n${text}` : text;
+    return;
+  }
+  if (Array.isArray(content)) {
+    content.push({ type: "text", text });
+    return;
+  }
+  message["content"] = text;
+}
+
 function applyBlock(
   ctx: PrivacyContext,
   reason: string,
@@ -665,7 +701,7 @@ function processSingleToolCall(
       if (action === "block") {
         const reason = `arguments for tool '${toolName}' are not valid JSON`;
         applyBlock(ctx, reason, "tool.parse_error", "tool.parse_error", toolName);
-        return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+        return blockedResult(ctx, originalWasString, reason, "tool.parse_error", options);
       }
       const sanitized = ctx.sanitizeText(argsValue, {
         direction: "tool_call",
@@ -719,20 +755,15 @@ function processSingleToolCall(
   if (ctx.policy.toolPolicy.defaultAction === "block" && rules.length === 0) {
     const reason = `tool '${toolName}' is blocked by default tool policy`;
     applyBlock(ctx, reason, "tool.default_block", "tool.block", toolName);
-    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+    return blockedResult(ctx, originalWasString, reason, "tool.default_block", options);
   }
 
   const blockResult = evaluateBlockRules(ctx, toolName, args);
   if (blockResult.blocked) {
     const reason = blockResult.reason ?? `tool '${toolName}' is blocked by policy`;
-    applyBlock(
-      ctx,
-      reason,
-      blockResult.ruleId ?? "tool.block",
-      blockResult.kind ?? "tool.block",
-      toolName,
-    );
-    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+    const ruleId = blockResult.ruleId ?? "tool.block";
+    applyBlock(ctx, reason, ruleId, blockResult.kind ?? "tool.block", toolName);
+    return blockedResult(ctx, originalWasString, reason, ruleId, options);
   }
 
   const state: RehydrateState = {
@@ -745,14 +776,9 @@ function processSingleToolCall(
   const processed = processArgsValue(ctx, args, "", rules, state);
   if (state.blocked) {
     const reason = state.blockReason ?? `tool '${toolName}' may not receive secret tokens`;
-    applyBlock(
-      ctx,
-      reason,
-      state.blockRuleId ?? "tool.rehydrate.denied",
-      state.blockKind ?? "tool.secret_token",
-      toolName,
-    );
-    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+    const ruleId = state.blockRuleId ?? "tool.rehydrate.denied";
+    applyBlock(ctx, reason, ruleId, state.blockKind ?? "tool.secret_token", toolName);
+    return blockedResult(ctx, originalWasString, reason, ruleId, options);
   }
 
   const schema = customString ? undefined : findToolSchema(requestTools, toolName);
@@ -771,7 +797,7 @@ function processSingleToolCall(
       if (action === "block") {
         const reason = `arguments for tool '${toolName}' failed schema validation: ${issues[0]}`;
         applyBlock(ctx, reason, "tool.schema", "tool.schema", toolName);
-        return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+        return blockedResult(ctx, originalWasString, reason, "tool.schema", options);
       }
     }
   }
@@ -779,14 +805,9 @@ function processSingleToolCall(
   const postBlock = evaluateBlockRules(ctx, toolName, processed);
   if (postBlock.blocked) {
     const reason = postBlock.reason ?? `tool '${toolName}' is blocked by policy`;
-    applyBlock(
-      ctx,
-      reason,
-      postBlock.ruleId ?? "tool.block",
-      postBlock.kind ?? "tool.block",
-      toolName,
-    );
-    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+    const ruleId = postBlock.ruleId ?? "tool.block";
+    applyBlock(ctx, reason, ruleId, postBlock.kind ?? "tool.block", toolName);
+    return blockedResult(ctx, originalWasString, reason, ruleId, options);
   }
 
   if (customString) {
@@ -810,10 +831,15 @@ function processOpenAiChat(
     if (!isPlainObject(choice)) continue;
     const message = choice["message"];
     if (!isPlainObject(message)) continue;
+    let blockedRuleId: string | undefined;
     const toolCalls = message["tool_calls"];
     if (Array.isArray(toolCalls)) {
+      const kept: unknown[] = [];
       for (const toolCall of toolCalls) {
-        if (!isPlainObject(toolCall)) continue;
+        if (!isPlainObject(toolCall)) {
+          kept.push(toolCall);
+          continue;
+        }
         const fn = toolCall["function"];
         if (isPlainObject(fn) && typeof fn["name"] === "string") {
           const result = processSingleToolCall(
@@ -823,7 +849,12 @@ function processOpenAiChat(
             requestTools,
             options,
           );
+          if (result.blocked) {
+            blockedRuleId ??= result.blockedRuleId;
+            continue;
+          }
           fn["arguments"] = result.value;
+          kept.push(toolCall);
           continue;
         }
         const custom = toolCall["custom"];
@@ -836,9 +867,18 @@ function processOpenAiChat(
             options,
             false,
           );
+          if (result.blocked) {
+            blockedRuleId ??= result.blockedRuleId;
+            continue;
+          }
           custom["input"] = result.value;
+          kept.push(toolCall);
+          continue;
         }
+        kept.push(toolCall);
       }
+      if (kept.length === 0) delete message["tool_calls"];
+      else message["tool_calls"] = kept;
     }
     const functionCall = message["function_call"];
     if (isPlainObject(functionCall) && typeof functionCall["name"] === "string") {
@@ -849,7 +889,21 @@ function processOpenAiChat(
         requestTools,
         options,
       );
-      functionCall["arguments"] = result.value;
+      if (result.blocked) {
+        blockedRuleId ??= result.blockedRuleId;
+        delete message["function_call"];
+      } else {
+        functionCall["arguments"] = result.value;
+      }
+    }
+    if (blockedRuleId !== undefined) {
+      appendOpenAiMessageText(message, blockedToolNotice(blockedRuleId));
+      const remainingToolCalls = Array.isArray(message["tool_calls"])
+        ? message["tool_calls"].length
+        : 0;
+      if (remainingToolCalls === 0 && message["function_call"] === undefined) {
+        choice["finish_reason"] = "stop";
+      }
     }
   }
 }
@@ -862,20 +916,20 @@ function processOpenAiResponses(
 ): void {
   const output = response["output"];
   if (!Array.isArray(output)) return;
+  let blockedRuleId: string | undefined;
+  const kept: unknown[] = [];
   for (const item of output) {
-    if (!isPlainObject(item)) continue;
+    if (!isPlainObject(item)) {
+      kept.push(item);
+      continue;
+    }
     const type = item["type"];
+    let result: ToolCallResult | undefined;
     if (type === "function_call" && typeof item["name"] === "string") {
-      const result = processSingleToolCall(
-        ctx,
-        item["name"],
-        item["arguments"],
-        requestTools,
-        options,
-      );
-      item["arguments"] = result.value;
+      result = processSingleToolCall(ctx, item["name"], item["arguments"], requestTools, options);
+      if (!result.blocked) item["arguments"] = result.value;
     } else if (type === "custom_tool_call" && typeof item["name"] === "string") {
-      const result = processSingleToolCall(
+      result = processSingleToolCall(
         ctx,
         item["name"],
         item["input"],
@@ -883,32 +937,46 @@ function processOpenAiResponses(
         options,
         false,
       );
-      item["input"] = result.value;
+      if (!result.blocked) item["input"] = result.value;
     } else if (
       (type === "mcp_call" || type === "mcp_approval_request") &&
       typeof item["name"] === "string"
     ) {
-      const result = processSingleToolCall(
-        ctx,
-        item["name"],
-        item["arguments"],
-        requestTools,
-        options,
-      );
-      item["arguments"] = result.value;
+      result = processSingleToolCall(ctx, item["name"], item["arguments"], requestTools, options);
+      if (!result.blocked) item["arguments"] = result.value;
     } else if (type === "local_shell_call" || type === "shell_call") {
       const toolName = type;
-      const result = processSingleToolCall(
+      result = processSingleToolCall(
         ctx,
         toolName,
         item["action"] ?? item["command"] ?? {},
         requestTools,
         options,
       );
-      if (item["action"] !== undefined) item["action"] = result.value;
-      else item["command"] = result.value;
+      if (!result.blocked) {
+        if (item["action"] !== undefined) item["action"] = result.value;
+        else item["command"] = result.value;
+      }
+    }
+    if (result?.blocked === true) {
+      blockedRuleId ??= result.blockedRuleId;
+      continue;
+    }
+    kept.push(item);
+  }
+  if (blockedRuleId !== undefined) {
+    const notice = blockedToolNotice(blockedRuleId);
+    kept.push({
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: notice, annotations: [] }],
+    });
+    if (typeof response["output_text"] === "string") {
+      response["output_text"] =
+        response["output_text"].length > 0 ? `${response["output_text"]}\n\n${notice}` : notice;
     }
   }
+  response["output"] = kept;
 }
 
 function processAnthropic(
@@ -919,8 +987,13 @@ function processAnthropic(
 ): void {
   const content = response["content"];
   if (!Array.isArray(content)) return;
+  let blockedRuleId: string | undefined;
+  const kept: unknown[] = [];
   for (const block of content) {
-    if (!isPlainObject(block)) continue;
+    if (!isPlainObject(block)) {
+      kept.push(block);
+      continue;
+    }
     if (
       (block["type"] === "tool_use" ||
         block["type"] === "mcp_tool_use" ||
@@ -934,9 +1007,28 @@ function processAnthropic(
         requestTools,
         options,
       );
+      if (result.blocked) {
+        blockedRuleId ??= result.blockedRuleId;
+        continue;
+      }
       block["input"] = result.value;
     }
+    kept.push(block);
   }
+  if (blockedRuleId !== undefined) {
+    kept.push({ type: "text", text: blockedToolNotice(blockedRuleId) });
+    const hasToolUse = kept.some(
+      (block) =>
+        isPlainObject(block) &&
+        (block["type"] === "tool_use" ||
+          block["type"] === "mcp_tool_use" ||
+          block["type"] === "server_tool_use"),
+    );
+    if (!hasToolUse && response["stop_reason"] === "tool_use") {
+      response["stop_reason"] = "end_turn";
+    }
+  }
+  response["content"] = kept;
 }
 
 export function processToolCalls(

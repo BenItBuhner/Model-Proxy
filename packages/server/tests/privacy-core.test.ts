@@ -196,7 +196,8 @@ describe("privacy events and metrics", () => {
       "openai",
     );
     expect(response.blocked).toBeUndefined();
-    expect(JSON.stringify(response.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(response.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(response.response)).not.toContain("tool_calls");
     ctx.finish();
     const trace = eventSink.get("events-classifier");
     const types = trace?.events.map((event) => event.type) ?? [];
@@ -587,10 +588,18 @@ describe("tool-call firewall", () => {
       ],
     };
     const sanitized = ctx.sanitizeResponse(response, "openai");
-    const args = JSON.parse(
-      (sanitized.response as typeof response).choices[0]!.message.tool_calls[0]!.function.arguments,
-    ) as Record<string, unknown>;
-    expect(String(args.error)).toContain("Privacy Shield blocked tool call");
+    const choice = (
+      sanitized.response as {
+        choices: Array<{
+          message: { tool_calls?: unknown; content?: unknown };
+          finish_reason?: string;
+        }>;
+      }
+    ).choices[0]!;
+    expect(choice.message.tool_calls).toBeUndefined();
+    expect(String(choice.message.content)).toContain("Tool call blocked by privacy policy");
+    expect(String(choice.message.content)).toContain("tool.block.http.request");
+    expect(choice.finish_reason).toBe("stop");
     expect(ctx.blocked).toBeUndefined();
     expect(ctx.findings.some((f) => f.action === "block" && f.direction === "tool_call")).toBe(
       true,
@@ -648,14 +657,18 @@ describe("tool-call firewall", () => {
       },
       "openai",
     );
-    const blockedArgs = JSON.parse(
-      (
-        blocked.response as {
-          choices: Array<{ message: { tool_calls: Array<{ function: { arguments: string } }> } }>;
-        }
-      ).choices[0]!.message.tool_calls[0]!.function.arguments,
-    ) as Record<string, unknown>;
-    expect(String(blockedArgs.error)).toContain("Privacy Shield blocked tool call");
+    const blockedChoice = (
+      blocked.response as {
+        choices: Array<{
+          message: { tool_calls?: unknown; content?: unknown };
+          finish_reason?: string;
+        }>;
+      }
+    ).choices[0]!;
+    expect(blockedChoice.message.tool_calls).toBeUndefined();
+    expect(String(blockedChoice.message.content)).toContain("Tool call blocked by privacy policy");
+    expect(String(blockedChoice.message.content)).toContain("shell.pipe-to-shell");
+    expect(blockedChoice.finish_reason).toBe("stop");
 
     const auditCtx = makeContext();
     const audited = auditCtx.sanitizeResponse(
@@ -725,10 +738,14 @@ describe("tool-call firewall", () => {
       },
       "responses",
     );
-    const args = JSON.parse(
-      (responses.response as { output: Array<{ arguments: string }> }).output[0]!.arguments,
-    ) as Record<string, unknown>;
-    expect(String(args.error)).toContain("Privacy Shield blocked tool call");
+    const output = (
+      responses.response as {
+        output: Array<{ type: string; content?: Array<{ type: string; text?: string }> }>;
+      }
+    ).output;
+    expect(output.some((item) => item.type === "function_call")).toBe(false);
+    expect(output[0]?.type).toBe("message");
+    expect(output[0]?.content?.[0]?.text).toContain("Tool call blocked by privacy policy");
   });
 
   test("schema validation warns or blocks invalid arguments", () => {
@@ -795,7 +812,8 @@ describe("tool-call firewall", () => {
       "openai",
       { requestTools: tools },
     );
-    expect(JSON.stringify(blocked.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(blocked.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(blocked.response)).not.toContain("tool_calls");
   });
 });
 

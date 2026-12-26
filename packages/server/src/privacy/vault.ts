@@ -698,7 +698,12 @@ export class PrivacyVault {
         expiresAt: now + this.ttlMs,
         lastUsedAt: now,
       };
-      this.backend.set(entry);
+      try {
+        this.backend.set(entry);
+      } catch (err) {
+        if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) continue;
+        throw err;
+      }
       this.surrogateMap.set(candidate, entry);
       return candidate;
     }

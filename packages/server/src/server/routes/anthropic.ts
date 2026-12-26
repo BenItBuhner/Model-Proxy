@@ -316,6 +316,7 @@ export function createAnthropicRoutes(): Hono {
                       streamChunkCount: 1,
                     });
                   }
+                  if (privacy?.blocked !== undefined) break;
                 }
                 if (privacyStorageStream !== undefined) {
                   for (const storageChunk of privacyStorageStream.finish())
@@ -337,6 +338,24 @@ export function createAnthropicRoutes(): Hono {
                   // stream already errored/cancelled
                 }
                 const totalMs = Math.round(performance.now() - startedAt);
+                if (privacy?.blocked !== undefined) {
+                  emit({
+                    type: "request.finished",
+                    at: nowIso(),
+                    status: privacy.blocked.status,
+                    totalMs,
+                    errorMessage: privacy.blocked.message,
+                    errorType: "PrivacyBlocked",
+                  });
+                  recordRequestFinish({
+                    requestId,
+                    responseStatus: privacy.blocked.status,
+                    responseTimeMs: totalMs,
+                    errorMessage: privacy.blocked.message,
+                    errorType: "PrivacyBlocked",
+                  });
+                  return;
+                }
                 emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
                 const usageResult = streamUsage.finish();
                 recordRequestFinish({
@@ -717,6 +736,26 @@ async function handleAnthropicFusionRequest({
       return c.json(response);
     } catch (err) {
       const totalMs = Math.round(performance.now() - startedAt);
+      if (privacy?.blocked !== undefined) {
+        const blocked = privacy.blocked;
+        recordRequestFinish({
+          requestId,
+          responseStatus: blocked.status,
+          responseTimeMs: totalMs,
+          errorMessage: blocked.message,
+          errorType: "PrivacyBlocked",
+          resolvedProvider: "fusion",
+        });
+        emit({
+          type: "request.finished",
+          at: nowIso(),
+          status: blocked.status,
+          totalMs,
+          errorType: "PrivacyBlocked",
+          errorMessage: blocked.message,
+        });
+        return privacyBlockedResponse(c, "anthropic", blocked);
+      }
       const rawMessage = err instanceof Error ? err.message : String(err);
       const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
       const errorType = err instanceof Error ? err.name : "FusionError";
@@ -776,6 +815,8 @@ function handleAnthropicFusionStream(
       );
 
       let status = 200;
+      let errorMessage: string | undefined;
+      let errorType: string | undefined;
       const privacyStream =
         privacy !== undefined
           ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
@@ -786,6 +827,7 @@ function handleAnthropicFusionStream(
           for (const outEvent of outEvents) {
             if (!safeEnqueue(outEvent)) break;
           }
+          if (privacy?.blocked !== undefined) break;
         }
         if (privacyStream !== undefined) {
           for (const outEvent of privacyStream.finish()) {
@@ -793,14 +835,18 @@ function handleAnthropicFusionStream(
           }
         }
       } catch (err) {
-        status = 500;
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
-        const payload = {
-          type: "error",
-          error: { type: "api_error", message: `Fusion error: ${message}` },
-        };
-        safeEnqueue(`event: error\ndata: ${JSON.stringify(payload)}\n\n`);
+        if (privacy?.blocked === undefined) {
+          status = 500;
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+          errorMessage = message;
+          errorType = err instanceof Error ? err.name : "Unknown";
+          const payload = {
+            type: "error",
+            error: { type: "api_error", message: `Fusion error: ${message}` },
+          };
+          safeEnqueue(`event: error\ndata: ${JSON.stringify(payload)}\n\n`);
+        }
       } finally {
         clearInterval(heartbeat);
         try {
@@ -808,6 +854,12 @@ function handleAnthropicFusionStream(
         } catch {
           // stream already errored/cancelled
         }
+      }
+
+      if (privacy?.blocked !== undefined) {
+        status = privacy.blocked.status;
+        errorMessage = privacy.blocked.message;
+        errorType = "PrivacyBlocked";
       }
 
       const totalMs = Math.round(performance.now() - startedAt);
@@ -830,6 +882,17 @@ function handleAnthropicFusionStream(
           model: "fusion-stream",
           latencyMs: totalMs,
         });
+      } else {
+        emit({
+          type: "route.failed",
+          at: nowIso(),
+          attempt: 1,
+          provider: "fusion",
+          model: "fusion-stream",
+          errorType: errorType ?? "FusionError",
+          message: errorMessage ?? "Fusion stream failed",
+          willFallback: false,
+        });
       }
       const fusionUsage =
         status === 200 ? fusionUsageFromTrace(fusionCtx.streamFusionTrace) : undefined;
@@ -839,6 +902,8 @@ function handleAnthropicFusionStream(
         responseTimeMs: totalMs,
         resolvedModel: "fusion-stream",
         resolvedProvider: "fusion",
+        ...(errorMessage !== undefined ? { errorMessage } : {}),
+        ...(errorType !== undefined ? { errorType } : {}),
         ...(fusionUsage !== undefined
           ? {
               promptTokens: fusionUsage.promptTokens,
@@ -852,6 +917,8 @@ function handleAnthropicFusionStream(
         at: nowIso(),
         status,
         totalMs,
+        ...(errorMessage !== undefined ? { errorMessage } : {}),
+        ...(errorType !== undefined ? { errorType } : {}),
       };
       if (fusionCtx.streamFusionTrace !== undefined) {
         finishEvent["fusionTrace"] =

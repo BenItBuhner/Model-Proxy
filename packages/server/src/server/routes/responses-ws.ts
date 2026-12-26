@@ -514,7 +514,7 @@ async function handleWsResponseCreateNative(
             break;
           }
         }
-        if (clientClosed) break;
+        if (clientClosed || privacy?.blocked !== undefined) break;
       }
       if (privacyStorageStream !== undefined) {
         for (const storageChunk of privacyStorageStream.finish()) captureCompleted(storageChunk);
@@ -539,6 +539,12 @@ async function handleWsResponseCreateNative(
         errorMessage = "Client closed WebSocket before completion";
         errorType = "ClientAbort";
         abortController.abort();
+        return;
+      }
+      if (privacy?.blocked !== undefined) {
+        responseStatus = privacy.blocked.status;
+        errorMessage = privacy.blocked.message;
+        errorType = "PrivacyBlocked";
         return;
       }
       if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {

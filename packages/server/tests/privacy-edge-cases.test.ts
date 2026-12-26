@@ -266,8 +266,9 @@ describe("privacy detection and tool edge cases", () => {
         "openai",
       );
       expect(JSON.stringify(response.response), command).toContain(
-        "Privacy Shield blocked tool call",
+        "Tool call blocked by privacy policy",
       );
+      expect(JSON.stringify(response.response), command).not.toContain("tool_calls");
     }
   });
 
@@ -398,7 +399,8 @@ describe("privacy detection and tool edge cases", () => {
       ],
     };
     const blocked = ctx.sanitizeResponse(httpResponse, "openai");
-    expect(JSON.stringify(blocked.response)).toContain("Privacy Shield blocked tool call");
+    expect(JSON.stringify(blocked.response)).toContain("Tool call blocked by privacy policy");
+    expect(JSON.stringify(blocked.response)).not.toContain("tool_calls");
     expect(JSON.stringify(blocked.response)).not.toContain("sk-proj-rawtoolcanary1234567890");
 
     const browserResponse = {
@@ -465,7 +467,8 @@ describe("privacy detection and tool edge cases", () => {
     const sanitized = ctx.sanitizeResponse(response, "responses");
     const serialized = JSON.stringify(sanitized.response);
     expect(serialized).not.toContain("sk-proj-mcpcanary1234567890");
-    expect(serialized).toContain("Privacy Shield blocked tool call");
+    expect(serialized).toContain("Tool call blocked by privacy policy");
+    expect(serialized).not.toContain("mcp_call");
   });
 
   test("audit mode records command-policy findings without blocking", () => {
@@ -547,7 +550,8 @@ describe("privacy detection and tool edge cases", () => {
     })}\n\n`;
     const out = [...stream.push(toolChunk), ...stream.finish()].join("");
     expect(out).not.toContain("sk-proj-dircanary1234567890");
-    expect(out).toContain("Privacy Shield blocked tool call");
+    expect(out).toContain("Tool call blocked by privacy policy");
+    expect(out).not.toContain("tool_calls");
   });
 
   test("request-scoped events are sanitized before reaching the event sink", () => {
