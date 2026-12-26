@@ -81,32 +81,86 @@ export const DEFAULT_PRIVACY_POLICY: ResolvedPrivacyPolicy = {
     rehydrateRules: [
       {
         tool: "browser.fill",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
       {
         tool: "browser.type",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
       {
         tool: "playwright.fill",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
       {
         tool: "puppeteer.type",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
       {
         tool: "computer.type",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
       {
         tool: "desktop.type",
-        arg_paths: ["password", "passwd", "secret", "token", "apiKey", "api_key", "credential", "value"],
+        arg_paths: [
+          "password",
+          "passwd",
+          "secret",
+          "token",
+          "apiKey",
+          "api_key",
+          "credential",
+          "value",
+        ],
         secret_kinds: ["secret.*"],
       },
     ],
@@ -164,7 +218,11 @@ function profileDefaults(profile: PrivacyProfile): PrivacyConfig {
     return {
       profile: "fast",
       detectors: { classifier: { enabled: false } },
-      streaming: { holdback_chars: 64, holdback_chars_classifier: 64, strict_buffer_full_response: false },
+      streaming: {
+        holdback_chars: 64,
+        holdback_chars_classifier: 64,
+        strict_buffer_full_response: false,
+      },
       tool_policy: { schema_validation: "warn" },
       images: "allow",
       audio: "allow",
@@ -173,7 +231,11 @@ function profileDefaults(profile: PrivacyProfile): PrivacyConfig {
   if (profile === "strict") {
     return {
       profile: "strict",
-      streaming: { holdback_chars: 256, holdback_chars_classifier: 512, strict_buffer_full_response: true },
+      streaming: {
+        holdback_chars: 256,
+        holdback_chars_classifier: 512,
+        strict_buffer_full_response: true,
+      },
       tool_policy: { schema_validation: "block", fail_closed_on_parse_error: true },
       images: "block",
       audio: "block",
@@ -181,7 +243,11 @@ function profileDefaults(profile: PrivacyProfile): PrivacyConfig {
   }
   return {
     profile: "balanced",
-    streaming: { holdback_chars: 96, holdback_chars_classifier: 256, strict_buffer_full_response: false },
+    streaming: {
+      holdback_chars: 96,
+      holdback_chars_classifier: 256,
+      strict_buffer_full_response: false,
+    },
     tool_policy: { schema_validation: "warn" },
     images: "allow",
     audio: "allow",
@@ -222,7 +288,10 @@ export function resolvePrivacyPolicy(
   const profile = modelConfig?.profile ?? globalConfig?.profile ?? DEFAULT_PRIVACY_POLICY.profile;
   const merged = deepMerge(
     deepMerge(
-      deepMerge(DEFAULT_PRIVACY_POLICY as unknown as PlainObject, profileDefaults(profile) as PlainObject),
+      deepMerge(
+        DEFAULT_PRIVACY_POLICY as unknown as PlainObject,
+        profileDefaults(profile) as PlainObject,
+      ),
       (globalConfig ?? {}) as PlainObject,
     ),
     (modelConfig ?? {}) as PlainObject,
@@ -315,7 +384,9 @@ export function resolvePrivacyPolicy(
     toolPolicy: {
       defaultAction: tp.default_action ?? "allow",
       defaultRehydrate: tp.default_rehydrate ?? "deny",
-      onDeniedRehydrate: normalizeDeniedRehydrate(tp.on_denied_rehydrate ?? { secret: "block", pii: "keep" }),
+      onDeniedRehydrate: normalizeDeniedRehydrate(
+        tp.on_denied_rehydrate ?? { secret: "block", pii: "keep" },
+      ),
       blockResponse: tp.block_response ?? "in_band",
       schemaValidation: tp.schema_validation ?? "warn",
       commandParser: tp.command_parser ?? "conservative",

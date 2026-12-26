@@ -413,7 +413,11 @@ export function applyBundle(bundle: ConfigBundle, opts?: ImportOptions): ImportR
     if (Array.isArray(bundle.privacy.rules)) {
       const rules: PrivacyRule[] = [];
       for (const rawRule of bundle.privacy.rules) {
-        if (typeof rawRule === "object" && rawRule !== null && (rawRule as Record<string, unknown>)["type"] === "literal") {
+        if (
+          typeof rawRule === "object" &&
+          rawRule !== null &&
+          (rawRule as Record<string, unknown>)["type"] === "literal"
+        ) {
           errors.push("privacy rules: literal rules are not imported from bundles");
           continue;
         }

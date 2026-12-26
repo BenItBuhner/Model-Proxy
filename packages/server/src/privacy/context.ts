@@ -152,7 +152,11 @@ function tokenIdFromToken(token: string): string | undefined {
   return match?.[1];
 }
 
-function overlaps(start: number, end: number, regions: Array<{ start: number; end: number }>): boolean {
+function overlaps(
+  start: number,
+  end: number,
+  regions: Array<{ start: number; end: number }>,
+): boolean {
   for (const region of regions) {
     if (start < region.end && end > region.start) return true;
   }
@@ -160,9 +164,24 @@ function overlaps(start: number, end: number, regions: Array<{ start: number; en
 }
 
 const ZERO_WIDTH_CHARS = new Set([
-  "\u200B", "\u200C", "\u200D", "\u2060", "\uFEFF", "\u00AD", "\u180E",
-  "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E",
-  "\u2066", "\u2067", "\u2068", "\u2069",
+  "\u200B",
+  "\u200C",
+  "\u200D",
+  "\u2060",
+  "\uFEFF",
+  "\u00AD",
+  "\u180E",
+  "\u200E",
+  "\u200F",
+  "\u202A",
+  "\u202B",
+  "\u202C",
+  "\u202D",
+  "\u202E",
+  "\u2066",
+  "\u2067",
+  "\u2068",
+  "\u2069",
 ]);
 
 function normalizeDetectionText(text: string): { normalized: string; map: number[] } | undefined {
@@ -349,10 +368,12 @@ export class PrivacyContext {
       spans.push(...this.ruleSet.literalMatcher.find(detectionText));
     }
     if (this.policy.detectors.regex.enabled) {
-      spans.push(...this.ruleSet.regexMatcher.find(detectionText, {
-        validatorsEnabled: this.policy.detectors.validators.enabled,
-        packs: this.policy.detectors.regex.packs,
-      }));
+      spans.push(
+        ...this.ruleSet.regexMatcher.find(detectionText, {
+          validatorsEnabled: this.policy.detectors.validators.enabled,
+          packs: this.policy.detectors.regex.packs,
+        }),
+      );
     }
     if (this.policy.detectors.entropy.enabled) {
       spans.push(...this.detectHighEntropy(detectionText));
@@ -361,18 +382,19 @@ export class PrivacyContext {
       const cached = this.classifierSpans.get(text);
       if (cached !== undefined) spans.push(...cached);
     }
-    const mapped = normalized === undefined
-      ? spans
-      : spans.map((span) => {
-          const start = normalized.map[span.start] ?? span.start;
-          const end = normalized.map[span.end] ?? span.end;
-          return {
-            ...span,
-            start,
-            end,
-            value: text.slice(start, end),
-          };
-        });
+    const mapped =
+      normalized === undefined
+        ? spans
+        : spans.map((span) => {
+            const start = normalized.map[span.start] ?? span.start;
+            const end = normalized.map[span.end] ?? span.end;
+            return {
+              ...span,
+              start,
+              end,
+              value: text.slice(start, end),
+            };
+          });
     const regions = this.knownRegions(text);
     const filtered = mapped.filter((span) => {
       if (span.value !== undefined && this.vault.isKnownTokenOrSurrogate(span.value)) return false;
@@ -383,7 +405,8 @@ export class PrivacyContext {
 
   private actionFor(span: PrivacySpan, direction: PrivacyDirection): PrivacyAction {
     if (this.policy.mode === "audit") return "audit";
-    const base = span.action ??
+    const base =
+      span.action ??
       this.policy.actions[span.kind] ??
       this.policy.actions[span.kind.split(".")[0]!] ??
       "vault";
@@ -406,7 +429,10 @@ export class PrivacyContext {
   ): { replacement: string; tokenId?: string } {
     if (action === "vault") {
       const token = this.vault.tokenize(value, span.kind, "vault");
-      return { replacement: token, ...(tokenIdFromToken(token) !== undefined ? { tokenId: tokenIdFromToken(token)! } : {}) };
+      return {
+        replacement: token,
+        ...(tokenIdFromToken(token) !== undefined ? { tokenId: tokenIdFromToken(token)! } : {}),
+      };
     }
     if (action === "surrogate") {
       const surrogate = this.vault.surrogate(value, span.kind);
@@ -439,9 +465,10 @@ export class PrivacyContext {
 
   addFinding(finding: PrivacyFindingRecord): void {
     if (this.findingsSuppressed) return;
-    const safeFinding: PrivacyFindingRecord = finding.fieldPath !== undefined
-      ? { ...finding, fieldPath: this.sanitizeFieldPath(finding.fieldPath) }
-      : finding;
+    const safeFinding: PrivacyFindingRecord =
+      finding.fieldPath !== undefined
+        ? { ...finding, fieldPath: this.sanitizeFieldPath(finding.fieldPath) }
+        : finding;
     this.findings.push(safeFinding);
     if (this.findings.length > 500) this.findings.splice(0, this.findings.length - 500);
     if (this.recordAudit) {
@@ -486,7 +513,13 @@ export class PrivacyContext {
     });
   }
 
-  private blockMedia(message: string, ruleId: string, kind: string, direction: PrivacyDirection, fieldPath: string): void {
+  private blockMedia(
+    message: string,
+    ruleId: string,
+    kind: string,
+    direction: PrivacyDirection,
+    fieldPath: string,
+  ): void {
     if (this.isAudit) {
       this.addFinding({
         ruleId,
@@ -603,10 +636,17 @@ export class PrivacyContext {
   private collectClassifierTexts(value: unknown, out: Set<string>, depth = 0): void {
     if (depth > 12) return;
     if (typeof value === "string") {
-      if (value.length >= 3 && value.length <= this.policy.detectors.classifier.maxChars && !value.startsWith("data:")) {
+      if (
+        value.length >= 3 &&
+        value.length <= this.policy.detectors.classifier.maxChars &&
+        !value.startsWith("data:")
+      ) {
         out.add(value);
         const trimmed = value.trim();
-        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && trimmed.length <= this.policy.detectors.classifier.maxChars) {
+        if (
+          (trimmed.startsWith("{") || trimmed.startsWith("[")) &&
+          trimmed.length <= this.policy.detectors.classifier.maxChars
+        ) {
           try {
             this.collectClassifierTexts(JSON.parse(trimmed) as unknown, out, depth + 1);
           } catch {
@@ -630,7 +670,9 @@ export class PrivacyContext {
   async prepareClassifier(texts: Iterable<string>): Promise<void> {
     if (this.isOff || !this.policy.detectors.classifier.enabled) return;
     const cfg = this.policy.detectors.classifier;
-    const unique = [...new Set(texts)].filter((text) => text.length >= 3 && text.length <= cfg.maxChars);
+    const unique = [...new Set(texts)].filter(
+      (text) => text.length >= 3 && text.length <= cfg.maxChars,
+    );
     if (unique.length === 0) return;
     for (let offset = 0; offset < unique.length; offset += cfg.batchSize) {
       const batch = unique.slice(offset, offset + cfg.batchSize);
@@ -691,7 +733,11 @@ export class PrivacyContext {
   }
 
   sanitizeText(text: string, options: SanitizeTextOptions): SanitizeTextResult {
-    if (this.isOff || text.length === 0 || (!options.ignoreDirection && !this.directionEnabled(options.direction))) {
+    if (
+      this.isOff ||
+      text.length === 0 ||
+      (!options.ignoreDirection && !this.directionEnabled(options.direction))
+    ) {
       return { text, findings: [], changed: false };
     }
     const spans = this.detect(text);
@@ -749,13 +795,25 @@ export class PrivacyContext {
   private sanitizeString(value: string, state: WalkState): string {
     if (value.startsWith("data:image/")) {
       if (this.policy.images === "block") {
-        this.blockMedia("Privacy Shield blocked an image input", "media.image", "media.image", state.direction, state.path);
+        this.blockMedia(
+          "Privacy Shield blocked an image input",
+          "media.image",
+          "media.image",
+          state.direction,
+          state.path,
+        );
       }
       return value;
     }
     if (value.startsWith("data:audio/")) {
       if (this.policy.audio === "block") {
-        this.blockMedia("Privacy Shield blocked an audio input", "media.audio", "media.audio", state.direction, state.path);
+        this.blockMedia(
+          "Privacy Shield blocked an audio input",
+          "media.audio",
+          "media.audio",
+          state.direction,
+          state.path,
+        );
       }
       return value;
     }
@@ -771,7 +829,8 @@ export class PrivacyContext {
 
   private sanitizeTools(tools: unknown[], state: WalkState): unknown[] {
     return tools.map((tool, index) => {
-      if (!isPlainObject(tool)) return this.walkJson(tool, { ...state, path: `${state.path}[${index}]` });
+      if (!isPlainObject(tool))
+        return this.walkJson(tool, { ...state, path: `${state.path}[${index}]` });
       const out: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(tool)) {
         const path = `${state.path}[${index}].${key}`;
@@ -781,15 +840,29 @@ export class PrivacyContext {
           const fnOut: Record<string, unknown> = {};
           for (const [fnKey, fnValue] of Object.entries(value)) {
             if (fnKey === "description" && typeof fnValue === "string") {
-              fnOut[fnKey] = this.sanitizeString(fnValue, { ...state, path: `${path}.description`, inTools: true });
+              fnOut[fnKey] = this.sanitizeString(fnValue, {
+                ...state,
+                path: `${path}.description`,
+                inTools: true,
+              });
             } else if (fnKey === "parameters" || fnKey === "name" || fnKey === "strict") {
               fnOut[fnKey] = fnValue;
             } else {
-              fnOut[fnKey] = this.walkJson(fnValue, { ...state, path: `${path}.${fnKey}`, inTools: true });
+              fnOut[fnKey] = this.walkJson(fnValue, {
+                ...state,
+                path: `${path}.${fnKey}`,
+                inTools: true,
+              });
             }
           }
           out[key] = fnOut;
-        } else if (key === "parameters" || key === "input_schema" || key === "name" || key === "type" || key === "strict") {
+        } else if (
+          key === "parameters" ||
+          key === "input_schema" ||
+          key === "name" ||
+          key === "type" ||
+          key === "strict"
+        ) {
           out[key] = value;
         } else {
           out[key] = this.walkJson(value, { ...state, path, inTools: true });
@@ -802,10 +875,20 @@ export class PrivacyContext {
   private shouldSkipKey(key: string, state: WalkState): boolean {
     if (STRUCTURAL_KEYS.has(key)) return true;
     if (SCHEMA_KEYS.has(key)) return true;
-    if (key === "name" && (state.inTools || state.path.includes("tool_calls") || state.path.includes("function_call") || state.path.includes("tool_use"))) {
+    if (
+      key === "name" &&
+      (state.inTools ||
+        state.path.includes("tool_calls") ||
+        state.path.includes("function_call") ||
+        state.path.includes("tool_use"))
+    ) {
       return true;
     }
-    if (key === "arguments" && state.skipToolArgs && (state.path.includes("tool_calls") || state.path.includes("function_call"))) {
+    if (
+      key === "arguments" &&
+      state.skipToolArgs &&
+      (state.path.includes("tool_calls") || state.path.includes("function_call"))
+    ) {
       return true;
     }
     if (key === "input" && state.skipToolArgs && state.path.includes("tool_use")) {
@@ -817,31 +900,47 @@ export class PrivacyContext {
   private walkJson(value: unknown, state: WalkState): unknown {
     if (typeof value === "string") return this.sanitizeString(value, state);
     if (Array.isArray(value)) {
-      return value.map((item, index) => this.walkJson(item, { ...state, path: `${state.path}[${index}]` }));
+      return value.map((item, index) =>
+        this.walkJson(item, { ...state, path: `${state.path}[${index}]` }),
+      );
     }
     if (!isPlainObject(value)) return value;
     const out: Record<string, unknown> = {};
-    const isToolCallObject = state.skipToolArgs && (
-      value["type"] === "function_call" ||
-      value["type"] === "custom_tool_call" ||
-      value["type"] === "mcp_call" ||
-      value["type"] === "tool_use"
-    );
+    const isToolCallObject =
+      state.skipToolArgs &&
+      (value["type"] === "function_call" ||
+        value["type"] === "custom_tool_call" ||
+        value["type"] === "mcp_call" ||
+        value["type"] === "tool_use");
     const mediaType = typeof value["type"] === "string" ? value["type"] : undefined;
-    const isImageObject = mediaType === "image" || mediaType === "input_image" || mediaType === "image_url";
+    const isImageObject =
+      mediaType === "image" || mediaType === "input_image" || mediaType === "image_url";
     const isAudioObject = mediaType === "input_audio" || mediaType === "audio";
     const media = isImageObject ? "image" : isAudioObject ? "audio" : state.media;
     if (isImageObject && this.policy.images === "block") {
-      this.blockMedia("Privacy Shield blocked an image input", "media.image", "media.image", state.direction, state.path);
+      this.blockMedia(
+        "Privacy Shield blocked an image input",
+        "media.image",
+        "media.image",
+        state.direction,
+        state.path,
+      );
     }
     if (isAudioObject && this.policy.audio === "block") {
-      this.blockMedia("Privacy Shield blocked an audio input", "media.audio", "media.audio", state.direction, state.path);
+      this.blockMedia(
+        "Privacy Shield blocked an audio input",
+        "media.audio",
+        "media.audio",
+        state.direction,
+        state.path,
+      );
     }
     for (const [key, child] of Object.entries(value)) {
       const path = `${state.path}.${key}`;
-      const safeKey = state.metadata === true
-        ? this.sanitizeString(key, { ...state, path, rehydrate: false })
-        : key;
+      const safeKey =
+        state.metadata === true
+          ? this.sanitizeString(key, { ...state, path, rehydrate: false })
+          : key;
       if (isToolCallObject && (key === "arguments" || key === "input")) {
         out[safeKey] = child;
         continue;
@@ -852,32 +951,70 @@ export class PrivacyContext {
       }
       if (key === "input_audio" || key === "audio") {
         if (this.policy.audio === "block") {
-          this.blockMedia("Privacy Shield blocked an audio input", "media.audio", "media.audio", state.direction, path);
+          this.blockMedia(
+            "Privacy Shield blocked an audio input",
+            "media.audio",
+            "media.audio",
+            state.direction,
+            path,
+          );
         }
         out[safeKey] = child;
         continue;
       }
       if (key === "b64_json") {
         if (this.policy.images === "block") {
-          this.blockMedia("Privacy Shield blocked an image response", "media.image", "media.image", state.direction, path);
+          this.blockMedia(
+            "Privacy Shield blocked an image response",
+            "media.image",
+            "media.image",
+            state.direction,
+            path,
+          );
         }
         out[safeKey] = child;
         continue;
       }
-      if (media === "image" && (key === "url" || key === "image_url") && typeof child === "string" && child.startsWith("data:image/")) {
+      if (
+        media === "image" &&
+        (key === "url" || key === "image_url") &&
+        typeof child === "string" &&
+        child.startsWith("data:image/")
+      ) {
         out[safeKey] = child;
         continue;
       }
-      if (media === "audio" && (key === "url" || key === "audio" || key === "input_audio") && typeof child === "string" && child.startsWith("data:audio/")) {
+      if (
+        media === "audio" &&
+        (key === "url" || key === "audio" || key === "input_audio") &&
+        typeof child === "string" &&
+        child.startsWith("data:audio/")
+      ) {
         out[safeKey] = child;
         continue;
       }
-      if (key === "data" && typeof child === "string" && (path.includes("image") || path.includes("audio"))) {
+      if (
+        key === "data" &&
+        typeof child === "string" &&
+        (path.includes("image") || path.includes("audio"))
+      ) {
         if (path.includes("image") && this.policy.images === "block") {
-          this.blockMedia("Privacy Shield blocked an image input", "media.image", "media.image", state.direction, path);
+          this.blockMedia(
+            "Privacy Shield blocked an image input",
+            "media.image",
+            "media.image",
+            state.direction,
+            path,
+          );
         }
         if (path.includes("audio") && this.policy.audio === "block") {
-          this.blockMedia("Privacy Shield blocked an audio input", "media.audio", "media.audio", state.direction, path);
+          this.blockMedia(
+            "Privacy Shield blocked an audio input",
+            "media.audio",
+            "media.audio",
+            state.direction,
+            path,
+          );
         }
         out[safeKey] = child;
         continue;
@@ -888,7 +1025,10 @@ export class PrivacyContext {
           if (sourceKey === "data" && typeof sourceValue === "string") {
             sourceOut[sourceKey] = sourceValue;
           } else {
-            sourceOut[sourceKey] = this.walkJson(sourceValue, { ...state, path: `${path}.${sourceKey}` });
+            sourceOut[sourceKey] = this.walkJson(sourceValue, {
+              ...state,
+              path: `${path}.${sourceKey}`,
+            });
           }
         }
         out[safeKey] = sourceOut;
@@ -908,9 +1048,10 @@ export class PrivacyContext {
           const childMetadata = key === "metadata" ? true : state.metadata;
           for (const [metaKey, metaValue] of Object.entries(child)) {
             const metaPath = `${path}.${metaKey}`;
-            const safeMetaKey = key === "metadata"
-              ? this.sanitizeString(metaKey, { ...state, path: metaPath, rehydrate: false })
-              : metaKey;
+            const safeMetaKey =
+              key === "metadata"
+                ? this.sanitizeString(metaKey, { ...state, path: metaPath, rehydrate: false })
+                : metaKey;
             nested[safeMetaKey] = this.walkJson(metaValue, {
               ...state,
               path: metaPath,
@@ -923,7 +1064,11 @@ export class PrivacyContext {
         }
         continue;
       }
-      if (key === "arguments" && typeof child === "string" && (path.includes("tool_calls") || path.includes("function_call"))) {
+      if (
+        key === "arguments" &&
+        typeof child === "string" &&
+        (path.includes("tool_calls") || path.includes("function_call"))
+      ) {
         if (state.direction === "outbound" && state.skipToolArgs) {
           out[safeKey] = child;
           continue;
@@ -936,7 +1081,11 @@ export class PrivacyContext {
         }
         continue;
       }
-      out[safeKey] = this.walkJson(child, { ...state, path, ...(media !== undefined ? { media } : {}) });
+      out[safeKey] = this.walkJson(child, {
+        ...state,
+        path,
+        ...(media !== undefined ? { media } : {}),
+      });
     }
     return out;
   }
@@ -963,9 +1112,16 @@ export class PrivacyContext {
     });
   }
 
-  sanitizeRequest(request: Record<string, unknown>, _protocol: PrivacyProtocol): SanitizeRequestResult {
+  sanitizeRequest(
+    request: Record<string, unknown>,
+    _protocol: PrivacyProtocol,
+  ): SanitizeRequestResult {
     if (this.isOff || !this.policy.directions.inbound) {
-      return { request, findings: [], ...(this.blocked !== undefined ? { blocked: this.blocked } : {}) };
+      return {
+        request,
+        findings: [],
+        ...(this.blocked !== undefined ? { blocked: this.blocked } : {}),
+      };
     }
     const started = performance.now();
     const sanitized = this.walkJson(request, {
@@ -987,7 +1143,12 @@ export class PrivacyContext {
     _protocol: PrivacyProtocol,
     options: { requestTools?: unknown[]; rehydrate?: boolean; recordFindings?: boolean } = {},
   ): SanitizeResponseResult {
-    if (this.isOff) return { response, findings: [], ...(this.blocked !== undefined ? { blocked: this.blocked } : {}) };
+    if (this.isOff)
+      return {
+        response,
+        findings: [],
+        ...(this.blocked !== undefined ? { blocked: this.blocked } : {}),
+      };
     let out = response;
     if (this.policy.directions.outbound) {
       const started = performance.now();
@@ -1032,7 +1193,11 @@ export class PrivacyContext {
 
   sanitizeError(message: string): string {
     if (this.isOff || !this.policy.storage.redactErrors) return message;
-    return this.sanitizeText(message, { direction: "storage", fieldPath: "error", ignoreDirection: true }).text;
+    return this.sanitizeText(message, {
+      direction: "storage",
+      fieldPath: "error",
+      ignoreDirection: true,
+    }).text;
   }
 
   rehydrateText(text: string): string {

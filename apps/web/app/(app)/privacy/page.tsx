@@ -35,8 +35,16 @@ function Metric({ label, value }: { label: string; value: number }): React.React
   );
 }
 
-function TopCounts({ title, counts }: { title: string; counts: Record<string, number> }): React.ReactElement {
-  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+function TopCounts({
+  title,
+  counts,
+}: {
+  title: string;
+  counts: Record<string, number>;
+}): React.ReactElement {
+  const entries = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
   return (
     <div className="bg-ink-900 px-3 py-2 shadow-edge">
       <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">{title}</div>
@@ -45,7 +53,9 @@ function TopCounts({ title, counts }: { title: string; counts: Record<string, nu
       ) : (
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-bone-500">
           {entries.map(([key, count]) => (
-            <span key={key}>{key} · {count}</span>
+            <span key={key}>
+              {key} · {count}
+            </span>
           ))}
         </div>
       )}
@@ -172,7 +182,10 @@ function PrivacyBody(): React.ReactElement {
     setError(undefined);
     setNotice(undefined);
     try {
-      const values = ruleValues.split(/\r?\n|,/).map((value) => value.trim()).filter((value) => value.length > 0);
+      const values = ruleValues
+        .split(/\r?\n|,/)
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0);
       if (ruleId.trim().length === 0 || values.length === 0) {
         throw new Error("Rule id and at least one value are required.");
       }
@@ -238,7 +251,8 @@ function PrivacyBody(): React.ReactElement {
     }
   }
 
-  const modeTone = status?.mode === "enforce" ? "phosphor" : status?.mode === "audit" ? "warning" : "muted";
+  const modeTone =
+    status?.mode === "enforce" ? "phosphor" : status?.mode === "audit" ? "warning" : "muted";
 
   return (
     <>
@@ -248,8 +262,12 @@ function PrivacyBody(): React.ReactElement {
         description="Optional PII and secret firewall for inbound prompts, outbound responses, tool calls, and stored logs."
         actions={
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => void reload()}>refresh</Button>
-            <Button variant="outline" onClick={() => void reloadConfig()} disabled={busy}>reload config</Button>
+            <Button variant="outline" onClick={() => void reload()}>
+              refresh
+            </Button>
+            <Button variant="outline" onClick={() => void reloadConfig()} disabled={busy}>
+              reload config
+            </Button>
           </div>
         }
       />
@@ -281,13 +299,19 @@ function PrivacyBody(): React.ReactElement {
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <TopCounts title="findings by kind" counts={status?.metrics.findings.byKind ?? {}} />
-            <TopCounts title="findings by action" counts={status?.metrics.findings.byAction ?? {}} />
+            <TopCounts
+              title="findings by action"
+              counts={status?.metrics.findings.byAction ?? {}}
+            />
           </div>
           <div className="grid gap-3 font-mono text-[11px] text-bone-500 md:grid-cols-4">
             <div>latency p50 · {status?.metrics.latency.p50Ms ?? 0} ms</div>
             <div>latency p95 · {status?.metrics.latency.p95Ms ?? 0} ms</div>
             <div>inbound p95 · {status?.metrics.stages.inbound.p95Ms ?? 0} ms</div>
-            <div>vault · {status?.metrics.vault.entries ?? 0} entries (max {status?.metrics.vault.maxEntries ?? 0})</div>
+            <div>
+              vault · {status?.metrics.vault.entries ?? 0} entries (max{" "}
+              {status?.metrics.vault.maxEntries ?? 0})
+            </div>
           </div>
         </PanelBody>
       </Panel>
@@ -321,14 +345,18 @@ function PrivacyBody(): React.ReactElement {
                 id="privacy-profile"
                 className="mt-1 w-full border border-bone-700 bg-ink-900 px-3 py-2 font-mono text-[12px]"
                 value={profile}
-                onChange={(event) => setProfile(event.target.value as "fast" | "balanced" | "strict")}
+                onChange={(event) =>
+                  setProfile(event.target.value as "fast" | "balanced" | "strict")
+                }
               >
                 <option value="fast">fast</option>
                 <option value="balanced">balanced</option>
                 <option value="strict">strict</option>
               </select>
             </div>
-            <Button onClick={() => void savePolicy()} disabled={busy}>save policy</Button>
+            <Button onClick={() => void savePolicy()} disabled={busy}>
+              save policy
+            </Button>
             <div className="grid grid-cols-2 gap-3 font-mono text-[11px] text-bone-500">
               <div>rules · {status?.rule_counts.total ?? 0}</div>
               <div>regex compiled · {status?.rule_counts.regex_compiled ?? 0}</div>
@@ -352,11 +380,21 @@ function PrivacyBody(): React.ReactElement {
             <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <Label htmlFor="rule-id">Rule id</Label>
-                <Input id="rule-id" value={ruleId} onChange={(event) => setRuleId(event.target.value)} monospace />
+                <Input
+                  id="rule-id"
+                  value={ruleId}
+                  onChange={(event) => setRuleId(event.target.value)}
+                  monospace
+                />
               </div>
               <div>
                 <Label htmlFor="rule-kind">Kind</Label>
-                <Input id="rule-kind" value={ruleKind} onChange={(event) => setRuleKind(event.target.value)} monospace />
+                <Input
+                  id="rule-kind"
+                  value={ruleKind}
+                  onChange={(event) => setRuleKind(event.target.value)}
+                  monospace
+                />
               </div>
               <div>
                 <Label htmlFor="rule-action">Action</Label>
@@ -375,7 +413,9 @@ function PrivacyBody(): React.ReactElement {
               </div>
             </div>
             <div>
-              <Label htmlFor="rule-values" hint="one per line; sealed at rest">Literal values</Label>
+              <Label htmlFor="rule-values" hint="one per line; sealed at rest">
+                Literal values
+              </Label>
               <textarea
                 id="rule-values"
                 className="mt-1 min-h-[96px] w-full border border-bone-700 bg-ink-900 px-3 py-2 font-mono text-[12px]"
@@ -384,8 +424,12 @@ function PrivacyBody(): React.ReactElement {
               />
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => void addLiteralRule()} disabled={busy}>add rule</Button>
-              <Button variant="outline" onClick={() => void clearCustomRules()} disabled={busy}>clear custom rules</Button>
+              <Button onClick={() => void addLiteralRule()} disabled={busy}>
+                add rule
+              </Button>
+              <Button variant="outline" onClick={() => void clearCustomRules()} disabled={busy}>
+                clear custom rules
+              </Button>
             </div>
             <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-bone-500">
               literal values are encrypted at rest and hidden from API responses and bundle exports
@@ -411,7 +455,9 @@ function PrivacyBody(): React.ReactElement {
             />
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => void saveToolPolicy()} disabled={busy}>save tool policy</Button>
+            <Button onClick={() => void saveToolPolicy()} disabled={busy}>
+              save tool policy
+            </Button>
             <Button
               variant="outline"
               onClick={() => {
@@ -445,12 +491,17 @@ function PrivacyBody(): React.ReactElement {
             >
               <option value="">select model…</option>
               {models.map((model) => (
-                <option key={model.name} value={model.name}>{model.name}</option>
+                <option key={model.name} value={model.name}>
+                  {model.name}
+                </option>
               ))}
             </select>
           </div>
           <div>
-            <Label htmlFor="privacy-model-json" hint="JSON; merged over global policy for this model">
+            <Label
+              htmlFor="privacy-model-json"
+              hint="JSON; merged over global policy for this model"
+            >
               Override JSON
             </Label>
             <textarea
@@ -464,7 +515,10 @@ function PrivacyBody(): React.ReactElement {
             />
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => void saveModelPrivacy()} disabled={busy || selectedModel.length === 0}>
+            <Button
+              onClick={() => void saveModelPrivacy()}
+              disabled={busy || selectedModel.length === 0}
+            >
               save model override
             </Button>
             <Button
@@ -485,7 +539,9 @@ function PrivacyBody(): React.ReactElement {
       <Panel title="test bench" accent className="mt-5">
         <PanelBody className="space-y-4">
           <div>
-            <Label htmlFor="privacy-test-text" hint="in-memory only; never logged">Sample text</Label>
+            <Label htmlFor="privacy-test-text" hint="in-memory only; never logged">
+              Sample text
+            </Label>
             <textarea
               id="privacy-test-text"
               className="mt-1 min-h-[96px] w-full border border-bone-700 bg-ink-900 px-3 py-2 font-mono text-[12px]"
@@ -501,17 +557,27 @@ function PrivacyBody(): React.ReactElement {
             <div className="space-y-3">
               <div className="grid gap-3 md:grid-cols-2">
                 <div>
-                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">upstream (sanitized)</div>
-                  <pre className="max-h-[180px] overflow-auto bg-ink-900 p-3 text-[11px] leading-5 text-bone-700">{testResult.inbound ?? ""}</pre>
+                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
+                    upstream (sanitized)
+                  </div>
+                  <pre className="max-h-[180px] overflow-auto bg-ink-900 p-3 text-[11px] leading-5 text-bone-700">
+                    {testResult.inbound ?? ""}
+                  </pre>
                 </div>
                 <div>
-                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">client (rehydrated)</div>
-                  <pre className="max-h-[180px] overflow-auto bg-ink-900 p-3 text-[11px] leading-5 text-bone-700">{testResult.outbound ?? ""}</pre>
+                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500">
+                    client (rehydrated)
+                  </div>
+                  <pre className="max-h-[180px] overflow-auto bg-ink-900 p-3 text-[11px] leading-5 text-bone-700">
+                    {testResult.outbound ?? ""}
+                  </pre>
                 </div>
               </div>
               <div className="font-mono text-[11px] text-bone-500">
                 findings · {testResult.findings.length}
-                {testResult.blocked !== undefined ? ` · blocked: ${testResult.blocked.message}` : ""}
+                {testResult.blocked !== undefined
+                  ? ` · blocked: ${testResult.blocked.message}`
+                  : ""}
               </div>
             </div>
           ) : null}
@@ -540,7 +606,13 @@ function PrivacyBody(): React.ReactElement {
                   <Td>{rule.type}</Td>
                   <Td>{rule.kind}</Td>
                   <Td>{rule.action ?? "policy"}</Td>
-                  <Td>{rule.enabled ? <Badge tone="phosphor">yes</Badge> : <Badge tone="muted">no</Badge>}</Td>
+                  <Td>
+                    {rule.enabled ? (
+                      <Badge tone="phosphor">yes</Badge>
+                    ) : (
+                      <Badge tone="muted">no</Badge>
+                    )}
+                  </Td>
                   <Td>
                     {rule.type === "literal"
                       ? `${rule.value_count ?? 0} value(s) · sealed=${rule.values_sealed ? "yes" : "no"}`

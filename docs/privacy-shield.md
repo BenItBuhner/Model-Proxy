@@ -45,12 +45,12 @@ Per-model overrides use the optional `privacy` block in a model routing config. 
 
 ## Default actions
 
-| Kind | Action |
-|---|---|
-| `secret.credential`, `secret.api_key`, cloud keys, JWTs, connection strings | `vault` |
-| `secret.private_key`, `secret.crypto_seed` | `redact` |
-| `pii.email`, `pii.phone`, `pii.person`, `pii.address`, `net.ip`, `net.mac` | `surrogate` |
-| `pii.government_id`, `fin.account`, `fin.card`, `fin.iban`, `net.url` | `vault` |
+| Kind                                                                        | Action      |
+| --------------------------------------------------------------------------- | ----------- |
+| `secret.credential`, `secret.api_key`, cloud keys, JWTs, connection strings | `vault`     |
+| `secret.private_key`, `secret.crypto_seed`                                  | `redact`    |
+| `pii.email`, `pii.phone`, `pii.person`, `pii.address`, `net.ip`, `net.mac`  | `surrogate` |
+| `pii.government_id`, `fin.account`, `fin.card`, `fin.iban`, `net.url`       | `vault`     |
 
 Tokens look like `mpv1_cred_<16 hex>_<4 hex checksum>`; surrogates use reserved ranges (`user_...@example.invalid`, `+1 555 01xx`, TEST-NET IPs, `02:00:00:xx:xx:xx`). Private keys and seeds are redacted and never rehydrated.
 

@@ -205,7 +205,10 @@ export function RequestDetailPanel({
               />
               {record.privacyMode !== undefined ? (
                 <>
-                  <KV label="Privacy" value={`${record.privacyMode} · ${record.privacyProfile ?? "-"}`} />
+                  <KV
+                    label="Privacy"
+                    value={`${record.privacyMode} · ${record.privacyProfile ?? "-"}`}
+                  />
                   <KV
                     label="Privacy findings"
                     value={`${record.privacyFindings ?? 0}${record.privacyBlocked === true ? " · blocked" : ""} · ${record.privacyLatencyMs ?? 0} ms`}

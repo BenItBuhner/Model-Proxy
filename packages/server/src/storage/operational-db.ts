@@ -394,7 +394,9 @@ function migratePrivacyVault(database: Database): void {
   if (!columnsOf(database, "responses").has("vault_blob")) {
     database.exec("ALTER TABLE responses ADD COLUMN vault_blob TEXT");
   }
-  database.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (13, datetime('now'));");
+  database.exec(
+    "INSERT INTO schema_migrations (version, applied_at) VALUES (13, datetime('now'));",
+  );
 }
 
 /**

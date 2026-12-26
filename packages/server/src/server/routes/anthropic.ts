@@ -271,12 +271,17 @@ export function createAnthropicRoutes(): Hono {
                   captureText: captureStreamPayload,
                   maxCapturedChars: MAX_CAPTURED_STREAM_CHARS,
                 });
-                const privacyStream = privacy !== undefined
-                  ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
-                  : undefined;
-                const privacyStorageStream = privacy !== undefined
-                  ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools, { rehydrate: false, recordFindings: false })
-                  : undefined;
+                const privacyStream =
+                  privacy !== undefined
+                    ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
+                    : undefined;
+                const privacyStorageStream =
+                  privacy !== undefined
+                    ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools, {
+                        rehydrate: false,
+                        recordFindings: false,
+                      })
+                    : undefined;
                 const generator = enforceConfig.enabled
                   ? enforce.stream({
                       logicalModel: request.model,
@@ -295,11 +300,13 @@ export function createAnthropicRoutes(): Hono {
                     });
                 for await (const chunk of generator) {
                   if (privacyStorageStream !== undefined) {
-                    for (const storageChunk of privacyStorageStream.push(chunk)) streamUsage.ingest(storageChunk);
+                    for (const storageChunk of privacyStorageStream.push(chunk))
+                      streamUsage.ingest(storageChunk);
                   } else {
                     streamUsage.ingest(chunk);
                   }
-                  const outChunks = privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
+                  const outChunks =
+                    privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
                   for (const outChunk of outChunks) {
                     if (!safeEnqueue(outChunk)) break;
                     recordRequestProgress({
@@ -310,7 +317,8 @@ export function createAnthropicRoutes(): Hono {
                   }
                 }
                 if (privacyStorageStream !== undefined) {
-                  for (const storageChunk of privacyStorageStream.finish()) streamUsage.ingest(storageChunk);
+                  for (const storageChunk of privacyStorageStream.finish())
+                    streamUsage.ingest(storageChunk);
                 }
                 if (privacyStream !== undefined) {
                   for (const outChunk of privacyStream.finish()) {
@@ -343,7 +351,8 @@ export function createAnthropicRoutes(): Hono {
                 const status = err instanceof RoutingError ? routingErrorStatus(err) : 500;
                 const rawMessage =
                   err instanceof Error ? err.message : `Streaming error: ${String(err)}`;
-                const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+                const message =
+                  privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
                 const errorPayload = formatAnthropicError(status, message);
                 safeEnqueue(`data: ${JSON.stringify(errorPayload)}\n\n`);
                 try {
@@ -420,7 +429,9 @@ export function createAnthropicRoutes(): Hono {
         };
         if (privacy !== undefined) {
           await privacy.prepareResponse(responseObj);
-          const sanitizedResponse = privacy.sanitizeResponse(responseObj, "anthropic", { requestTools });
+          const sanitizedResponse = privacy.sanitizeResponse(responseObj, "anthropic", {
+            requestTools,
+          });
           if (sanitizedResponse.blocked !== undefined) {
             const totalMs = Math.round(performance.now() - startedAt);
             recordRequestFinish({
@@ -442,9 +453,13 @@ export function createAnthropicRoutes(): Hono {
           }
           responseObj = sanitizedResponse.response as Record<string, unknown>;
         }
-        const storageResponseObj = privacy !== undefined
-          ? privacy.sanitizeForStorage({ ...response, model: request.model }, { recordFindings: false })
-          : responseObj;
+        const storageResponseObj =
+          privacy !== undefined
+            ? privacy.sanitizeForStorage(
+                { ...response, model: request.model },
+                { recordFindings: false },
+              )
+            : responseObj;
         const totalMs = Math.round(performance.now() - startedAt);
         recordRequestFinish({
           requestId,
@@ -586,9 +601,10 @@ async function handleAnthropicFusionRequest({
   const { getSharedFusionRouter } = await import("../../routing/fusion/fusion-router.ts");
   const fusionRouter = getSharedFusionRouter();
   const messages = (requestDict["messages"] as unknown[]) ?? [];
-  const effectiveFusionConfig = privacy !== undefined && fusionConfig.cache?.enabled === true
-    ? { ...fusionConfig, cache: { ...fusionConfig.cache, enabled: false } }
-    : fusionConfig;
+  const effectiveFusionConfig =
+    privacy !== undefined && fusionConfig.cache?.enabled === true
+      ? { ...fusionConfig, cache: { ...fusionConfig.cache, enabled: false } }
+      : fusionConfig;
   const fusionCtx: FusionRequestContext = {
     ...(privacy !== undefined ? { privacy } : {}),
     logicalModel,
@@ -617,7 +633,14 @@ async function handleAnthropicFusionRequest({
     });
     try {
       if (isStream) {
-        return handleAnthropicFusionStream(fusionRouter, fusionCtx, requestId, startedAt, privacy, requestTools);
+        return handleAnthropicFusionStream(
+          fusionRouter,
+          fusionCtx,
+          requestId,
+          startedAt,
+          privacy,
+          requestTools,
+        );
       }
 
       const result = await fusionRouter.route(fusionCtx);
@@ -648,9 +671,12 @@ async function handleAnthropicFusionRequest({
         }
         response = sanitized.response as Record<string, unknown>;
       }
-      const storageResponse = privacy !== undefined
-        ? privacy.sanitizeForStorage(anthropicFusionResponse(requestId, logicalModel, result), { recordFindings: false })
-        : response;
+      const storageResponse =
+        privacy !== undefined
+          ? privacy.sanitizeForStorage(anthropicFusionResponse(requestId, logicalModel, result), {
+              recordFindings: false,
+            })
+          : response;
       const totalMs = Math.round(performance.now() - startedAt);
       recordRequestFinish({
         requestId,
@@ -665,9 +691,10 @@ async function handleAnthropicFusionRequest({
         resolvedProvider: "fusion",
         resolvedModel: result.fusedByModelRouting,
       });
-      const sanitizedTrace = privacy !== undefined
-        ? privacy.sanitizeForStorage(result.fusionTrace, { recordFindings: false })
-        : result.fusionTrace;
+      const sanitizedTrace =
+        privacy !== undefined
+          ? privacy.sanitizeForStorage(result.fusionTrace, { recordFindings: false })
+          : result.fusionTrace;
       emit({
         type: "request.finished",
         at: nowIso(),
@@ -737,9 +764,10 @@ function handleAnthropicFusionStream(
       );
 
       let status = 200;
-      const privacyStream = privacy !== undefined
-        ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
-        : undefined;
+      const privacyStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools)
+          : undefined;
       try {
         for await (const event of fusionRouter.stream(fusionCtx)) {
           const outEvents = privacyStream !== undefined ? privacyStream.push(event) : [event];
@@ -814,9 +842,10 @@ function handleAnthropicFusionStream(
         totalMs,
       };
       if (fusionCtx.streamFusionTrace !== undefined) {
-        finishEvent["fusionTrace"] = privacy !== undefined
-          ? privacy.sanitizeForStorage(fusionCtx.streamFusionTrace, { recordFindings: false })
-          : fusionCtx.streamFusionTrace;
+        finishEvent["fusionTrace"] =
+          privacy !== undefined
+            ? privacy.sanitizeForStorage(fusionCtx.streamFusionTrace, { recordFindings: false })
+            : fusionCtx.streamFusionTrace;
       }
       emit(finishEvent as never);
     },

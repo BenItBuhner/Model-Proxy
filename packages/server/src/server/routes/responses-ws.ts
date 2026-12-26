@@ -325,14 +325,20 @@ async function handleWsResponseCreateNative(
     return value !== null && value.trim().length > 0 ? value.trim() : undefined;
   };
   const headerMode = wsHeader("x-privacy-mode") ?? wsHeader("x-model-proxy-privacy-mode");
-  const sessionSeed = wsHeader("x-privacy-session") ?? wsHeader("x-opencode-session") ?? wsHeader("x-session-id") ?? wsHeader("x-conversation-id");
+  const sessionSeed =
+    wsHeader("x-privacy-session") ??
+    wsHeader("x-opencode-session") ??
+    wsHeader("x-session-id") ??
+    wsHeader("x-conversation-id");
   const privacy = createPrivacyContext({
     requestId,
     model,
     modelConfig,
     requestDict,
     ...(headerMode !== undefined ? { headerMode } : {}),
-    ...(state.principal !== undefined ? { principalId: state.principal.userId ?? state.principal.id } : {}),
+    ...(state.principal !== undefined
+      ? { principalId: state.principal.userId ?? state.principal.id }
+      : {}),
     ...(previousVaultBlob !== undefined ? { previousVaultBlob } : {}),
     ...(sessionSeed !== undefined ? { sessionSeed } : {}),
   });
@@ -343,7 +349,9 @@ async function handleWsResponseCreateNative(
     if (sanitizedRequest.blocked !== undefined) {
       privacy.finish();
       unregisterPrivacyContext(requestId);
-      ws.send(JSON.stringify({ type: "error", error: { message: sanitizedRequest.blocked.message } }));
+      ws.send(
+        JSON.stringify({ type: "error", error: { message: sanitizedRequest.blocked.message } }),
+      );
       return;
     }
     requestDict = sanitizedRequest.request;
@@ -442,12 +450,17 @@ async function handleWsResponseCreateNative(
     };
     state.closeInflight = closeInflight;
     try {
-      const privacyStream = privacy !== undefined
-        ? createPrivacyStreamProcessor(privacy, "responses", requestTools)
-        : undefined;
-      const privacyStorageStream = privacy !== undefined
-        ? createPrivacyStreamProcessor(privacy, "responses", requestTools, { rehydrate: false, recordFindings: false })
-        : undefined;
+      const privacyStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "responses", requestTools)
+          : undefined;
+      const privacyStorageStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "responses", requestTools, {
+              rehydrate: false,
+              recordFindings: false,
+            })
+          : undefined;
       const captureCompleted = (chunk: string): void => {
         const wsMsg = extractWsJsonFromSse(chunk);
         if (wsMsg?.["type"] === "response.completed") {
@@ -478,7 +491,8 @@ async function handleWsResponseCreateNative(
       let clientClosed = false;
       for await (const chunk of generator) {
         if (privacyStorageStream !== undefined) {
-          for (const storageChunk of privacyStorageStream.push(chunk)) captureCompleted(storageChunk);
+          for (const storageChunk of privacyStorageStream.push(chunk))
+            captureCompleted(storageChunk);
         } else {
           captureCompleted(chunk);
         }

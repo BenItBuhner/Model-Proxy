@@ -82,7 +82,9 @@ interface TransformersModule {
     task: string,
     model: string,
     options?: Record<string, unknown>,
-  ) => Promise<(input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>>;
+  ) => Promise<
+    (input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>
+  >;
 }
 
 /**
@@ -95,7 +97,11 @@ export class TransformersClassifierBackend implements ClassifierBackend {
   readonly id: string;
   private readonly model: string;
   private readonly dtype: string;
-  private classifierPromise: Promise<(input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>> | undefined;
+  private classifierPromise:
+    | Promise<
+        (input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>
+      >
+    | undefined;
 
   constructor(model: string, options: { id?: string; dtype?: string } = {}) {
     this.model = model;
@@ -103,7 +109,9 @@ export class TransformersClassifierBackend implements ClassifierBackend {
     this.dtype = options.dtype ?? "q8";
   }
 
-  private async load(): Promise<(input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>> {
+  private async load(): Promise<
+    (input: string, options?: Record<string, unknown>) => Promise<TransformersPipelineOutput[]>
+  > {
     if (this.classifierPromise === undefined) {
       this.classifierPromise = (async () => {
         const moduleName = "@huggingface/transformers";
@@ -157,7 +165,11 @@ export class TransformersClassifierBackend implements ClassifierBackend {
       await this.load();
       return { ok: true, model: this.model };
     } catch (err) {
-      return { ok: false, model: this.model, detail: err instanceof Error ? err.message : String(err) };
+      return {
+        ok: false,
+        model: this.model,
+        detail: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 }

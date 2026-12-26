@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -69,7 +77,9 @@ function decryptLiteralValues(rule: PrivacyLiteralRule, errors: string[]): Priva
         const opened = openCredential(value);
         if (opened !== undefined && opened.length > 0) values.push(opened);
       } catch (err) {
-        errors.push(`literal rule '${rule.id}': failed to decrypt a sealed value (${err instanceof Error ? err.message : String(err)})`);
+        errors.push(
+          `literal rule '${rule.id}': failed to decrypt a sealed value (${err instanceof Error ? err.message : String(err)})`,
+        );
       }
     } else {
       values.push(value);
@@ -89,9 +99,13 @@ function loadRuleFiles(errors: string[]): PrivacyRule[] {
     seenDirs.add(dir);
     let files: string[] = [];
     try {
-      files = readdirSync(dir).filter((file) => file.endsWith(".json")).sort();
+      files = readdirSync(dir)
+        .filter((file) => file.endsWith(".json"))
+        .sort();
     } catch (err) {
-      errors.push(`failed to read privacy rules dir '${dir}': ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(
+        `failed to read privacy rules dir '${dir}': ${err instanceof Error ? err.message : String(err)}`,
+      );
       continue;
     }
     for (const file of files) {
@@ -152,7 +166,9 @@ function loadSnapshot(): PrivacySnapshot {
       if (parsed.success) globalConfig = parsed.data;
       else errors.push(`invalid privacy policy ${policyPath}: ${parsed.error.message}`);
     } catch (err) {
-      errors.push(`failed to read privacy policy ${policyPath}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(
+        `failed to read privacy policy ${policyPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
   const rules = loadRuleFiles(errors);
@@ -180,7 +196,9 @@ function mtimeSignature(): string {
     const rulesDir = join(root, "privacy", "rules");
     if (!existsSync(rulesDir)) continue;
     try {
-      for (const file of readdirSync(rulesDir).filter((f) => f.endsWith(".json")).sort()) {
+      for (const file of readdirSync(rulesDir)
+        .filter((f) => f.endsWith(".json"))
+        .sort()) {
         const path = join(rulesDir, file);
         try {
           parts.push(`${path}:${statSync(path).mtimeMs}`);
@@ -207,7 +225,9 @@ export class PrivacyConfigLoader {
     if (this.cache !== undefined && snapshot.errors.length > 0) {
       const kept: PrivacySnapshot = { ...this.cache.snapshot, errors: snapshot.errors };
       this.cache = { signature, snapshot: kept };
-      log.warn("privacy config reload rejected; keeping previous snapshot", { errors: snapshot.errors.slice(0, 5) });
+      log.warn("privacy config reload rejected; keeping previous snapshot", {
+        errors: snapshot.errors.slice(0, 5),
+      });
       return kept;
     }
     this.cache = { signature, snapshot };
@@ -221,7 +241,10 @@ export class PrivacyConfigLoader {
     return this.getSnapshot(true);
   }
 
-  resolveForModel(modelConfig: PrivacyConfig | undefined, headerMode?: string): ResolvedPrivacyPolicy {
+  resolveForModel(
+    modelConfig: PrivacyConfig | undefined,
+    headerMode?: string,
+  ): ResolvedPrivacyPolicy {
     const snapshot = this.getSnapshot();
     return resolvePrivacyPolicy(snapshot.globalConfig, modelConfig, {
       ...(headerMode !== undefined ? { headerMode } : {}),
@@ -246,7 +269,9 @@ export function writePrivacyPolicyFile(config: PrivacyConfig): PrivacyConfig {
 export function sealLiteralRule(rule: PrivacyLiteralRule): PrivacyLiteralRule {
   return {
     ...rule,
-    values: rule.values.map((value) => (value.startsWith("enc:v1:") ? value : sealCredential(value) ?? value)),
+    values: rule.values.map((value) =>
+      value.startsWith("enc:v1:") ? value : (sealCredential(value) ?? value),
+    ),
   };
 }
 

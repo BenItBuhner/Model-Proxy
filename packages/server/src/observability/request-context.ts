@@ -45,13 +45,14 @@ export function emit(event: RequestEvent): void {
   const ctx = storage.getStore();
   if (ctx === undefined) return;
   const privacy = getPrivacyContext(ctx.requestId);
-  const safeEvent = privacy !== undefined
-    ? privacy.sanitizeJson(event, {
-        direction: "storage",
-        fieldPath: "event",
-        recordFindings: false,
-      }) as RequestEvent
-    : event;
+  const safeEvent =
+    privacy !== undefined
+      ? (privacy.sanitizeJson(event, {
+          direction: "storage",
+          fieldPath: "event",
+          recordFindings: false,
+        }) as RequestEvent)
+      : event;
   ctx.emitter.emit(safeEvent);
 }
 

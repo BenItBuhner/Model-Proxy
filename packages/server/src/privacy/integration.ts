@@ -11,13 +11,13 @@ import {
   NoopClassifierBackend,
   TransformersClassifierBackend,
 } from "./detectors/classifier.ts";
-import { getPrivacyContext, registerPrivacyContext, unregisterPrivacyContext } from "./request-registry.ts";
+import {
+  getPrivacyContext,
+  registerPrivacyContext,
+  unregisterPrivacyContext,
+} from "./request-registry.ts";
 import { PrivacyStreamProcessor } from "./streaming.ts";
-import type {
-  PrivacyBlock,
-  PrivacyProtocol,
-  PrivacyVaultSnapshot,
-} from "./types.ts";
+import type { PrivacyBlock, PrivacyProtocol, PrivacyVaultSnapshot } from "./types.ts";
 import {
   createVaultBackend,
   deriveConversationSeed,
@@ -97,7 +97,9 @@ export interface CreatePrivacyContextOptions {
   sessionSeed?: string;
 }
 
-export function createPrivacyContext(options: CreatePrivacyContextOptions): PrivacyContext | undefined {
+export function createPrivacyContext(
+  options: CreatePrivacyContextOptions,
+): PrivacyContext | undefined {
   const snapshot = privacyConfigLoader.getSnapshot();
   const policy = privacyConfigLoader.resolveForModel(
     options.modelConfig.privacy,
@@ -106,7 +108,8 @@ export function createPrivacyContext(options: CreatePrivacyContextOptions): Priv
   if (policy.mode === "off") return undefined;
 
   const previous = openVaultBlob(options.previousVaultBlob);
-  const sessionSeed = options.sessionSeed ??
+  const sessionSeed =
+    options.sessionSeed ??
     previous?.sessionSeed ??
     deriveConversationSeed(options.model, options.requestDict) ??
     options.requestId;
@@ -125,7 +128,10 @@ export function createPrivacyContext(options: CreatePrivacyContextOptions): Priv
   const classifierBackend = policy.detectors.classifier.enabled
     ? new TransformersClassifierBackend(policy.detectors.classifier.model)
     : new NoopClassifierBackend();
-  const classifier = new ClassifierService(classifierBackend, policy.detectors.classifier.timeoutMs);
+  const classifier = new ClassifierService(
+    classifierBackend,
+    policy.detectors.classifier.timeoutMs,
+  );
 
   const ctx = new PrivacyContext({
     requestId: options.requestId,
@@ -141,7 +147,9 @@ export function createPrivacyContext(options: CreatePrivacyContextOptions): Priv
   return ctx;
 }
 
-export function requestToolsFromRequest(requestDict: Record<string, unknown>): unknown[] | undefined {
+export function requestToolsFromRequest(
+  requestDict: Record<string, unknown>,
+): unknown[] | undefined {
   const tools = requestDict["tools"];
   return Array.isArray(tools) ? tools : undefined;
 }
@@ -201,7 +209,9 @@ export function privacyContextForRequest(
     requestDict: options.requestDict,
     ...(headerMode !== undefined ? { headerMode } : {}),
     ...(options.principalId !== undefined ? { principalId: options.principalId } : {}),
-    ...(options.previousVaultBlob !== undefined ? { previousVaultBlob: options.previousVaultBlob } : {}),
+    ...(options.previousVaultBlob !== undefined
+      ? { previousVaultBlob: options.previousVaultBlob }
+      : {}),
     ...(sessionSeed !== undefined ? { sessionSeed } : {}),
   });
 }

@@ -53,7 +53,12 @@ export function jwtValid(value: string): boolean {
   try {
     const header = JSON.parse(Buffer.from(parts[0]!, "base64url").toString("utf8")) as unknown;
     const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as unknown;
-    return typeof header === "object" && header !== null && typeof payload === "object" && payload !== null;
+    return (
+      typeof header === "object" &&
+      header !== null &&
+      typeof payload === "object" &&
+      payload !== null
+    );
   } catch {
     return false;
   }

@@ -88,7 +88,10 @@ export class RegexMatcher {
     return this.compiled.length;
   }
 
-  find(text: string, options: { validatorsEnabled?: boolean; packs?: string[] } = {}): PrivacySpan[] {
+  find(
+    text: string,
+    options: { validatorsEnabled?: boolean; packs?: string[] } = {},
+  ): PrivacySpan[] {
     const spans: PrivacySpan[] = [];
     const lowerText = text.toLowerCase();
     const validatorsEnabled = options.validatorsEnabled !== false;
@@ -96,7 +99,10 @@ export class RegexMatcher {
     for (const compiled of this.compiled) {
       const { rule, regex, allowlist, keywordsLower, pack } = compiled;
       if (packs !== undefined && pack !== undefined && !packs.includes(pack)) continue;
-      if (keywordsLower.length > 0 && !keywordsLower.some((keyword) => lowerText.includes(keyword))) {
+      if (
+        keywordsLower.length > 0 &&
+        !keywordsLower.some((keyword) => lowerText.includes(keyword))
+      ) {
         continue;
       }
       const secretGroup = rule.secret_group ?? 0;

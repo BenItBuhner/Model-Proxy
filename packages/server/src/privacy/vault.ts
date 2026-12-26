@@ -90,7 +90,8 @@ export function derivePrivacySession(
   requestId: string,
 ): { sessionKey: Buffer; sessionHash: string; seedUsed: string } {
   const master = deriveCredentialSubkey("privacy-shield-master-v1");
-  const seedUsed = sessionSeed !== undefined && sessionSeed.trim().length > 0 ? sessionSeed.trim() : requestId;
+  const seedUsed =
+    sessionSeed !== undefined && sessionSeed.trim().length > 0 ? sessionSeed.trim() : requestId;
   const sessionKey = createHmac("sha256", master)
     .update("privacy-session\0")
     .update(principalId ?? "anonymous")
@@ -111,7 +112,10 @@ function extractConversationText(value: unknown, depth = 0): string {
   if (depth > 6 || value === null || value === undefined) return "";
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
-    return value.map((item) => extractConversationText(item, depth + 1)).filter((part) => part.length > 0).join("\n");
+    return value
+      .map((item) => extractConversationText(item, depth + 1))
+      .filter((part) => part.length > 0)
+      .join("\n");
   }
   if (typeof value === "object") {
     const obj = value as Record<string, unknown>;
@@ -131,10 +135,16 @@ export function deriveConversationSeed(
 ): string | undefined {
   const messages = Array.isArray(request["messages"]) ? request["messages"] : undefined;
   const input = request["input"];
-  const firstSystem = messages?.find((m) => typeof m === "object" && m !== null && (m as Record<string, unknown>)["role"] === "system") as Record<string, unknown> | undefined;
-  const firstUser = messages?.find((m) => typeof m === "object" && m !== null && (m as Record<string, unknown>)["role"] === "user") as Record<string, unknown> | undefined;
+  const firstSystem = messages?.find(
+    (m) =>
+      typeof m === "object" && m !== null && (m as Record<string, unknown>)["role"] === "system",
+  ) as Record<string, unknown> | undefined;
+  const firstUser = messages?.find(
+    (m) => typeof m === "object" && m !== null && (m as Record<string, unknown>)["role"] === "user",
+  ) as Record<string, unknown> | undefined;
   const systemText = extractConversationText(firstSystem?.["content"]);
-  const userText = extractConversationText(firstUser?.["content"]) || extractConversationText(input);
+  const userText =
+    extractConversationText(firstUser?.["content"]) || extractConversationText(input);
   if (systemText.length === 0 && userText.length === 0) return undefined;
   const master = deriveCredentialSubkey("privacy-shield-master-v1");
   return createHmac("sha256", master)
@@ -268,7 +278,8 @@ export class MemoryVaultBackend implements PrivacyVaultBackend {
     for (const [key, entry] of [...this.entries.entries()]) {
       if (entry.expiresAt <= now) {
         this.entries.delete(key);
-        if (entry.surrogate !== undefined) this.surrogates.delete(`${entry.sessionHash}:${entry.surrogate}`);
+        if (entry.surrogate !== undefined)
+          this.surrogates.delete(`${entry.sessionHash}:${entry.surrogate}`);
         zeroizeEntry(entry);
       }
     }
@@ -297,7 +308,10 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
   }
 
   private rowToEntry(row: VaultRow): PrivacyVaultEntry {
-    const value = openCredentialWithAad(row.value_ciphertext, this.aad(row.session_hash, row.token_id, row.kind));
+    const value = openCredentialWithAad(
+      row.value_ciphertext,
+      this.aad(row.session_hash, row.token_id, row.kind),
+    );
     return {
       tokenId: row.token_id,
       sessionHash: row.session_hash,
@@ -385,13 +399,17 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
       .query(
         "SELECT 1 AS present FROM privacy_vault WHERE token_id = $token_id AND session_hash = $session_hash AND expires_at > $now",
       )
-      .get({ $token_id: tokenId, $session_hash: sessionHash, $now: Date.now() }) as { present: number } | null;
+      .get({ $token_id: tokenId, $session_hash: sessionHash, $now: Date.now() }) as {
+      present: number;
+    } | null;
     return row !== null;
   }
 
   touch(tokenId: string, sessionHash: string): void {
     getOperationalDb()
-      .query("UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id AND session_hash = $session_hash")
+      .query(
+        "UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id AND session_hash = $session_hash",
+      )
       .run({ $now: Date.now(), $token_id: tokenId, $session_hash: sessionHash });
   }
 
@@ -430,7 +448,9 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
 
   delete(tokenId: string, sessionHash: string): void {
     getOperationalDb()
-      .query("DELETE FROM privacy_vault WHERE token_id = $token_id AND session_hash = $session_hash")
+      .query(
+        "DELETE FROM privacy_vault WHERE token_id = $token_id AND session_hash = $session_hash",
+      )
       .run({ $token_id: tokenId, $session_hash: sessionHash });
   }
 
@@ -446,11 +466,15 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
   }
 
   cleanup(now: number): void {
-    getOperationalDb().query("DELETE FROM privacy_vault WHERE expires_at <= $now").run({ $now: now });
+    getOperationalDb()
+      .query("DELETE FROM privacy_vault WHERE expires_at <= $now")
+      .run({ $now: now });
   }
 
   size(): number {
-    const row = getOperationalDb().query("SELECT COUNT(*) AS count FROM privacy_vault").get() as { count: number } | null;
+    const row = getOperationalDb().query("SELECT COUNT(*) AS count FROM privacy_vault").get() as {
+      count: number;
+    } | null;
     return row?.count ?? 0;
   }
 }
@@ -514,7 +538,9 @@ export class PrivacyVault {
     return `${body}_${this.checksumFor(body)}`;
   }
 
-  private parseToken(token: string): { code: string; tokenId: string; checksum: string; body: string } | undefined {
+  private parseToken(
+    token: string,
+  ): { code: string; tokenId: string; checksum: string; body: string } | undefined {
     const match = TOKEN_RE.exec(token);
     if (match === null) return undefined;
     const code = match[1]!.toLowerCase();
@@ -673,12 +699,14 @@ export class PrivacyVault {
   }
 
   private looksLikeSurrogate(value: string): boolean {
-    return /@example\.invalid$/i.test(value) ||
+    return (
+      /@example\.invalid$/i.test(value) ||
       /^\+1 555 01\d{2}$/.test(value) ||
       /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/.test(value) ||
       /^02:00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$/i.test(value) ||
       /Exampleville$/.test(value) ||
-      /^https:\/\/example\.invalid\//.test(value);
+      /^https:\/\/example\.invalid\//.test(value)
+    );
   }
 
   isKnownTokenOrSurrogate(value: string): boolean {
@@ -780,15 +808,17 @@ export class PrivacyVault {
   }
 
   snapshot(): PrivacyVaultSnapshot {
-    const entries: PrivacyVaultSnapshotEntry[] = this.backend.listSession(this.sessionHash).map((entry) => ({
-      tokenId: entry.tokenId,
-      kind: entry.kind,
-      action: entry.action,
-      value: entry.value.toString("base64"),
-      ...(entry.surrogate !== undefined ? { surrogate: entry.surrogate } : {}),
-      createdAt: entry.createdAt,
-      expiresAt: entry.expiresAt,
-    }));
+    const entries: PrivacyVaultSnapshotEntry[] = this.backend
+      .listSession(this.sessionHash)
+      .map((entry) => ({
+        tokenId: entry.tokenId,
+        kind: entry.kind,
+        action: entry.action,
+        value: entry.value.toString("base64"),
+        ...(entry.surrogate !== undefined ? { surrogate: entry.surrogate } : {}),
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+      }));
     return { version: 1, entries };
   }
 

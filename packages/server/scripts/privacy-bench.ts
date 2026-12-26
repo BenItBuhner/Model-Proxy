@@ -33,7 +33,9 @@ const base = [
   "IP 10.1.2.3 and MAC 02:00:00:11:22:33 are internal identifiers.",
 ].join(" ");
 
-const text = Array.from({ length: 26 }, () => base).join("\n").slice(0, 8192);
+const text = Array.from({ length: 26 }, () => base)
+  .join("\n")
+  .slice(0, 8192);
 const ctx = makeContext();
 for (let i = 0; i < 20; i++) ctx.sanitizeText(text, { direction: "inbound" });
 
@@ -44,13 +46,20 @@ for (let i = 0; i < 200; i++) {
   samples.push(performance.now() - start);
 }
 samples.sort((a, b) => a - b);
-const percentile = (p: number): number => samples[Math.min(samples.length - 1, Math.floor(samples.length * p))]!;
+const percentile = (p: number): number =>
+  samples[Math.min(samples.length - 1, Math.floor(samples.length * p))]!;
 const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-console.log(JSON.stringify({
-  chars: text.length,
-  iterations: samples.length,
-  p50_ms: Number(percentile(0.5).toFixed(3)),
-  p95_ms: Number(percentile(0.95).toFixed(3)),
-  mean_ms: Number(mean.toFixed(3)),
-  findings: ctx.findings.length,
-}, null, 2));
+console.log(
+  JSON.stringify(
+    {
+      chars: text.length,
+      iterations: samples.length,
+      p50_ms: Number(percentile(0.5).toFixed(3)),
+      p95_ms: Number(percentile(0.95).toFixed(3)),
+      mean_ms: Number(mean.toFixed(3)),
+      findings: ctx.findings.length,
+    },
+    null,
+    2,
+  ),
+);

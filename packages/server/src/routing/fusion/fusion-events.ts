@@ -27,13 +27,14 @@ export function captureFusionEmitter(ctx: FusionRequestContext): void {
 /** Emit a fusion observability event through the captured emitter (or ALS fallback). */
 export function emitFusion(ctx: FusionRequestContext, event: RequestEvent): void {
   try {
-    const safeEvent = ctx.privacy !== undefined
-      ? ctx.privacy.sanitizeJson(event, {
-          direction: "storage",
-          fieldPath: "fusion.event",
-          recordFindings: false,
-        }) as RequestEvent
-      : event;
+    const safeEvent =
+      ctx.privacy !== undefined
+        ? (ctx.privacy.sanitizeJson(event, {
+            direction: "storage",
+            fieldPath: "fusion.event",
+            recordFindings: false,
+          }) as RequestEvent)
+        : event;
     if (safeEvent.type === "fusion.summary") {
       const summaries = ctx.fusionSummaries ?? [];
       summaries.push({

@@ -129,8 +129,10 @@ export class LiteralMatcher {
   }
 
   get patternCount(): number {
-    return this.sensitive.reduce((sum, node) => sum + node.outputs.length, 0) +
-      this.insensitive.reduce((sum, node) => sum + node.outputs.length, 0);
+    return (
+      this.sensitive.reduce((sum, node) => sum + node.outputs.length, 0) +
+      this.insensitive.reduce((sum, node) => sum + node.outputs.length, 0)
+    );
   }
 
   find(text: string): PrivacySpan[] {

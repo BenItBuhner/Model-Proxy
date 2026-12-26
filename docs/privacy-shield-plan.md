@@ -43,14 +43,14 @@ The design has four parts:
 
 ### 1.1 Classifier models are useful, but none is sufficient alone
 
-| Model | License | Size / labels | Strengths | Weaknesses / caveats |
-|---|---|---|---|---|
-| **OpenAI Privacy Filter** (`openai/privacy-filter`) | Apache 2.0 | 1.5B total / ~50M active MoE; 8 labels; 128k context; ONNX + Transformers.js | Strong synthetic benchmark (OpenAI reports F1 96% on PII-Masking-300k); long-context single pass; tunable precision/recall via Viterbi biases | Primarily English; fixed label taxonomy; independent real-data tests show recall gaps (Tonic: precision 0.77–0.85, recall 10–38% on web/EHR groups); multi-GB RAM and ~0.1 s/512 tokens CPU; does not fit comfortably in the current 1.5–2 GB blue/green containers |
-| **GLiNER2-PII** (`fastino/gliner2-privacy-filter-PII-multi`) | Apache 2.0 | ~205M base / 300M params; 42 labels; 7 languages; custom labels at inference | Best SPY F1 (0.477) among compared systems; multilingual; schema-agnostic | Precision 0.35–0.37 on SPY; over-predicts names; evaluated on limited domains; needs GLiNER2 runtime (Python sidecar or JS port) |
-| **PrivAiTe PII MiniLM** (`crp4222/privaite-pii-minilm`) | BSD-3-Clause | 117M params; 15 types; ONNX int8 113 MB; Core ML variant | Built for a local LLM proxy; ~23 ms/1k chars CPU int8 on M1 Pro, ~9 ms on Neural Engine; fits current containers | Smaller taxonomy; author benchmark reports 82.9% direct identifiers fully masked on 3 unseen corpora (still leaves 8.1% in tool-call arguments); needs calibration |
-| **Piiranha** (`iiiorg/piiranha-v1-detect-personal-information`) | **CC-BY-NC-ND-4.0** | 86M DeBERTa-v3; 17 types; EN/NL | Strong synthetic metrics; fast | **Not suitable for commercial bundling**; no DATE; independent cross-domain F1 varies widely (0.169–0.780); do not ship as a default pack |
-| **NVIDIA GLiNER-PII** (`nvidia/gliner-PII`) | NVIDIA Open Model License | ~5.7e8 params; 55+ categories; 11 languages | Broad taxonomy; multilingual | License review required; heavier/slower on CPU; not Apache |
-| **Microsoft Presidio** | MIT | Framework: regex + checksums + spaCy/transformers | Mature orchestration; strong structured entities; CPU-friendly | Python sidecar; weaker on contextual names; no built-in secret coverage out of the box |
+| Model                                                           | License                   | Size / labels                                                                | Strengths                                                                                                                                     | Weaknesses / caveats                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OpenAI Privacy Filter** (`openai/privacy-filter`)             | Apache 2.0                | 1.5B total / ~50M active MoE; 8 labels; 128k context; ONNX + Transformers.js | Strong synthetic benchmark (OpenAI reports F1 96% on PII-Masking-300k); long-context single pass; tunable precision/recall via Viterbi biases | Primarily English; fixed label taxonomy; independent real-data tests show recall gaps (Tonic: precision 0.77–0.85, recall 10–38% on web/EHR groups); multi-GB RAM and ~0.1 s/512 tokens CPU; does not fit comfortably in the current 1.5–2 GB blue/green containers |
+| **GLiNER2-PII** (`fastino/gliner2-privacy-filter-PII-multi`)    | Apache 2.0                | ~205M base / 300M params; 42 labels; 7 languages; custom labels at inference | Best SPY F1 (0.477) among compared systems; multilingual; schema-agnostic                                                                     | Precision 0.35–0.37 on SPY; over-predicts names; evaluated on limited domains; needs GLiNER2 runtime (Python sidecar or JS port)                                                                                                                                    |
+| **PrivAiTe PII MiniLM** (`crp4222/privaite-pii-minilm`)         | BSD-3-Clause              | 117M params; 15 types; ONNX int8 113 MB; Core ML variant                     | Built for a local LLM proxy; ~23 ms/1k chars CPU int8 on M1 Pro, ~9 ms on Neural Engine; fits current containers                              | Smaller taxonomy; author benchmark reports 82.9% direct identifiers fully masked on 3 unseen corpora (still leaves 8.1% in tool-call arguments); needs calibration                                                                                                  |
+| **Piiranha** (`iiiorg/piiranha-v1-detect-personal-information`) | **CC-BY-NC-ND-4.0**       | 86M DeBERTa-v3; 17 types; EN/NL                                              | Strong synthetic metrics; fast                                                                                                                | **Not suitable for commercial bundling**; no DATE; independent cross-domain F1 varies widely (0.169–0.780); do not ship as a default pack                                                                                                                           |
+| **NVIDIA GLiNER-PII** (`nvidia/gliner-PII`)                     | NVIDIA Open Model License | ~5.7e8 params; 55+ categories; 11 languages                                  | Broad taxonomy; multilingual                                                                                                                  | License review required; heavier/slower on CPU; not Apache                                                                                                                                                                                                          |
+| **Microsoft Presidio**                                          | MIT                       | Framework: regex + checksums + spaCy/transformers                            | Mature orchestration; strong structured entities; CPU-friendly                                                                                | Python sidecar; weaker on contextual names; no built-in secret coverage out of the box                                                                                                                                                                              |
 
 Key research takeaways:
 
@@ -138,18 +138,18 @@ flowchart TD
 
 ### 3.2 Integration points in this repo
 
-| Area | Files | Change |
-|---|---|---|
-| Contracts | `packages/contracts/src/schemas/privacy.ts` (new), `schemas/routing.ts`, `schemas/index.ts`, `api/events.ts`, `api/log-records.ts`, `schemas/config-bundle.ts` | Add `privacy` config block, policy/rule/finding types, `privacy.*` events, privacy fields on request log records, optional bundle section |
-| OpenAI routes | `packages/server/src/server/routes/openai.ts` | Wrap `handleChatCompletions`, `handleResponsesNative`, fusion; begin privacy after model config; sanitize request before `recordRequestStart`; wrap non-stream response and SSE generator; sanitize logs/errors |
-| Anthropic routes | `packages/server/src/server/routes/anthropic.ts` | Same for `/v1/messages` and Anthropic fusion |
-| Responses WS | `packages/server/src/server/routes/responses-ws.ts` | Per-message privacy context; sanitize `rawRequest`; wrap SSE→WS event stream; store sanitized response + encrypted vault snapshot; handle `previous_response_id` |
-| Routing core | `routing/fallback.ts`, `routing/executor.ts`, `routing/enforce/index.ts` | No per-attempt sanitization; pass privacy context via request-scoped storage or explicit args; sanitize provider error bodies before logging/returning; ensure enforce retries reuse sanitized request |
-| Fusion | `routing/fusion/fusion-router.ts`, `reasoning-cache.ts`, `image-describer.ts`, `fusion-store.ts` | Sanitize subagent outputs before cache; session-scope or disable Fusion cache under privacy; sanitize image descriptions; never persist raw values |
-| Storage/logging | `server/request-log.ts`, `storage/completion-store.ts`, `format/response-store.ts`, `observability/event-sink.ts`, `observability/logger.ts`, `providers/errors.ts` | Sanitize before persistence; add encrypted vault snapshot to response store; add privacy fields to logs/events; sanitize errors |
-| Config/bundles | `config/bundle-exporter.ts`, `config/bundle-importer.ts`, `config/model-loader.ts`, `config/model-writer.ts` | Include privacy policy/rules metadata; never export literal values in plaintext; seal literal rules at rest; validate/hot-reload |
-| Admin API/UI | `server/routes/admin.ts` or new `routes/admin-privacy.ts`; `apps/web/app/(app)/privacy/page.tsx`; `apps/web/components/privacy/*`; `apps/web/components/app-shell.tsx` | Policy/rules/tool-policy/test-bench/audit endpoints and UI; nav item |
-| Tests | `packages/server/tests/privacy-*.test.ts`, `privacy-wire.test.ts` | Unit, integration, wire-leak, streaming split, storage, admin security, benchmarks |
+| Area             | Files                                                                                                                                                                  | Change                                                                                                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts        | `packages/contracts/src/schemas/privacy.ts` (new), `schemas/routing.ts`, `schemas/index.ts`, `api/events.ts`, `api/log-records.ts`, `schemas/config-bundle.ts`         | Add `privacy` config block, policy/rule/finding types, `privacy.*` events, privacy fields on request log records, optional bundle section                                                                       |
+| OpenAI routes    | `packages/server/src/server/routes/openai.ts`                                                                                                                          | Wrap `handleChatCompletions`, `handleResponsesNative`, fusion; begin privacy after model config; sanitize request before `recordRequestStart`; wrap non-stream response and SSE generator; sanitize logs/errors |
+| Anthropic routes | `packages/server/src/server/routes/anthropic.ts`                                                                                                                       | Same for `/v1/messages` and Anthropic fusion                                                                                                                                                                    |
+| Responses WS     | `packages/server/src/server/routes/responses-ws.ts`                                                                                                                    | Per-message privacy context; sanitize `rawRequest`; wrap SSE→WS event stream; store sanitized response + encrypted vault snapshot; handle `previous_response_id`                                                |
+| Routing core     | `routing/fallback.ts`, `routing/executor.ts`, `routing/enforce/index.ts`                                                                                               | No per-attempt sanitization; pass privacy context via request-scoped storage or explicit args; sanitize provider error bodies before logging/returning; ensure enforce retries reuse sanitized request          |
+| Fusion           | `routing/fusion/fusion-router.ts`, `reasoning-cache.ts`, `image-describer.ts`, `fusion-store.ts`                                                                       | Sanitize subagent outputs before cache; session-scope or disable Fusion cache under privacy; sanitize image descriptions; never persist raw values                                                              |
+| Storage/logging  | `server/request-log.ts`, `storage/completion-store.ts`, `format/response-store.ts`, `observability/event-sink.ts`, `observability/logger.ts`, `providers/errors.ts`    | Sanitize before persistence; add encrypted vault snapshot to response store; add privacy fields to logs/events; sanitize errors                                                                                 |
+| Config/bundles   | `config/bundle-exporter.ts`, `config/bundle-importer.ts`, `config/model-loader.ts`, `config/model-writer.ts`                                                           | Include privacy policy/rules metadata; never export literal values in plaintext; seal literal rules at rest; validate/hot-reload                                                                                |
+| Admin API/UI     | `server/routes/admin.ts` or new `routes/admin-privacy.ts`; `apps/web/app/(app)/privacy/page.tsx`; `apps/web/components/privacy/*`; `apps/web/components/app-shell.tsx` | Policy/rules/tool-policy/test-bench/audit endpoints and UI; nav item                                                                                                                                            |
+| Tests            | `packages/server/tests/privacy-*.test.ts`, `privacy-wire.test.ts`                                                                                                      | Unit, integration, wire-leak, streaming split, storage, admin security, benchmarks                                                                                                                              |
 
 ### 3.3 New modules
 
@@ -293,13 +293,13 @@ interface ClassifierBackend {
 
 **Recommended packs:**
 
-| Pack | Role | Why |
-|---|---|---|
-| `privaite-pii-minilm-int8` | Default classifier when enabled | 113 MB, 15 types, BSD-3-Clause, ~23 ms/1k chars CPU; fits current 1.5–2 GB containers |
-| `openai-privacy-filter-q4` | High-accuracy / long-context opt-in | Apache 2.0, 8 labels, 128k context; strong synthetic benchmark; needs multi-GB RAM and ~0.1 s/512 tokens CPU; use on larger hosts/GPU or batch workflows |
-| `gliner2-pii` | Multilingual/custom-label opt-in | Apache 2.0, 42 labels, 7 languages, custom labels; precision caveats; needs GLiNER2 runtime |
-| `presidio` (external sidecar) | Structured recognizers/checksums | Mature regex/checksum orchestration; optional, localhost-only |
-| Piiranha | **Do not bundle** | CC-BY-NC-ND-4.0; user-installed only for non-commercial/research use |
+| Pack                          | Role                                | Why                                                                                                                                                      |
+| ----------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `privaite-pii-minilm-int8`    | Default classifier when enabled     | 113 MB, 15 types, BSD-3-Clause, ~23 ms/1k chars CPU; fits current 1.5–2 GB containers                                                                    |
+| `openai-privacy-filter-q4`    | High-accuracy / long-context opt-in | Apache 2.0, 8 labels, 128k context; strong synthetic benchmark; needs multi-GB RAM and ~0.1 s/512 tokens CPU; use on larger hosts/GPU or batch workflows |
+| `gliner2-pii`                 | Multilingual/custom-label opt-in    | Apache 2.0, 42 labels, 7 languages, custom labels; precision caveats; needs GLiNER2 runtime                                                              |
+| `presidio` (external sidecar) | Structured recognizers/checksums    | Mature regex/checksum orchestration; optional, localhost-only                                                                                            |
+| Piiranha                      | **Do not bundle**                   | CC-BY-NC-ND-4.0; user-installed only for non-commercial/research use                                                                                     |
 
 **Label mapping:** canonical kinds: `secret.credential`, `secret.api_key`, `secret.private_key`, `secret.crypto_seed`, `pii.person`, `pii.email`, `pii.phone`, `pii.address`, `pii.date`, `pii.government_id`, `pii.username`, `fin.account`, `fin.card`, `net.ip`, `net.mac`, `net.url`, `net.hostname`, `custom`. Map model labels to these; per-kind thresholds; allowlists for common false positives (e.g., "May", "Will", organization names).
 
@@ -307,14 +307,14 @@ interface ClassifierBackend {
 
 ### 4.4 Actions
 
-| Action | Inbound (client → upstream) | Outbound (upstream → client) | Tool calls |
-|---|---|---|---|
-| `vault` | Replace with reversible token; store mapping | Rehydrate known tokens in final text; unknown new secrets → `redact` | Rehydrate only if policy allows; otherwise block/keep |
-| `surrogate` | Replace with format-preserving synthetic value; store mapping | Rehydrate known surrogates in final text | Rehydrate only if policy allows |
-| `redact` | Replace with `[REDACTED:<kind>]`; no mapping | Same; never rehydrate | Never rehydrate |
-| `block` | Return HTTP 403 `privacy_policy_violation` | Replace with refusal / error | Block tool call in-band (or HTTP 403 if configured) |
-| `audit` | No change; record finding | No change; record finding | No change; record finding |
-| `keep` | No change | No change | Leave token as-is (safe, utility loss) |
+| Action      | Inbound (client → upstream)                                   | Outbound (upstream → client)                                         | Tool calls                                            |
+| ----------- | ------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------- |
+| `vault`     | Replace with reversible token; store mapping                  | Rehydrate known tokens in final text; unknown new secrets → `redact` | Rehydrate only if policy allows; otherwise block/keep |
+| `surrogate` | Replace with format-preserving synthetic value; store mapping | Rehydrate known surrogates in final text                             | Rehydrate only if policy allows                       |
+| `redact`    | Replace with `[REDACTED:<kind>]`; no mapping                  | Same; never rehydrate                                                | Never rehydrate                                       |
+| `block`     | Return HTTP 403 `privacy_policy_violation`                    | Replace with refusal / error                                         | Block tool call in-band (or HTTP 403 if configured)   |
+| `audit`     | No change; record finding                                     | No change; record finding                                            | No change; record finding                             |
+| `keep`      | No change                                                     | No change                                                            | Leave token as-is (safe, utility loss)                |
 
 **Outbound unknown spans:** if the model outputs a secret/PII span that was not in the inbound vault, default to `redact` (do not `vault` and rehydrate a model-invented secret). For PII, `surrogate` without a real mapping is allowed if policy says so.
 
@@ -344,17 +344,17 @@ example: mpv1_cred_7f3a9c2e1b4d5a60_c3e9
 
 For PII where utility matters, replace with synthetic values from reserved/fictional ranges:
 
-| Kind | Surrogate strategy |
-|---|---|
-| Email | `<random>@example.invalid` (RFC 2606 reserved TLD); optional preserve-domain off by default |
-| Phone | Reserved fictional ranges (e.g., +1 555-0100–0199, UK 020 7946 0000–0999); never real numbers |
-| IPv4 / IPv6 | Documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32` |
-| MAC | Locally administered `02:00:00:xx:xx:xx` range |
-| Person name | Bundled synthetic name pool; per-session deterministic selection; collision check against input |
-| Address | Clearly fictional `123 Example St, Exampleville` style; preserve coarse structure if needed |
-| URL | Tokenize userinfo/query secrets; internal URLs → token; external URLs → replace host with `example.invalid` or keep host if policy allows |
-| Financial/account | Prefer `vault` token; do not synthesize real-looking card/IBAN values |
-| Private key / seed / recovery code | `redact` permanently; never surrogate |
+| Kind                               | Surrogate strategy                                                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Email                              | `<random>@example.invalid` (RFC 2606 reserved TLD); optional preserve-domain off by default                                               |
+| Phone                              | Reserved fictional ranges (e.g., +1 555-0100–0199, UK 020 7946 0000–0999); never real numbers                                             |
+| IPv4 / IPv6                        | Documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`                                                 |
+| MAC                                | Locally administered `02:00:00:xx:xx:xx` range                                                                                            |
+| Person name                        | Bundled synthetic name pool; per-session deterministic selection; collision check against input                                           |
+| Address                            | Clearly fictional `123 Example St, Exampleville` style; preserve coarse structure if needed                                               |
+| URL                                | Tokenize userinfo/query secrets; internal URLs → token; external URLs → replace host with `example.invalid` or keep host if policy allows |
+| Financial/account                  | Prefer `vault` token; do not synthesize real-looking card/IBAN values                                                                     |
+| Private key / seed / recovery code | `redact` permanently; never surrogate                                                                                                     |
 
 Surrogates are stored in the vault as `surrogate -> real value`; rehydration scans for exact surrogate strings (word-boundary aware for names). Reserved ranges make accidental collision with real data negligible; names use a large pool + collision check.
 
@@ -376,11 +376,11 @@ sessionHash = HMAC(masterKey, "privacy-session-id\0" + sessionSeed)   // stored 
 
 **Backends (choose per deployment):**
 
-| Backend | Token length | At rest | Cross-instance / restart | Recommendation |
-|---|---|---|---|---|
-| `memory` | Short | None | Lost on restart; per-instance only | Local/dev/single process; maximum privacy |
-| `shared-sqlite` | Short | Encrypted rows in operational DB (AES-256-GCM, AAD bound to session/token/kind) | Survives restart and blue/green switch (shared `./data` volume) | **Recommended for this repo's Docker/blue-green deployment** |
-| `stateless` | Longer (ciphertext in token) | None | Works anywhere; no DB | Multi-region/serverless; cap plaintext length (e.g., 64 bytes), fallback to `redact` for long values |
+| Backend         | Token length                 | At rest                                                                         | Cross-instance / restart                                        | Recommendation                                                                                       |
+| --------------- | ---------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `memory`        | Short                        | None                                                                            | Lost on restart; per-instance only                              | Local/dev/single process; maximum privacy                                                            |
+| `shared-sqlite` | Short                        | Encrypted rows in operational DB (AES-256-GCM, AAD bound to session/token/kind) | Survives restart and blue/green switch (shared `./data` volume) | **Recommended for this repo's Docker/blue-green deployment**                                         |
+| `stateless`     | Longer (ciphertext in token) | None                                                                            | Works anywhere; no DB                                           | Multi-region/serverless; cap plaintext length (e.g., 64 bytes), fallback to `redact` for long values |
 
 **Shared-sqlite schema (additive migration):**
 
@@ -537,19 +537,19 @@ For each text channel (per choice/content block):
 
 ### 8.1 Persistence sinks to sanitize
 
-| Sink | Current behavior | Privacy change |
-|---|---|---|
-| `server/request-log.ts` inflight `requestBody` | Stores raw request in memory | Pass sanitized request to `recordRequestStart`; never store raw |
-| Completion archive (`storage/completion-store.ts`) | Stores request/response envelopes when enabled; only redacts keys matching secret pattern | Sanitize request/response before write; store tokens/redactions, not raw values; add defense-in-depth pass |
-| Responses store (`format/response-store.ts`) | Persists full messages/response in SQLite when `store` enabled | Add `vault_blob TEXT` via operational DB migration; store sanitized messages/response + encrypted vault snapshot (AAD bound to response id/owner); merge snapshot on `previous_response_id`; owner-scoped TTL; if snapshot is missing/unreadable, return a clear error instead of silently sending unmapped tokens |
-| Fusion cache (`routing/fusion/reasoning-cache.ts`) | Persists raw subagent results to disk | Disable by default under privacy; if enabled, session-scoped key + sanitized content + TTL cleanup |
-| Fusion store (`storage/fusion-store.ts`) | Metadata/hashes | Audit metadata; sanitize headers/project/client fields if sensitive; no raw content |
-| Event sink (`observability/event-sink.ts`) | In-memory events | Add privacy events with metadata only; sanitize error messages |
-| Logger (`observability/logger.ts`) | Logs errors/provider bodies | Add `redactForLog`; sanitize `ProviderAPIError.body`, `RoutingError.summary`, upstream error text; never log request/response bodies |
-| Error responses (`server/error-formatters.ts`, routes) | May include upstream error text | Sanitize before returning/logging; never echo request values |
-| Config bundle export (`config/bundle-exporter.ts`) | Exports API keys plaintext | Include privacy policy/rules metadata; literal values sealed or omitted; never add plaintext literals |
-| Admin completion endpoint | Returns stored envelope | Returns sanitized envelope only |
-| Admin test bench | New | In-memory only; never logs input; rate-limited; admin-only |
+| Sink                                                   | Current behavior                                                                          | Privacy change                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/request-log.ts` inflight `requestBody`         | Stores raw request in memory                                                              | Pass sanitized request to `recordRequestStart`; never store raw                                                                                                                                                                                                                                                    |
+| Completion archive (`storage/completion-store.ts`)     | Stores request/response envelopes when enabled; only redacts keys matching secret pattern | Sanitize request/response before write; store tokens/redactions, not raw values; add defense-in-depth pass                                                                                                                                                                                                         |
+| Responses store (`format/response-store.ts`)           | Persists full messages/response in SQLite when `store` enabled                            | Add `vault_blob TEXT` via operational DB migration; store sanitized messages/response + encrypted vault snapshot (AAD bound to response id/owner); merge snapshot on `previous_response_id`; owner-scoped TTL; if snapshot is missing/unreadable, return a clear error instead of silently sending unmapped tokens |
+| Fusion cache (`routing/fusion/reasoning-cache.ts`)     | Persists raw subagent results to disk                                                     | Disable by default under privacy; if enabled, session-scoped key + sanitized content + TTL cleanup                                                                                                                                                                                                                 |
+| Fusion store (`storage/fusion-store.ts`)               | Metadata/hashes                                                                           | Audit metadata; sanitize headers/project/client fields if sensitive; no raw content                                                                                                                                                                                                                                |
+| Event sink (`observability/event-sink.ts`)             | In-memory events                                                                          | Add privacy events with metadata only; sanitize error messages                                                                                                                                                                                                                                                     |
+| Logger (`observability/logger.ts`)                     | Logs errors/provider bodies                                                               | Add `redactForLog`; sanitize `ProviderAPIError.body`, `RoutingError.summary`, upstream error text; never log request/response bodies                                                                                                                                                                               |
+| Error responses (`server/error-formatters.ts`, routes) | May include upstream error text                                                           | Sanitize before returning/logging; never echo request values                                                                                                                                                                                                                                                       |
+| Config bundle export (`config/bundle-exporter.ts`)     | Exports API keys plaintext                                                                | Include privacy policy/rules metadata; literal values sealed or omitted; never add plaintext literals                                                                                                                                                                                                              |
+| Admin completion endpoint                              | Returns stored envelope                                                                   | Returns sanitized envelope only                                                                                                                                                                                                                                                                                    |
+| Admin test bench                                       | New                                                                                       | In-memory only; never logs input; rate-limited; admin-only                                                                                                                                                                                                                                                         |
 
 ### 8.2 Literal rules at rest
 
@@ -611,7 +611,10 @@ The example below shows an audit-mode production policy; the built-in default is
   },
   "detectors": {
     "literals": { "enabled": true },
-    "regex": { "enabled": true, "packs": ["gitleaks@8.30.1", "default-pii", "default-crypto", "default-network"] },
+    "regex": {
+      "enabled": true,
+      "packs": ["gitleaks@8.30.1", "default-pii", "default-crypto", "default-network"]
+    },
     "validators": { "enabled": true },
     "entropy": { "enabled": true, "min_length": 20, "threshold": 4.2 },
     "classifier": {
@@ -684,14 +687,16 @@ The example below shows an audit-mode production policy; the built-in default is
     "mode": "enforce",
     "profile": "strict",
     "detectors": {
-      "classifier": { "enabled": true, "model": "privaite-pii-minilm-int8", "require_classifier": true }
+      "classifier": {
+        "enabled": true,
+        "model": "privaite-pii-minilm-int8",
+        "require_classifier": true
+      }
     },
     "actions": { "pii.person": "redact" },
     "streaming": { "strict_buffer_full_response": true }
   },
-  "model_routings": [
-    { "provider": "example", "model": "example-model" }
-  ]
+  "model_routings": [{ "provider": "example", "model": "example-model" }]
 }
 ```
 
@@ -761,18 +766,18 @@ Reuse admin auth, same-origin mutation guard, CSRF protections; rate-limit test/
 
 ## 12. Failure modes and reliability
 
-| Failure | Enforce mode | Audit mode |
-|---|---|---|
-| Rule compile/config invalid | Keep last known good config; if none, fail closed (503) | Log error; continue with last known good/off |
-| Deterministic engine error | Fail closed (503 `privacy_engine_unavailable`) | Log; continue; skip storage persistence if sanitizer failed |
-| Classifier timeout/error | Degrade to deterministic; block only if `require_classifier`/strict | Degrade; emit timeout event |
-| Classifier worker crash/OOM | Restart with backoff; circuit breaker; degrade/block per policy | Degrade; emit event |
-| Vault unavailable | Fail closed (503) | Continue with tokens/redactions; skip persistence |
-| SSE parse error | Fail closed with error event (do not forward unscanned text) | Pass through with audit warning |
-| Scan budget exceeded | Block (413/503 `privacy_scan_budget_exceeded`) | Skip classifier; deterministic scan; audit |
-| Token invalid/unknown | Leave unchanged; audit; never guess | Same |
-| Vault entry evicted | Leave token unchanged; audit; utility loss but no leak | Same |
-| Config reload invalid | Keep last known good; surface error in admin UI | Same |
+| Failure                     | Enforce mode                                                        | Audit mode                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Rule compile/config invalid | Keep last known good config; if none, fail closed (503)             | Log error; continue with last known good/off                |
+| Deterministic engine error  | Fail closed (503 `privacy_engine_unavailable`)                      | Log; continue; skip storage persistence if sanitizer failed |
+| Classifier timeout/error    | Degrade to deterministic; block only if `require_classifier`/strict | Degrade; emit timeout event                                 |
+| Classifier worker crash/OOM | Restart with backoff; circuit breaker; degrade/block per policy     | Degrade; emit event                                         |
+| Vault unavailable           | Fail closed (503)                                                   | Continue with tokens/redactions; skip persistence           |
+| SSE parse error             | Fail closed with error event (do not forward unscanned text)        | Pass through with audit warning                             |
+| Scan budget exceeded        | Block (413/503 `privacy_scan_budget_exceeded`)                      | Skip classifier; deterministic scan; audit                  |
+| Token invalid/unknown       | Leave unchanged; audit; never guess                                 | Same                                                        |
+| Vault entry evicted         | Leave token unchanged; audit; utility loss but no leak              | Same                                                        |
+| Config reload invalid       | Keep last known good; surface error in admin UI                     | Same                                                        |
 
 **Circuit breaker:** open after N consecutive classifier timeouts/errors (e.g., 5), half-open probe after cooldown (e.g., 30 s); expose state in status.
 
@@ -786,16 +791,16 @@ Reuse admin auth, same-origin mutation guard, CSRF protections; rate-limit test/
 
 Targets to validate with benchmarks on the target hardware:
 
-| Path | Added latency target | Notes |
-|---|---|---|
-| Deterministic inbound/outbound, 8 KB | p50 < 3 ms, p95 < 10 ms | Aho-Corasick + keyword-prefiltered RE2 + validators |
-| Deterministic, 64 KB | p95 < 25 ms | Linear scan; cap rule count |
-| Classifier MiniLM, 2 KB | p50 < 40 ms, p95 < 120 ms | Worker; batch fields; ~23 ms/1k chars CPU reference |
-| Classifier OPF, 2 KB | p50 < 150 ms, p95 < 400 ms | Multi-GB RAM; opt-in on larger hosts/GPU |
-| Streaming deterministic | TTFT +≤ 60 ms | Holdback 64–96 chars / 40–60 ms |
-| Streaming classifier | TTFT +≤ 150 ms | Holdback 256 chars / ~120 ms; strict = full buffer |
-| Tool-call validation | < 5 ms | JSON parse + schema + policy; command AST < 10 ms |
-| Memory | Deterministic < 50 MB; MiniLM worker ~150–250 MB; OPF multi-GB; GLiNER2 ~1 GB+ | Current blue/green containers are 1.5–2 GB; default to MiniLM or no classifier there |
+| Path                                 | Added latency target                                                           | Notes                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Deterministic inbound/outbound, 8 KB | p50 < 3 ms, p95 < 10 ms                                                        | Aho-Corasick + keyword-prefiltered RE2 + validators                                  |
+| Deterministic, 64 KB                 | p95 < 25 ms                                                                    | Linear scan; cap rule count                                                          |
+| Classifier MiniLM, 2 KB              | p50 < 40 ms, p95 < 120 ms                                                      | Worker; batch fields; ~23 ms/1k chars CPU reference                                  |
+| Classifier OPF, 2 KB                 | p50 < 150 ms, p95 < 400 ms                                                     | Multi-GB RAM; opt-in on larger hosts/GPU                                             |
+| Streaming deterministic              | TTFT +≤ 60 ms                                                                  | Holdback 64–96 chars / 40–60 ms                                                      |
+| Streaming classifier                 | TTFT +≤ 150 ms                                                                 | Holdback 256 chars / ~120 ms; strict = full buffer                                   |
+| Tool-call validation                 | < 5 ms                                                                         | JSON parse + schema + policy; command AST < 10 ms                                    |
+| Memory                               | Deterministic < 50 MB; MiniLM worker ~150–250 MB; OPF multi-GB; GLiNER2 ~1 GB+ | Current blue/green containers are 1.5–2 GB; default to MiniLM or no classifier there |
 
 **Caching:**
 
@@ -844,13 +849,13 @@ This is the test that prevents "looks clean in the reply but leaked on the wire.
 
 ## 15. Implementation phases
 
-| Phase | Deliverables | Exit criteria |
-|---|---|---|
-| **0. Foundations** (2–3 days) | Threat model, canary corpus, wire-leak harness, contracts schemas, config loader skeleton, feature flag | Harness proves canaries leak without privacy and detects them through a test hook; schemas typecheck |
-| **1. Deterministic core + audit** (4–6 days) | Literal/regex/validator/entropy detectors, vault (memory + shared-sqlite), JSON walker, inbound sanitize, non-stream outbound, storage/logging redaction, audit mode, admin status/rules API, tests | Audit mode on internal models; zero canaries in upstream/logs/storage for deterministic rules; existing tests pass |
-| **2. Streaming + tool firewall** (5–7 days) | SSE adapters (OpenAI/Anthropic/Responses), holdback/rehydration, tool-call buffering/validation, command AST, rehydration policy, block semantics, Responses WS, response store vault snapshot, Fusion cache scoping | Enforce on internal test models; wire harness passes all protocols; streaming split tests pass; blue-green vault test passes |
-| **3. Classifier + UI** (5–7 days) | Worker + model packs (MiniLM default, OPF opt-in, GLiNER2 optional), label mapping/calibration, conversation cache, admin UI (overview/policy/rules/tool policies/test bench/audit), metrics/events, docs | Classifier p95 within budget; audit dashboard usable; test bench works; model packs verify hashes and run offline |
-| **4. Hardening + rollout** (4–6 days) | Fusion integration, multimodal block/OCR decision, audio policy, bundle export/import, load tests, red-team, rollout runbook | Enforce on public/trained-on routes; kill switch tested; docs published; no p95 regression beyond budget |
+| Phase                                        | Deliverables                                                                                                                                                                                                         | Exit criteria                                                                                                                |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **0. Foundations** (2–3 days)                | Threat model, canary corpus, wire-leak harness, contracts schemas, config loader skeleton, feature flag                                                                                                              | Harness proves canaries leak without privacy and detects them through a test hook; schemas typecheck                         |
+| **1. Deterministic core + audit** (4–6 days) | Literal/regex/validator/entropy detectors, vault (memory + shared-sqlite), JSON walker, inbound sanitize, non-stream outbound, storage/logging redaction, audit mode, admin status/rules API, tests                  | Audit mode on internal models; zero canaries in upstream/logs/storage for deterministic rules; existing tests pass           |
+| **2. Streaming + tool firewall** (5–7 days)  | SSE adapters (OpenAI/Anthropic/Responses), holdback/rehydration, tool-call buffering/validation, command AST, rehydration policy, block semantics, Responses WS, response store vault snapshot, Fusion cache scoping | Enforce on internal test models; wire harness passes all protocols; streaming split tests pass; blue-green vault test passes |
+| **3. Classifier + UI** (5–7 days)            | Worker + model packs (MiniLM default, OPF opt-in, GLiNER2 optional), label mapping/calibration, conversation cache, admin UI (overview/policy/rules/tool policies/test bench/audit), metrics/events, docs            | Classifier p95 within budget; audit dashboard usable; test bench works; model packs verify hashes and run offline            |
+| **4. Hardening + rollout** (4–6 days)        | Fusion integration, multimodal block/OCR decision, audio policy, bundle export/import, load tests, red-team, rollout runbook                                                                                         | Enforce on public/trained-on routes; kill switch tested; docs published; no p95 regression beyond budget                     |
 
 Roughly 3–4 weeks for one engineer; two engineers can parallelize UI/classifier vs. core/streaming.
 

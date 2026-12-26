@@ -201,7 +201,10 @@ export function createPrivacyAdminRoutes(): Hono {
 
   app.get("/v1/admin/privacy/findings", (c) => {
     if (!canManagePrivacy(c)) return c.json({ error: "Forbidden" }, 403);
-    const limit = Math.max(1, Math.min(500, Number.parseInt(c.req.query("limit") ?? "100", 10) || 100));
+    const limit = Math.max(
+      1,
+      Math.min(500, Number.parseInt(c.req.query("limit") ?? "100", 10) || 100),
+    );
     return c.json({ findings: recentPrivacyFindings(limit) });
   });
 
@@ -209,20 +212,28 @@ export function createPrivacyAdminRoutes(): Hono {
     if (!canManagePrivacy(c)) return c.json({ error: "Forbidden" }, 403);
     if (!isSameOriginMutation(c)) return c.json({ error: "Cross-origin mutation denied" }, 403);
     const p = principal(c);
-    if (!allowTestBench(p?.id ?? "admin")) return c.json({ error: "Test bench rate limit exceeded" }, 429);
+    if (!allowTestBench(p?.id ?? "admin"))
+      return c.json({ error: "Test bench rate limit exceeded" }, 429);
     const body = await readJsonObject(c);
     const text = typeof body["text"] === "string" ? body["text"] : undefined;
-    const toolCall = typeof body["toolCall"] === "object" && body["toolCall"] !== null
-      ? body["toolCall"] as Record<string, unknown>
-      : undefined;
+    const toolCall =
+      typeof body["toolCall"] === "object" && body["toolCall"] !== null
+        ? (body["toolCall"] as Record<string, unknown>)
+        : undefined;
     if (text === undefined && toolCall === undefined) {
       return c.json({ error: "Provide 'text' and/or 'toolCall'" }, 400);
     }
     const snapshot = privacyConfigLoader.getSnapshot();
-    const requestedMode = body["mode"] === "off" || body["mode"] === "audit" || body["mode"] === "enforce"
-      ? body["mode"]
-      : (snapshot.policy.mode === "off" ? "enforce" : snapshot.policy.mode);
-    const policy = resolvePrivacyPolicy({ ...snapshot.globalConfig, mode: requestedMode }, undefined);
+    const requestedMode =
+      body["mode"] === "off" || body["mode"] === "audit" || body["mode"] === "enforce"
+        ? body["mode"]
+        : snapshot.policy.mode === "off"
+          ? "enforce"
+          : snapshot.policy.mode;
+    const policy = resolvePrivacyPolicy(
+      { ...snapshot.globalConfig, mode: requestedMode },
+      undefined,
+    );
     const requestId = `admin-test-${randomUUID()}`;
     const session = derivePrivacySession(p?.id, `admin-test-${requestId}`, requestId);
     const vault = new PrivacyVault({
@@ -256,18 +267,22 @@ export function createPrivacyAdminRoutes(): Hono {
       const rawArgs = toolCall["arguments"];
       const args = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
       const synthetic = {
-        choices: [{
-          index: 0,
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "admin_test_call",
-              type: "function",
-              function: { name, arguments: args },
-            }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "admin_test_call",
+                  type: "function",
+                  function: { name, arguments: args },
+                },
+              ],
+            },
           },
-        }],
+        ],
       };
       const sanitized = ctx.sanitizeResponse(synthetic, "openai");
       toolCallResult = {

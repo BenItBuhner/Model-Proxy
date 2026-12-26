@@ -157,17 +157,22 @@ export async function updatePrivacyModel(
   name: string,
   privacy: Record<string, unknown>,
 ): Promise<{ name: string; privacy?: Record<string, unknown> }> {
-  return apiFetch<{ name: string; privacy?: Record<string, unknown> }>(`/v1/admin/privacy/models/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    body: { privacy },
-  });
+  return apiFetch<{ name: string; privacy?: Record<string, unknown> }>(
+    `/v1/admin/privacy/models/${encodeURIComponent(name)}`,
+    {
+      method: "PUT",
+      body: { privacy },
+    },
+  );
 }
 
 export async function getPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
   return apiFetch<PrivacyPolicyResponse>("/v1/admin/privacy/policy");
 }
 
-export async function updatePrivacyPolicy(policy: Record<string, unknown>): Promise<PrivacyPolicyResponse> {
+export async function updatePrivacyPolicy(
+  policy: Record<string, unknown>,
+): Promise<PrivacyPolicyResponse> {
   return apiFetch<PrivacyPolicyResponse>("/v1/admin/privacy/policy", {
     method: "PUT",
     body: policy,
@@ -178,7 +183,9 @@ export async function getPrivacyRules(): Promise<PrivacyRulesResponse> {
   return apiFetch<PrivacyRulesResponse>("/v1/admin/privacy/rules");
 }
 
-export async function createPrivacyRule(rule: Record<string, unknown>): Promise<PrivacyRulesResponse> {
+export async function createPrivacyRule(
+  rule: Record<string, unknown>,
+): Promise<PrivacyRulesResponse> {
   return apiFetch<PrivacyRulesResponse>("/v1/admin/privacy/rules", {
     method: "POST",
     body: rule,
@@ -194,7 +201,9 @@ export async function getPrivacyFindings(limit = 100): Promise<PrivacyFindingsRe
 }
 
 export async function reloadPrivacy(): Promise<PrivacyRulesResponse & { version: string }> {
-  return apiFetch<PrivacyRulesResponse & { version: string }>("/v1/admin/privacy/reload", { method: "POST" });
+  return apiFetch<PrivacyRulesResponse & { version: string }>("/v1/admin/privacy/reload", {
+    method: "POST",
+  });
 }
 
 export interface PrivacyTestResult {

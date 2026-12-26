@@ -17,11 +17,19 @@ export type RequestedReasoningEffort = "low" | "medium" | "high" | "auto";
 export interface FusionPrivacySanitizer {
   sanitizeText(
     text: string,
-    options: { direction: "inbound" | "outbound" | "storage" | "tool_call"; fieldPath?: string; recordFindings?: boolean },
+    options: {
+      direction: "inbound" | "outbound" | "storage" | "tool_call";
+      fieldPath?: string;
+      recordFindings?: boolean;
+    },
   ): { text: string };
   sanitizeJson(
     value: unknown,
-    options: { direction: "inbound" | "outbound" | "storage" | "tool_call"; fieldPath?: string; recordFindings?: boolean },
+    options: {
+      direction: "inbound" | "outbound" | "storage" | "tool_call";
+      fieldPath?: string;
+      recordFindings?: boolean;
+    },
   ): unknown;
 }
 

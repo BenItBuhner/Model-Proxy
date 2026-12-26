@@ -31,9 +31,7 @@ export interface CommandPolicyFinding {
   command?: string;
 }
 
-type Token =
-  | { type: "word"; value: string }
-  | { type: "op"; value: string };
+type Token = { type: "word"; value: string } | { type: "op"; value: string };
 
 interface TokenizeResult {
   tokens: Token[];
@@ -137,7 +135,8 @@ function tokenizeShell(input: string): TokenizeResult {
       }
       if (ch === "$" && input[i + 1] === "(") {
         const close = findMatchingParen(input, i + 1);
-        if (close < 0) return { tokens, substitutions, complex, error: "unterminated command substitution" };
+        if (close < 0)
+          return { tokens, substitutions, complex, error: "unterminated command substitution" };
         substitutions.push(input.slice(i + 2, close));
         complex.push("command substitution");
         word += "$()";
@@ -147,7 +146,8 @@ function tokenizeShell(input: string): TokenizeResult {
       }
       if (ch === "`") {
         const close = findUnescapedBacktick(input, i + 1);
-        if (close < 0) return { tokens, substitutions, complex, error: "unterminated backtick substitution" };
+        if (close < 0)
+          return { tokens, substitutions, complex, error: "unterminated backtick substitution" };
         substitutions.push(input.slice(i + 1, close));
         complex.push("backtick substitution");
         word += "``";
@@ -197,7 +197,8 @@ function tokenizeShell(input: string): TokenizeResult {
 
     if (ch === "$" && input[i + 1] === "(") {
       const close = findMatchingParen(input, i + 1);
-      if (close < 0) return { tokens, substitutions, complex, error: "unterminated command substitution" };
+      if (close < 0)
+        return { tokens, substitutions, complex, error: "unterminated command substitution" };
       substitutions.push(input.slice(i + 2, close));
       complex.push("command substitution");
       word += "$()";
@@ -208,7 +209,8 @@ function tokenizeShell(input: string): TokenizeResult {
 
     if (ch === "`") {
       const close = findUnescapedBacktick(input, i + 1);
-      if (close < 0) return { tokens, substitutions, complex, error: "unterminated backtick substitution" };
+      if (close < 0)
+        return { tokens, substitutions, complex, error: "unterminated backtick substitution" };
       substitutions.push(input.slice(i + 1, close));
       complex.push("backtick substitution");
       word += "``";
@@ -219,7 +221,8 @@ function tokenizeShell(input: string): TokenizeResult {
 
     if ((ch === "<" || ch === ">") && input[i + 1] === "(") {
       const close = findMatchingParen(input, i + 1);
-      if (close < 0) return { tokens, substitutions, complex, error: "unterminated process substitution" };
+      if (close < 0)
+        return { tokens, substitutions, complex, error: "unterminated process substitution" };
       substitutions.push(input.slice(i + 2, close));
       complex.push("process substitution");
       word += `${ch}()`;
@@ -229,7 +232,12 @@ function tokenizeShell(input: string): TokenizeResult {
     }
 
     if (ch === "<" && input[i + 1] === "<" && input[i + 2] !== "<") {
-      return { tokens, substitutions, complex, error: "heredoc is not supported by the conservative parser" };
+      return {
+        tokens,
+        substitutions,
+        complex,
+        error: "heredoc is not supported by the conservative parser",
+      };
     }
 
     if (/\s/.test(ch) && ch !== "\n") {
@@ -355,7 +363,16 @@ function parseTokens(
       finishPipeline();
       continue;
     }
-    if (op === ">" || op === ">>" || op === "<" || op === "<<<" || op === ">&" || op === "<&" || op === "&>" || op === "&>>") {
+    if (
+      op === ">" ||
+      op === ">>" ||
+      op === "<" ||
+      op === "<<<" ||
+      op === ">&" ||
+      op === "<&" ||
+      op === "&>" ||
+      op === "&>>"
+    ) {
       if (argv.length > 0 && /^\d+$/.test(argv[argv.length - 1]!)) {
         argv.pop();
       }
@@ -391,7 +408,9 @@ function parseTokens(
     const args = command.argv.slice(1);
 
     if (["bash", "sh", "zsh", "dash", "ksh"].includes(argv0)) {
-      const cIndex = args.findIndex((arg) => arg === "-c" || arg === "--command" || /^-[A-Za-z]*c$/.test(arg));
+      const cIndex = args.findIndex(
+        (arg) => arg === "-c" || arg === "--command" || /^-[A-Za-z]*c$/.test(arg),
+      );
       if (cIndex >= 0 && args[cIndex + 1] !== undefined) {
         addNested(args[cIndex + 1]!, command.pipelineIndex);
       } else {
@@ -407,7 +426,8 @@ function parseTokens(
     }
     if (argv0 === "env") {
       let index = 0;
-      while (index < args.length && (args[index]!.startsWith("-") || isEnvAssignment(args[index]!))) index++;
+      while (index < args.length && (args[index]!.startsWith("-") || isEnvAssignment(args[index]!)))
+        index++;
       if (index < args.length) {
         expanded.push({
           argv: args.slice(index),
@@ -418,7 +438,9 @@ function parseTokens(
         });
       }
     }
-    if (["command", "builtin", "exec", "nohup", "time", "setsid", "busybox", "toybox"].includes(argv0)) {
+    if (
+      ["command", "builtin", "exec", "nohup", "time", "setsid", "busybox", "toybox"].includes(argv0)
+    ) {
       let index = 0;
       while (index < args.length && args[index]!.startsWith("-")) {
         if (argv0 === "exec" && args[index] === "-a") index += 2;
@@ -438,7 +460,11 @@ function parseTokens(
     if (argv0 === "nice" || argv0 === "ionice" || argv0 === "stdbuf") {
       let index = 0;
       while (index < args.length && args[index]!.startsWith("-")) {
-        if (["-n", "-c", "-p", "-i", "-o", "-e"].includes(args[index]!) && args[index + 1] !== undefined) index += 2;
+        if (
+          ["-n", "-c", "-p", "-i", "-o", "-e"].includes(args[index]!) &&
+          args[index + 1] !== undefined
+        )
+          index += 2;
         else index++;
       }
       if (index < args.length) {
@@ -454,7 +480,11 @@ function parseTokens(
     if (argv0 === "timeout") {
       let index = 0;
       while (index < args.length && args[index]!.startsWith("-")) {
-        if (["-s", "-k", "--signal", "--kill-after"].includes(args[index]!) && args[index + 1] !== undefined) index += 2;
+        if (
+          ["-s", "-k", "--signal", "--kill-after"].includes(args[index]!) &&
+          args[index + 1] !== undefined
+        )
+          index += 2;
         else index++;
       }
       index++;
@@ -487,7 +517,13 @@ function parseTokens(
     if (argv0 === "xargs") {
       let index = 0;
       while (index < args.length && args[index]!.startsWith("-")) {
-        if (args[index] === "-I" || args[index] === "-n" || args[index] === "-P" || args[index] === "-d") index += 2;
+        if (
+          args[index] === "-I" ||
+          args[index] === "-n" ||
+          args[index] === "-P" ||
+          args[index] === "-d"
+        )
+          index += 2;
         else index++;
       }
       if (index < args.length) {
@@ -552,7 +588,11 @@ function hasFlag(args: string[], flag: string): boolean {
   if (flag.startsWith("--")) return args.includes(flag);
   if (flag.startsWith("-") && flag.length === 2) {
     const letter = flag[1]!;
-    return args.some((arg) => arg === flag || (arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes(letter)));
+    return args.some(
+      (arg) =>
+        arg === flag ||
+        (arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes(letter)),
+    );
   }
   return args.includes(flag);
 }
@@ -610,18 +650,28 @@ function pathMatches(arg: string, pattern: string): boolean {
   if (pattern.startsWith("of=")) return normalizedArg.startsWith(pattern);
   if (pattern === "/") return normalizedArg === "/" || normalizedArg === "/*";
   if (pattern === "~" || pattern === "$HOME") {
-    return normalizedArg === pattern || normalizedArg.startsWith(`${pattern}/`) || (pattern === "~" && /^~[A-Za-z0-9._-]+(?:\/|$)/.test(normalizedArg));
+    return (
+      normalizedArg === pattern ||
+      normalizedArg.startsWith(`${pattern}/`) ||
+      (pattern === "~" && /^~[A-Za-z0-9._-]+(?:\/|$)/.test(normalizedArg))
+    );
   }
   if (pattern === ".") return normalizedArg === "." || normalizedArg === "./";
-  if (pattern.endsWith("/")) return normalizedArg.includes(pattern) || normalizedArg.endsWith(pattern.slice(0, -1));
+  if (pattern.endsWith("/"))
+    return normalizedArg.includes(pattern) || normalizedArg.endsWith(pattern.slice(0, -1));
   if (pattern.startsWith(".")) {
-    return normalizedArg === pattern || normalizedArg.endsWith(`/${pattern}`) || normalizedArg.includes(`${pattern}/`);
+    return (
+      normalizedArg === pattern ||
+      normalizedArg.endsWith(`/${pattern}`) ||
+      normalizedArg.includes(`${pattern}/`)
+    );
   }
   return normalizedArg === pattern || normalizedArg.startsWith(`${pattern}/`);
 }
 
 function isRemoteTarget(arg: string): boolean {
-  if (arg.startsWith("-") || arg.startsWith("/") || arg.startsWith(".") || arg.startsWith("~")) return false;
+  if (arg.startsWith("-") || arg.startsWith("/") || arg.startsWith(".") || arg.startsWith("~"))
+    return false;
   if (/^[^@\s]+@[^:\s]+(?::.*)?$/.test(arg)) return true;
   if (/^[^:\s/]+:/.test(arg)) return true;
   return /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(arg);
@@ -635,14 +685,28 @@ function ruleMatches(
   const argv0 = basename(command.argv[0] ?? "");
   const args = command.argv.slice(1);
   if (rule.argv0 !== undefined && !rule.argv0.map(basename).includes(argv0)) return false;
-  if (rule.flags_any !== undefined && !rule.flags_any.some((flag) => hasFlag(args, flag))) return false;
+  if (rule.flags_any !== undefined && !rule.flags_any.some((flag) => hasFlag(args, flag)))
+    return false;
   if (rule.paths_any !== undefined) {
     const candidates = [...args, ...command.redirects];
-    if (!rule.paths_any.some((pattern) => candidates.some((arg) => pathMatches(arg, pattern)))) return false;
+    if (!rule.paths_any.some((pattern) => candidates.some((arg) => pathMatches(arg, pattern))))
+      return false;
   }
-  if (rule.args_all !== undefined && !rule.args_all.every((arg) => args.includes(arg) || command.raw.includes(arg))) return false;
-  if (rule.args_any !== undefined && !rule.args_any.some((arg) => args.includes(arg) || command.raw.includes(arg))) return false;
-  if (rule.raw_contains !== undefined && !rule.raw_contains.some((needle) => parsed.raw.includes(needle))) return false;
+  if (
+    rule.args_all !== undefined &&
+    !rule.args_all.every((arg) => args.includes(arg) || command.raw.includes(arg))
+  )
+    return false;
+  if (
+    rule.args_any !== undefined &&
+    !rule.args_any.some((arg) => args.includes(arg) || command.raw.includes(arg))
+  )
+    return false;
+  if (
+    rule.raw_contains !== undefined &&
+    !rule.raw_contains.some((needle) => parsed.raw.includes(needle))
+  )
+    return false;
   if (rule.no_args === true && args.length > 0) return false;
   if (rule.remote_target === true && !args.some(isRemoteTarget)) return false;
   if (rule.pipeline_any !== undefined) {
@@ -827,7 +891,20 @@ export const DEFAULT_COMMAND_POLICY_RULES: PrivacyCommandPolicyRule[] = [
   {
     id: "shell.curl-data-file",
     argv0: ["curl"],
-    raw_contains: ["-d @", "-d@", "--data @", "--data=@", "--data-binary @", "--data-binary=@", "--data-raw @", "--data-raw=@", "-F @", "-F@", "--form @", "--form=@"],
+    raw_contains: [
+      "-d @",
+      "-d@",
+      "--data @",
+      "--data=@",
+      "--data-binary @",
+      "--data-binary=@",
+      "--data-raw @",
+      "--data-raw=@",
+      "-F @",
+      "-F@",
+      "--form @",
+      "--form=@",
+    ],
     reason: "uploading file contents over the network",
   },
   {

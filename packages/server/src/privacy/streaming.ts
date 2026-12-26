@@ -170,13 +170,18 @@ export class PrivacyStreamProcessor {
       obj = JSON.parse(parsed.data) as unknown;
     } catch {
       if (this.ctx.isEnforce) {
-        out.push(formatSse({
-          type: "error",
-          error: {
-            type: "privacy_stream_parse_error",
-            message: "Privacy Shield could not parse upstream stream event",
-          },
-        }, parsed.eventName));
+        out.push(
+          formatSse(
+            {
+              type: "error",
+              error: {
+                type: "privacy_stream_parse_error",
+                message: "Privacy Shield could not parse upstream stream event",
+              },
+            },
+            parsed.eventName,
+          ),
+        );
       } else {
         out.push(`${block}\n\n`);
       }
@@ -236,7 +241,10 @@ export class PrivacyStreamProcessor {
     for (const span of this.ctx.detect(buffer.text)) {
       if (span.start < safeLen && span.end > safeLen) safeLen = span.start;
     }
-    const partialSecret = /(?:^|[^A-Za-z0-9_])((?:sk-(?:proj-|svcacct-|admin-)?|sk-ant-|AKIA|ASIA|gh[pousr]_|xox[baprs]-|AIza|eyJ|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+)[A-Za-z0-9._~+\/-]*)$/i.exec(buffer.text);
+    const partialSecret =
+      /(?:^|[^A-Za-z0-9_])((?:sk-(?:proj-|svcacct-|admin-)?|sk-ant-|AKIA|ASIA|gh[pousr]_|xox[baprs]-|AIza|eyJ|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+)[A-Za-z0-9._~+\/-]*)$/i.exec(
+        buffer.text,
+      );
     if (partialSecret !== null) {
       const start = partialSecret.index + (partialSecret[0].length - partialSecret[1]!.length);
       if (start < safeLen) safeLen = start;
@@ -281,7 +289,9 @@ export class PrivacyStreamProcessor {
             (sanitized) => {
               const clone = cloneObject(obj);
               const clonedChoices = clone["choices"] as Array<Record<string, unknown>>;
-              const target = clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ?? clonedChoices[0];
+              const target =
+                clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ??
+                clonedChoices[0];
               if (isPlainObject(target)) {
                 const clonedDelta = isPlainObject(target["delta"]) ? target["delta"] : {};
                 clonedDelta["content"] = sanitized;
@@ -293,7 +303,10 @@ export class PrivacyStreamProcessor {
             out,
           );
         }
-        if (typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0) {
+        if (
+          typeof delta["reasoning_content"] === "string" &&
+          delta["reasoning_content"].length > 0
+        ) {
           handled = true;
           this.appendText(
             `openai:${choiceIndex}:reasoning_content`,
@@ -302,7 +315,9 @@ export class PrivacyStreamProcessor {
             (sanitized) => {
               const clone = cloneObject(obj);
               const clonedChoices = clone["choices"] as Array<Record<string, unknown>>;
-              const target = clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ?? clonedChoices[0];
+              const target =
+                clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ??
+                clonedChoices[0];
               if (isPlainObject(target)) {
                 const clonedDelta = isPlainObject(target["delta"]) ? target["delta"] : {};
                 clonedDelta["reasoning_content"] = sanitized;
@@ -323,7 +338,9 @@ export class PrivacyStreamProcessor {
             (sanitized) => {
               const clone = cloneObject(obj);
               const clonedChoices = clone["choices"] as Array<Record<string, unknown>>;
-              const target = clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ?? clonedChoices[0];
+              const target =
+                clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ??
+                clonedChoices[0];
               if (isPlainObject(target)) {
                 const clonedDelta = isPlainObject(target["delta"]) ? target["delta"] : {};
                 clonedDelta["reasoning"] = sanitized;
@@ -344,7 +361,9 @@ export class PrivacyStreamProcessor {
             (sanitized) => {
               const clone = cloneObject(obj);
               const clonedChoices = clone["choices"] as Array<Record<string, unknown>>;
-              const target = clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ?? clonedChoices[0];
+              const target =
+                clonedChoices.find((c) => isPlainObject(c) && c["index"] === choiceIndex) ??
+                clonedChoices[0];
               if (isPlainObject(target)) {
                 const clonedDelta = isPlainObject(target["delta"]) ? target["delta"] : {};
                 clonedDelta["refusal"] = sanitized;
@@ -379,9 +398,12 @@ export class PrivacyStreamProcessor {
         const functionCall = delta["function_call"];
         if (isPlainObject(functionCall)) {
           handled = true;
-          if (this.openAiFunctionCall === undefined) this.openAiFunctionCall = { name: "", args: "" };
-          if (typeof functionCall["name"] === "string") this.openAiFunctionCall.name = functionCall["name"];
-          if (typeof functionCall["arguments"] === "string") this.openAiFunctionCall.args += functionCall["arguments"];
+          if (this.openAiFunctionCall === undefined)
+            this.openAiFunctionCall = { name: "", args: "" };
+          if (typeof functionCall["name"] === "string")
+            this.openAiFunctionCall.name = functionCall["name"];
+          if (typeof functionCall["arguments"] === "string")
+            this.openAiFunctionCall.args += functionCall["arguments"];
         }
       }
       if (finishReason !== null && finishReason !== undefined) {
@@ -426,14 +448,17 @@ export class PrivacyStreamProcessor {
           rehydrate: this.rehydrate,
           recordFindings: this.recordFindings,
         }) as {
-          choices?: Array<{ message?: { tool_calls?: Array<{ function?: { arguments?: unknown } }> } }>;
+          choices?: Array<{
+            message?: { tool_calls?: Array<{ function?: { arguments?: unknown } }> };
+          }>;
         };
         const sanitizedArgs = processed.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
         if (typeof sanitizedArgs === "string") args = sanitizedArgs;
       }
-      const chunk: Record<string, unknown> = template !== undefined
-        ? cloneObject(template)
-        : { id: "", object: "chat.completion.chunk", created: 0, model: "", choices: [] };
+      const chunk: Record<string, unknown> =
+        template !== undefined
+          ? cloneObject(template)
+          : { id: "", object: "chat.completion.chunk", created: 0, model: "", choices: [] };
       chunk["choices"] = [
         {
           index: tool.index,
@@ -479,9 +504,10 @@ export class PrivacyStreamProcessor {
       const sanitizedArgs = processed.choices?.[0]?.message?.function_call?.arguments;
       if (typeof sanitizedArgs === "string") args = sanitizedArgs;
     }
-    const chunk: Record<string, unknown> = this.openAiChunkTemplate !== undefined
-      ? cloneObject(this.openAiChunkTemplate)
-      : { id: "", object: "chat.completion.chunk", created: 0, model: "", choices: [] };
+    const chunk: Record<string, unknown> =
+      this.openAiChunkTemplate !== undefined
+        ? cloneObject(this.openAiChunkTemplate)
+        : { id: "", object: "chat.completion.chunk", created: 0, model: "", choices: [] };
     chunk["choices"] = [
       {
         index: 0,
@@ -492,7 +518,11 @@ export class PrivacyStreamProcessor {
     out.push(formatSse(chunk));
   }
 
-  private handleAnthropicEvent(obj: Record<string, unknown>, eventName: string | undefined, out: string[]): void {
+  private handleAnthropicEvent(
+    obj: Record<string, unknown>,
+    eventName: string | undefined,
+    out: string[],
+  ): void {
     const type = obj["type"];
     if (type === "content_block_delta") {
       const index = typeof obj["index"] === "number" ? obj["index"] : 0;
@@ -554,7 +584,10 @@ export class PrivacyStreamProcessor {
         });
         return;
       }
-      if (isPlainObject(block) && (typeof block["text"] === "string" || typeof block["thinking"] === "string")) {
+      if (
+        isPlainObject(block) &&
+        (typeof block["text"] === "string" || typeof block["thinking"] === "string")
+      ) {
         const clone = cloneObject(obj);
         const clonedBlock = isPlainObject(clone["content_block"]) ? clone["content_block"] : {};
         if (typeof clonedBlock["text"] === "string" && clonedBlock["text"].length > 0) {
@@ -584,7 +617,11 @@ export class PrivacyStreamProcessor {
     }
     if (type === "message_start") {
       const message = obj["message"];
-      if (isPlainObject(message) && Array.isArray(message["content"]) && message["content"].length > 0) {
+      if (
+        isPlainObject(message) &&
+        Array.isArray(message["content"]) &&
+        message["content"].length > 0
+      ) {
         const processed = this.ctx.sanitizeResponse({ content: message["content"] }, "anthropic", {
           ...(this.requestTools !== undefined ? { requestTools: this.requestTools } : {}),
           rehydrate: this.rehydrate,
@@ -603,7 +640,11 @@ export class PrivacyStreamProcessor {
     if (type === "message_delta" || type === "message_stop") {
       this.flushTextBuffers(out);
       this.flushAnthropicTools(out);
-      if (type === "message_delta" && isPlainObject(obj["delta"]) && typeof obj["delta"]["text"] === "string") {
+      if (
+        type === "message_delta" &&
+        isPlainObject(obj["delta"]) &&
+        typeof obj["delta"]["text"] === "string"
+      ) {
         const clone = cloneObject(obj);
         const clonedDelta = isPlainObject(clone["delta"]) ? clone["delta"] : {};
         clonedDelta["text"] = this.sanitizeDelta(clonedDelta["text"] as string, "content");
@@ -646,20 +687,30 @@ export class PrivacyStreamProcessor {
       startBlock["input"] = {};
       start["content_block"] = startBlock;
       out.push(formatSse(start, "content_block_start"));
-      out.push(formatSse({
-        type: "content_block_delta",
-        index: tool.index,
-        delta: { type: "input_json_delta", partial_json: partialJson },
-      }, "content_block_delta"));
-      const stop = tool.stopEvent !== undefined
-        ? cloneObject(tool.stopEvent)
-        : { type: "content_block_stop", index: tool.index };
+      out.push(
+        formatSse(
+          {
+            type: "content_block_delta",
+            index: tool.index,
+            delta: { type: "input_json_delta", partial_json: partialJson },
+          },
+          "content_block_delta",
+        ),
+      );
+      const stop =
+        tool.stopEvent !== undefined
+          ? cloneObject(tool.stopEvent)
+          : { type: "content_block_stop", index: tool.index };
       out.push(formatSse(stop, "content_block_stop"));
     }
     this.anthropicTools.clear();
   }
 
-  private handleResponsesEvent(obj: Record<string, unknown>, eventName: string | undefined, out: string[]): void {
+  private handleResponsesEvent(
+    obj: Record<string, unknown>,
+    eventName: string | undefined,
+    out: string[],
+  ): void {
     const type = obj["type"];
     if (type === "response.output_text.delta" && typeof obj["delta"] === "string") {
       const key = `responses:${String(obj["item_id"] ?? "")}:${String(obj["output_index"] ?? "")}:${String(obj["content_index"] ?? "")}:text`;
@@ -676,7 +727,11 @@ export class PrivacyStreamProcessor {
       );
       return;
     }
-    if ((type === "response.reasoning_summary_text.delta" || type === "response.reasoning_text.delta") && typeof obj["delta"] === "string") {
+    if (
+      (type === "response.reasoning_summary_text.delta" ||
+        type === "response.reasoning_text.delta") &&
+      typeof obj["delta"] === "string"
+    ) {
       const key = `responses:${String(obj["item_id"] ?? "")}:${String(obj["output_index"] ?? "")}:${String(obj["content_index"] ?? "")}:reasoning`;
       this.appendText(
         key,
@@ -691,7 +746,12 @@ export class PrivacyStreamProcessor {
       );
       return;
     }
-    if ((type === "response.output_text.done" || type === "response.reasoning_summary_text.done" || type === "response.reasoning_text.done") && typeof obj["text"] === "string") {
+    if (
+      (type === "response.output_text.done" ||
+        type === "response.reasoning_summary_text.done" ||
+        type === "response.reasoning_text.done") &&
+      typeof obj["text"] === "string"
+    ) {
       this.flushTextBuffers(out);
       const channel = type === "response.output_text.done" ? "content" : "reasoning";
       const sanitized = this.ctx.sanitizeText(obj["text"], {
@@ -723,17 +783,22 @@ export class PrivacyStreamProcessor {
     }
     if (type === "response.output_item.added") {
       const item = obj["item"];
-      if (isPlainObject(item) && (item["type"] === "function_call" || item["type"] === "custom_tool_call")) {
+      if (
+        isPlainObject(item) &&
+        (item["type"] === "function_call" || item["type"] === "custom_tool_call")
+      ) {
         const custom = item["type"] === "custom_tool_call";
-        const itemId = typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
+        const itemId =
+          typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
         const outputIndex = typeof obj["output_index"] === "number" ? obj["output_index"] : 0;
         this.responsesTools.set(itemId, {
           itemId,
           outputIndex,
           name: typeof item["name"] === "string" ? item["name"] : "",
-          args: typeof (custom ? item["input"] : item["arguments"]) === "string"
-            ? (custom ? item["input"] : item["arguments"]) as string
-            : "",
+          args:
+            typeof (custom ? item["input"] : item["arguments"]) === "string"
+              ? ((custom ? item["input"] : item["arguments"]) as string)
+              : "",
           ...(custom ? { custom: true } : {}),
           addedEvent: cloneObject(obj),
         });
@@ -742,8 +807,13 @@ export class PrivacyStreamProcessor {
       out.push(formatSse(obj, eventName));
       return;
     }
-    if ((type === "response.function_call_arguments.delta" || type === "response.custom_tool_call_input.delta") && typeof obj["delta"] === "string") {
-      const itemId = typeof obj["item_id"] === "string" ? obj["item_id"] : String(obj["output_index"] ?? "0");
+    if (
+      (type === "response.function_call_arguments.delta" ||
+        type === "response.custom_tool_call_input.delta") &&
+      typeof obj["delta"] === "string"
+    ) {
+      const itemId =
+        typeof obj["item_id"] === "string" ? obj["item_id"] : String(obj["output_index"] ?? "0");
       let buffer = this.responsesTools.get(itemId);
       if (buffer === undefined) {
         buffer = {
@@ -758,18 +828,26 @@ export class PrivacyStreamProcessor {
       buffer.args += obj["delta"];
       return;
     }
-    if (type === "response.function_call_arguments.done" || type === "response.custom_tool_call_input.done") {
+    if (
+      type === "response.function_call_arguments.done" ||
+      type === "response.custom_tool_call_input.done"
+    ) {
       return;
     }
     if (type === "response.output_item.done") {
       const item = obj["item"];
-      if (isPlainObject(item) && (item["type"] === "function_call" || item["type"] === "custom_tool_call")) {
+      if (
+        isPlainObject(item) &&
+        (item["type"] === "function_call" || item["type"] === "custom_tool_call")
+      ) {
         const custom = item["type"] === "custom_tool_call";
-        const itemId = typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
+        const itemId =
+          typeof item["id"] === "string" ? item["id"] : String(obj["output_index"] ?? "0");
         const buffer = this.responsesTools.get(itemId);
         if (buffer !== undefined) {
           buffer.doneEvent = cloneObject(obj);
-          if (typeof item["name"] === "string" && buffer.name.length === 0) buffer.name = item["name"];
+          if (typeof item["name"] === "string" && buffer.name.length === 0)
+            buffer.name = item["name"];
           const rawArgs = custom ? item["input"] : item["arguments"];
           if (typeof rawArgs === "string" && buffer.args.length === 0) buffer.args = rawArgs;
           this.flushResponsesTools(out);
@@ -789,7 +867,11 @@ export class PrivacyStreamProcessor {
       out.push(formatSse(obj, eventName));
       return;
     }
-    if (type === "response.completed" || type === "response.incomplete" || type === "response.failed") {
+    if (
+      type === "response.completed" ||
+      type === "response.incomplete" ||
+      type === "response.failed"
+    ) {
       this.flushTextBuffers(out);
       this.flushResponsesTools(out);
       const response = obj["response"];
@@ -812,7 +894,9 @@ export class PrivacyStreamProcessor {
 
   private flushResponsesTools(out: string[]): void {
     if (this.responsesTools.size === 0) return;
-    for (const tool of [...this.responsesTools.values()].sort((a, b) => a.outputIndex - b.outputIndex)) {
+    for (const tool of [...this.responsesTools.values()].sort(
+      (a, b) => a.outputIndex - b.outputIndex,
+    )) {
       let args = tool.args;
       if (this.toolCallsEnabled) {
         const synthetic = {
@@ -830,62 +914,107 @@ export class PrivacyStreamProcessor {
         }) as {
           output?: Array<{ arguments?: unknown; input?: unknown }>;
         };
-        const sanitized = tool.custom === true
-          ? processed.output?.[0]?.input
-          : processed.output?.[0]?.arguments;
+        const sanitized =
+          tool.custom === true ? processed.output?.[0]?.input : processed.output?.[0]?.arguments;
         if (typeof sanitized === "string") args = sanitized;
       }
       const custom = tool.custom === true;
-      const added = tool.addedEvent !== undefined
-        ? cloneObject(tool.addedEvent)
-        : {
-            type: "response.output_item.added",
-            output_index: tool.outputIndex,
-            item: custom
-              ? { type: "custom_tool_call", id: tool.itemId, call_id: tool.itemId, name: tool.name, input: "" }
-              : { type: "function_call", id: tool.itemId, call_id: tool.itemId, name: tool.name, arguments: "" },
-          };
+      const added =
+        tool.addedEvent !== undefined
+          ? cloneObject(tool.addedEvent)
+          : {
+              type: "response.output_item.added",
+              output_index: tool.outputIndex,
+              item: custom
+                ? {
+                    type: "custom_tool_call",
+                    id: tool.itemId,
+                    call_id: tool.itemId,
+                    name: tool.name,
+                    input: "",
+                  }
+                : {
+                    type: "function_call",
+                    id: tool.itemId,
+                    call_id: tool.itemId,
+                    name: tool.name,
+                    arguments: "",
+                  },
+            };
       const addedItem = isPlainObject(added["item"]) ? added["item"] : {};
       if (custom) addedItem["input"] = "";
       else addedItem["arguments"] = "";
       added["item"] = addedItem;
       out.push(formatSse(added, "response.output_item.added"));
       if (custom) {
-        out.push(formatSse({
-          type: "response.custom_tool_call_input.delta",
-          item_id: tool.itemId,
-          output_index: tool.outputIndex,
-          delta: args,
-        }, "response.custom_tool_call_input.delta"));
-        out.push(formatSse({
-          type: "response.custom_tool_call_input.done",
-          item_id: tool.itemId,
-          output_index: tool.outputIndex,
-          input: args,
-        }, "response.custom_tool_call_input.done"));
+        out.push(
+          formatSse(
+            {
+              type: "response.custom_tool_call_input.delta",
+              item_id: tool.itemId,
+              output_index: tool.outputIndex,
+              delta: args,
+            },
+            "response.custom_tool_call_input.delta",
+          ),
+        );
+        out.push(
+          formatSse(
+            {
+              type: "response.custom_tool_call_input.done",
+              item_id: tool.itemId,
+              output_index: tool.outputIndex,
+              input: args,
+            },
+            "response.custom_tool_call_input.done",
+          ),
+        );
       } else {
-        out.push(formatSse({
-          type: "response.function_call_arguments.delta",
-          item_id: tool.itemId,
-          output_index: tool.outputIndex,
-          delta: args,
-        }, "response.function_call_arguments.delta"));
-        out.push(formatSse({
-          type: "response.function_call_arguments.done",
-          item_id: tool.itemId,
-          output_index: tool.outputIndex,
-          arguments: args,
-        }, "response.function_call_arguments.done"));
+        out.push(
+          formatSse(
+            {
+              type: "response.function_call_arguments.delta",
+              item_id: tool.itemId,
+              output_index: tool.outputIndex,
+              delta: args,
+            },
+            "response.function_call_arguments.delta",
+          ),
+        );
+        out.push(
+          formatSse(
+            {
+              type: "response.function_call_arguments.done",
+              item_id: tool.itemId,
+              output_index: tool.outputIndex,
+              arguments: args,
+            },
+            "response.function_call_arguments.done",
+          ),
+        );
       }
-      const done = tool.doneEvent !== undefined
-        ? cloneObject(tool.doneEvent)
-        : {
-            type: "response.output_item.done",
-            output_index: tool.outputIndex,
-            item: custom
-              ? { type: "custom_tool_call", id: tool.itemId, call_id: tool.itemId, name: tool.name, input: args }
-              : { type: "function_call", id: tool.itemId, call_id: tool.itemId, name: tool.name, arguments: args },
-          };
+      const done =
+        tool.doneEvent !== undefined
+          ? cloneObject(tool.doneEvent)
+          : {
+              type: "response.output_item.done",
+              output_index: tool.outputIndex,
+              item: custom
+                ? {
+                    type: "custom_tool_call",
+                    id: tool.itemId,
+                    call_id: tool.itemId,
+                    name: tool.name,
+                    input: args,
+                  }
+                : {
+                    type: "function_call",
+                    id: tool.itemId,
+                    call_id: tool.itemId,
+                    name: tool.name,
+                    arguments: args,
+                  },
+            };
       const doneItem = isPlainObject(done["item"]) ? done["item"] : {};
       if (custom) doneItem["input"] = args;
       else doneItem["arguments"] = args;
