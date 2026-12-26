@@ -83,7 +83,7 @@ function loadRuleFiles(errors: string[]): PrivacyRule[] {
   for (const rule of DEFAULT_REGEX_RULES) byId.set(rule.id, rule);
 
   const seenDirs = new Set<string>();
-  for (const root of getConfigSearchPaths()) {
+  for (const root of [...getConfigSearchPaths()].reverse()) {
     const dir = join(root, "privacy", "rules");
     if (seenDirs.has(dir) || !existsSync(dir)) continue;
     seenDirs.add(dir);
@@ -204,6 +204,12 @@ export class PrivacyConfigLoader {
       return this.cache.snapshot;
     }
     const snapshot = loadSnapshot();
+    if (this.cache !== undefined && snapshot.errors.length > 0) {
+      const kept: PrivacySnapshot = { ...this.cache.snapshot, errors: snapshot.errors };
+      this.cache = { signature, snapshot: kept };
+      log.warn("privacy config reload rejected; keeping previous snapshot", { errors: snapshot.errors.slice(0, 5) });
+      return kept;
+    }
     this.cache = { signature, snapshot };
     if (snapshot.errors.length > 0) {
       log.warn("privacy config loaded with errors", { errors: snapshot.errors.slice(0, 5) });
@@ -212,7 +218,6 @@ export class PrivacyConfigLoader {
   }
 
   reload(): PrivacySnapshot {
-    this.cache = undefined;
     return this.getSnapshot(true);
   }
 

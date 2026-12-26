@@ -119,7 +119,7 @@ Install `@huggingface/transformers` and the model pack locally to use it. In v1 
 ## Verification
 
 ```bash
-bun run --cwd packages/server test tests/privacy-core.test.ts tests/privacy-wire-leak.test.ts
+bun run --cwd packages/server test tests/privacy-core.test.ts tests/privacy-wire-leak.test.ts tests/privacy-edge-cases.test.ts
 bun run --cwd packages/server bench:privacy
 bun run --cwd packages/contracts typecheck
 bun run --cwd packages/server typecheck

@@ -393,7 +393,7 @@ export class FusionRouter {
     log.info(`effort ${effort}: executing fusion pipeline`);
     const cacheEnabled = ctx.fusionConfig.cache.enabled;
     const requestCacheKey = cacheEnabled ? this.reasoningCache.computeRequestKey(ctx) : undefined;
-    const imageResults = this.makeImageDescriptionResults(ctx);
+    const imageResults = this.sanitizeSubagentResults(ctx, this.makeImageDescriptionResults(ctx));
 
     if (requestCacheKey !== undefined) {
       const cachedByRequest = this.reasoningCache.getByRequestKey(requestCacheKey);
@@ -407,8 +407,9 @@ export class FusionRouter {
       emitFusion(ctx, { type: "fusion.cache", at: nowIso(), kind: "request", hit: !!cachedByRequest });
       if (cachedByRequest) {
         log.info("pre-divider cache hit — reusing subagent results", { requestCacheKey });
-        this.emitReusedSubagentEvents(ctx, cachedByRequest.subagentResults, "request", cachedByRequest.key);
-        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...cachedByRequest.subagentResults], steps, costs);
+        const cachedResults = this.sanitizeSubagentResults(ctx, cachedByRequest.subagentResults);
+        this.emitReusedSubagentEvents(ctx, cachedResults, "request", cachedByRequest.key);
+        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...cachedResults], steps, costs);
         result.cacheHit = true;
         result.cacheKey = cachedByRequest.key;
         return result;
@@ -438,11 +439,12 @@ export class FusionRouter {
         if (requestCacheKey !== undefined) {
           this.reasoningCache.linkRequestKey(requestCacheKey, reuse.entry.key);
         }
-        this.emitReusedSubagentEvents(ctx, reuse.entry.subagentResults, "conversation", reuse.entry.key, {
+        const reusedResults = this.sanitizeSubagentResults(ctx, reuse.entry.subagentResults);
+        this.emitReusedSubagentEvents(ctx, reusedResults, "conversation", reuse.entry.key, {
           deltaCount: reuse.deltaCount,
           reason: reuse.reason,
         });
-        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...reuse.entry.subagentResults], steps, costs);
+        const result = await this.responseFuser.fuse(ctx, [...imageResults, ...reusedResults], steps, costs);
         result.cacheHit = true;
         result.cacheKey = reuse.entry.key;
         return result;
@@ -546,7 +548,7 @@ export class FusionRouter {
     if (cachedEntry) {
       log.info("cache hit — reconstructing subagent results", { key: cacheKey });
       steps[steps.length - 1].details = { ...steps[steps.length - 1].details as Record<string, unknown>, hit: true };
-      const base = cachedEntry.subagentResults;
+      const base = this.sanitizeSubagentResults(ctx, cachedEntry.subagentResults);
       this.emitReusedSubagentEvents(ctx, base, "subtask", cachedEntry.key);
       const result = await this.responseFuser.fuse(ctx, [...imageResults, ...base], steps, costs);
       result.cacheHit = true;
@@ -563,7 +565,7 @@ export class FusionRouter {
       detail: { count: subTasks.length },
     });
     const execStart = performance.now();
-    const subagentResults = await this.subagentExecutor.execute(ctx, subTasks);
+    const subagentResults = this.sanitizeSubagentResults(ctx, await this.subagentExecutor.execute(ctx, subTasks));
     emitFusion(ctx, {
       type: "fusion.phase",
       at: nowIso(),
@@ -656,7 +658,7 @@ export class FusionRouter {
     log.info(`effort ${effort}: executing fusion pipeline (streaming)`);
     const cacheEnabled = ctx.fusionConfig.cache.enabled;
     const requestCacheKey = cacheEnabled ? this.reasoningCache.computeRequestKey(ctx) : undefined;
-    const imageResults = this.makeImageDescriptionResults(ctx);
+    const imageResults = this.sanitizeSubagentResults(ctx, this.makeImageDescriptionResults(ctx));
     const streamSteps: Array<Record<string, unknown>> = [];
 
     const setStreamTrace = (
@@ -731,12 +733,13 @@ export class FusionRouter {
       });
       if (cachedByRequest) {
         log.info("pre-divider stream cache hit — reusing subagent results", { requestCacheKey });
-        this.emitReusedSubagentEvents(ctx, cachedByRequest.subagentResults, "request", cachedByRequest.key);
-        const combined = [...imageResults, ...cachedByRequest.subagentResults];
+        const cachedResults = this.sanitizeSubagentResults(ctx, cachedByRequest.subagentResults);
+        this.emitReusedSubagentEvents(ctx, cachedResults, "request", cachedByRequest.key);
+        const combined = [...imageResults, ...cachedResults];
         streamSteps.push({ type: "cache_lookup", label: "Pre-Divider Cache Hit", durationMs: 0 });
         yield* paceReasoningText(
           ctx,
-          `Recalling ${cachedByRequest.subagentResults.length} prior deep-reasoning result(s) for this turn instead of re-running subagents.\n\n`,
+          `Recalling ${cachedResults.length} prior deep-reasoning result(s) for this turn instead of re-running subagents.\n\n`,
         );
         const synthStart = performance.now();
         yield* this.responseFuser.fuseStream(ctx, combined);
@@ -746,11 +749,11 @@ export class FusionRouter {
           durationMs: Math.round(performance.now() - synthStart),
           modelRouting: ctx.fusionConfig.fusion.model_routing,
         });
-        setStreamTrace(cachedByRequest.subagentResults, true, cachedByRequest.key);
+        setStreamTrace(cachedResults, true, cachedByRequest.key);
         this.finishRun(ctx, "completed", {
           content: cachedByRequest.fusedContent ?? null,
           wireProtocol: ctx.clientProtocol,
-          subagentResults: cachedByRequest.subagentResults,
+          subagentResults: cachedResults,
           fusedByModelRouting: ctx.fusionConfig.fusion.model_routing,
           cacheHit: true,
           cacheKey: cachedByRequest.key,
@@ -774,15 +777,16 @@ export class FusionRouter {
         if (requestCacheKey !== undefined) {
           this.reasoningCache.linkRequestKey(requestCacheKey, reuse.entry.key);
         }
-        this.emitReusedSubagentEvents(ctx, reuse.entry.subagentResults, "conversation", reuse.entry.key, {
+        const reusedResults = this.sanitizeSubagentResults(ctx, reuse.entry.subagentResults);
+        this.emitReusedSubagentEvents(ctx, reusedResults, "conversation", reuse.entry.key, {
           deltaCount: reuse.deltaCount,
           reason: reuse.reason,
         });
-        const combined = [...imageResults, ...reuse.entry.subagentResults];
+        const combined = [...imageResults, ...reusedResults];
         streamSteps.push({ type: "cache_lookup", label: "Conversation Reuse", durationMs: 0 });
         yield* paceReasoningText(
           ctx,
-          `Reusing prior deep reasoning from ${reuse.entry.subagentResults.length} subagent(s) — only trivial updates (${reuse.reason}) arrived since.\n\n`,
+          `Reusing prior deep reasoning from ${reusedResults.length} subagent(s) — only trivial updates (${reuse.reason}) arrived since.\n\n`,
         );
         const synthStart = performance.now();
         yield* this.responseFuser.fuseStream(ctx, combined);
@@ -792,11 +796,11 @@ export class FusionRouter {
           durationMs: Math.round(performance.now() - synthStart),
           modelRouting: ctx.fusionConfig.fusion.model_routing,
         });
-        setStreamTrace(reuse.entry.subagentResults, true, reuse.entry.key);
+        setStreamTrace(reusedResults, true, reuse.entry.key);
         this.finishRun(ctx, "completed", {
           content: reuse.entry.fusedContent ?? null,
           wireProtocol: ctx.clientProtocol,
-          subagentResults: reuse.entry.subagentResults,
+          subagentResults: reusedResults,
           fusedByModelRouting: ctx.fusionConfig.fusion.model_routing,
           cacheHit: true,
           cacheKey: reuse.entry.key,
@@ -901,7 +905,7 @@ export class FusionRouter {
 
     if (cachedEntry) {
       log.info("cache hit — reconstructing subagent results", { key: cacheKey });
-      subagentResults = cachedEntry.subagentResults;
+      subagentResults = this.sanitizeSubagentResults(ctx, cachedEntry.subagentResults);
       streamSteps.push({ type: "cache_lookup", label: "Sub-task Cache Hit", durationMs: 0 });
       this.emitReusedSubagentEvents(ctx, subagentResults, "subtask", cachedEntry.key);
       yield* paceReasoningText(
@@ -939,7 +943,7 @@ export class FusionRouter {
           yield chunk;
         }
       }
-      subagentResults = await execPromise;
+      subagentResults = this.sanitizeSubagentResults(ctx, await execPromise);
 
       const succeeded = subagentResults.filter((r) => r.success).length;
       const execMs = Math.round(performance.now() - execStart);
@@ -1449,12 +1453,19 @@ export class FusionRouter {
         effort: score.fusionEffort ?? String(effort),
         inputFingerprint: ctx.inputFingerprint,
         configFingerprint: hashFusionValue(ctx.fusionConfig),
-        metadata: {
-          score: score.score,
-          reason: score.reason,
-          tokenCount: score.tokenCount,
-          execution: ctx.execution,
-        },
+        metadata: ctx.privacy !== undefined
+          ? ctx.privacy.sanitizeJson({
+              score: score.score,
+              reason: score.reason,
+              tokenCount: score.tokenCount,
+              execution: ctx.execution,
+            }, { direction: "storage", fieldPath: "fusion.run.metadata", recordFindings: false }) as Record<string, unknown>
+          : {
+              score: score.score,
+              reason: score.reason,
+              tokenCount: score.tokenCount,
+              execution: ctx.execution,
+            },
       });
     } catch (err) {
       log.warn("failed to start fusion run", { fusionRunId: ctx.fusionRunId, error: String(err) });
@@ -1474,11 +1485,17 @@ export class FusionRouter {
         status,
         cacheKey: result?.cacheKey,
         cacheHit: result?.cacheHit,
-        metadata: {
-          ...metadata,
-          fusedByModelRouting: result?.fusedByModelRouting,
-          subagentCount: result?.subagentResults.length,
-        },
+        metadata: ctx.privacy !== undefined
+          ? ctx.privacy.sanitizeJson({
+              ...metadata,
+              fusedByModelRouting: result?.fusedByModelRouting,
+              subagentCount: result?.subagentResults.length,
+            }, { direction: "storage", fieldPath: "fusion.run.metadata", recordFindings: false }) as Record<string, unknown>
+          : {
+              ...metadata,
+              fusedByModelRouting: result?.fusedByModelRouting,
+              subagentCount: result?.subagentResults.length,
+            },
       });
     } catch (err) {
       log.warn("failed to finish fusion run", { fusionRunId: ctx.fusionRunId, error: String(err) });
@@ -1489,6 +1506,39 @@ export class FusionRouter {
     log.debug("goalpost event", {
       type: event.type,
       subagentId: event.subagentId,
+    });
+  }
+
+  private sanitizeSubagentResults(ctx: FusionRequestContext, results: SubagentResult[]): SubagentResult[] {
+    if (ctx.privacy === undefined || results.length === 0) return results;
+    return results.map((result) => {
+      const content = ctx.privacy!.sanitizeText(result.content, {
+        direction: "inbound",
+        fieldPath: "fusion.subagent.content",
+      }).text;
+      const description = ctx.privacy!.sanitizeText(result.subTask.description, {
+        direction: "inbound",
+        fieldPath: "fusion.subtask.description",
+      }).text;
+      const error = result.error !== undefined
+        ? ctx.privacy!.sanitizeText(result.error, {
+            direction: "inbound",
+            fieldPath: "fusion.subagent.error",
+          }).text
+        : undefined;
+      const toolCalls = result.toolCalls !== undefined
+        ? ctx.privacy!.sanitizeJson(result.toolCalls, {
+            direction: "inbound",
+            fieldPath: "fusion.subagent.toolCalls",
+          }) as unknown[]
+        : undefined;
+      return {
+        ...result,
+        content,
+        subTask: { ...result.subTask, description },
+        ...(error !== undefined ? { error } : {}),
+        ...(toolCalls !== undefined ? { toolCalls } : {}),
+      };
     });
   }
 

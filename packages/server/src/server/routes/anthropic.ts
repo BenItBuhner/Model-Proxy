@@ -567,6 +567,7 @@ async function handleAnthropicFusionRequest({
     ? { ...fusionConfig, cache: { ...fusionConfig.cache, enabled: false } }
     : fusionConfig;
   const fusionCtx: FusionRequestContext = {
+    ...(privacy !== undefined ? { privacy } : {}),
     logicalModel,
     fusionConfig: {
       ...effectiveFusionConfig,

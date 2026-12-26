@@ -269,7 +269,7 @@ export const PrivacyFindingSchema = z.object({
   ruleId: z.string(),
   kind: z.string(),
   action: PrivacyActionSchema,
-  source: z.enum(["literal", "regex", "validator", "entropy", "classifier", "tool"]),
+  source: z.enum(["literal", "regex", "validator", "entropy", "classifier", "tool", "media"]),
   direction: z.enum(["inbound", "outbound", "tool_call", "storage"]),
   fieldPath: z.string().optional(),
   spanLength: z.number().int().nonnegative(),

@@ -119,6 +119,7 @@ export function createPrivacyContext(options: CreatePrivacyContextOptions): Priv
     ttlSeconds: policy.vault.ttlSeconds,
     maxEntriesPerSession: policy.vault.maxEntriesPerSession,
   });
+  vault.cleanup();
   if (previous !== undefined) vault.restore(previous.snapshot);
 
   const classifierBackend = policy.detectors.classifier.enabled

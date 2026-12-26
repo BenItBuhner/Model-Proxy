@@ -294,6 +294,7 @@ function applyBlock(
   kind: string,
   toolName: string,
 ): void {
+  if (ctx.findingsSuppressed) return;
   if (ctx.policy.toolPolicy.blockResponse === "http_403") {
     ctx.block(reason, ruleId, kind, 403, toolName);
   } else {
@@ -556,7 +557,7 @@ function processSingleToolCall(
         fieldPath: "arguments",
       });
     }
-    const auditSchema = findToolSchema(requestTools, toolName);
+    const auditSchema = customString ? undefined : findToolSchema(requestTools, toolName);
     if (auditSchema !== undefined && ctx.policy.toolPolicy.schemaValidation !== "off") {
       const issues = validateSchema(auditSchema, args);
       if (issues.length > 0) {
@@ -573,7 +574,7 @@ function processSingleToolCall(
     return { value: argsValue, blocked: false };
   }
 
-  const schema = findToolSchema(requestTools, toolName);
+  const schema = customString ? undefined : findToolSchema(requestTools, toolName);
   if (schema !== undefined && ctx.policy.toolPolicy.schemaValidation !== "off") {
     const issues = validateSchema(schema, args);
     if (issues.length > 0) {
@@ -660,6 +661,9 @@ function processOpenAiResponses(ctx: PrivacyContext, response: Record<string, un
     } else if (type === "custom_tool_call" && typeof item["name"] === "string") {
       const result = processSingleToolCall(ctx, item["name"], item["input"], requestTools, options, false);
       item["input"] = result.value;
+    } else if (type === "mcp_call" && typeof item["name"] === "string") {
+      const result = processSingleToolCall(ctx, item["name"], item["arguments"], requestTools, options);
+      item["arguments"] = result.value;
     }
   }
 }

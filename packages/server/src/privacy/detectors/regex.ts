@@ -9,7 +9,33 @@ interface CompiledRegexRule {
   regex: RE2JS;
   allowlist: RE2JS[];
   keywordsLower: string[];
+  pack?: string;
 }
+
+const DEFAULT_RULE_PACKS: Record<string, string> = {
+  "pem-private-key": "default-crypto",
+  "pem-private-key-header": "default-crypto",
+  jwt: "default-crypto",
+  "aws-access-key": "default-secrets",
+  "github-token": "default-secrets",
+  "openai-api-key": "default-secrets",
+  "anthropic-api-key": "default-secrets",
+  "slack-token": "default-secrets",
+  "stripe-key": "default-secrets",
+  "google-api-key": "default-secrets",
+  "bearer-token": "default-secrets",
+  "connection-string": "default-secrets",
+  "generic-secret-assignment": "default-secrets",
+  email: "default-pii",
+  "credit-card": "default-pii",
+  iban: "default-pii",
+  "us-ssn": "default-pii",
+  "us-phone": "default-pii",
+  "e164-phone": "default-pii",
+  ipv4: "default-network",
+  ipv6: "default-network",
+  "mac-address": "default-network",
+};
 
 function compileFlags(flags: string | undefined): number {
   let out = 0;
@@ -44,11 +70,13 @@ export class RegexMatcher {
       if (rule.enabled === false) continue;
       try {
         const regex = RE2JS.compile(rule.pattern, compileFlags(rule.flags));
+        const pack = DEFAULT_RULE_PACKS[rule.id];
         this.compiled.push({
           rule,
           regex,
           allowlist: compileAllowlist(rule.allowlist),
           keywordsLower: (rule.keywords ?? []).map((k) => k.toLowerCase()),
+          ...(pack !== undefined ? { pack } : {}),
         });
       } catch (err) {
         this.errors.push(`${rule.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -60,12 +88,14 @@ export class RegexMatcher {
     return this.compiled.length;
   }
 
-  find(text: string, options: { validatorsEnabled?: boolean } = {}): PrivacySpan[] {
+  find(text: string, options: { validatorsEnabled?: boolean; packs?: string[] } = {}): PrivacySpan[] {
     const spans: PrivacySpan[] = [];
     const lowerText = text.toLowerCase();
     const validatorsEnabled = options.validatorsEnabled !== false;
+    const packs = options.packs;
     for (const compiled of this.compiled) {
-      const { rule, regex, allowlist, keywordsLower } = compiled;
+      const { rule, regex, allowlist, keywordsLower, pack } = compiled;
+      if (packs !== undefined && pack !== undefined && !packs.includes(pack)) continue;
       if (keywordsLower.length > 0 && !keywordsLower.some((keyword) => lowerText.includes(keyword))) {
         continue;
       }

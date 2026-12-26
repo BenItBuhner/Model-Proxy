@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { eventSink, type Emitter, type RequestEvent } from "./event-sink.ts";
+import { getPrivacyContext } from "../privacy/request-registry.ts";
 
 interface RequestContext {
   requestId: string;
@@ -44,9 +45,17 @@ export function currentEmitter(): Emitter | undefined {
  * do not wrap their flow in `runWithRequestContext`).
  */
 export function emit(event: RequestEvent): void {
-  const emitter = currentEmitter();
-  if (emitter === undefined) return;
-  emitter.emit(event);
+  const ctx = storage.getStore();
+  if (ctx === undefined) return;
+  const privacy = getPrivacyContext(ctx.requestId);
+  const safeEvent = privacy !== undefined
+    ? privacy.sanitizeJson(event, {
+        direction: "storage",
+        fieldPath: "event",
+        recordFindings: false,
+      }) as RequestEvent
+    : event;
+  ctx.emitter.emit(safeEvent);
 }
 
 export function nowIso(): string {

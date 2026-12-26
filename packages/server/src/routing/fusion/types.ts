@@ -14,7 +14,20 @@ export type RequestedReasoningEffort = "low" | "medium" | "high" | "auto";
  * Carries the original request data, the resolved fusion config,
  * and the target wire protocol for the response.
  */
+export interface FusionPrivacySanitizer {
+  sanitizeText(
+    text: string,
+    options: { direction: "inbound" | "outbound" | "storage" | "tool_call"; fieldPath?: string; recordFindings?: boolean },
+  ): { text: string };
+  sanitizeJson(
+    value: unknown,
+    options: { direction: "inbound" | "outbound" | "storage" | "tool_call"; fieldPath?: string; recordFindings?: boolean },
+  ): unknown;
+}
+
 export interface FusionRequestContext {
+  /** Optional Privacy Shield context used to sanitize Fusion intermediates. */
+  privacy?: FusionPrivacySanitizer;
   /** The logical model name the client requested (e.g. "fusion-beta"). */
   logicalModel: string;
   /** Resolved fusion configuration from the model config. */
