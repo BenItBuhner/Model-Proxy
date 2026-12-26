@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ import {
   writeCustomRulesFile,
 } from "../src/privacy/config.ts";
 import { PrivacyContext } from "../src/privacy/context.ts";
+import { createPrivacyContext } from "../src/privacy/integration.ts";
 import {
   DEFAULT_COMMAND_POLICY_RULES,
   evaluateCommandPolicy,
@@ -487,6 +488,37 @@ describe("swarm regression: vault and config", () => {
     const text = " mpv1_abcdef";
     for (let offset = 2; offset <= 5; offset++) {
       expect(vault.adjustSafePrefix(text, offset)).toBe(1);
+    }
+  });
+
+  test("requests without a session header do not share a vault", () => {
+    const privacyDir = join(configRoot, "privacy");
+    mkdirSync(privacyDir, { recursive: true });
+    const policyPath = join(privacyDir, "policy.json");
+    writeFileSync(policyPath, JSON.stringify({ mode: "enforce", vault: { backend: "memory" } }));
+    privacyConfigLoader.reload();
+    try {
+      const requestDict = { messages: [{ role: "user", content: "same prefix" }] };
+      const first = createPrivacyContext({
+        requestId: "isolation-a",
+        model: "isolation-model",
+        requestDict,
+        register: false,
+      });
+      const second = createPrivacyContext({
+        requestId: "isolation-b",
+        model: "isolation-model",
+        requestDict,
+        register: false,
+      });
+      expect(first).toBeDefined();
+      expect(second).toBeDefined();
+      const surrogate = first!.sanitizeText("alice@corp.example", { direction: "inbound" }).text;
+      expect(surrogate).not.toBe("alice@corp.example");
+      expect(second!.sanitizeText(surrogate, { direction: "outbound" }).text).toBe(surrogate);
+    } finally {
+      rmWithRetry(policyPath, { force: true });
+      privacyConfigLoader.reload();
     }
   });
 

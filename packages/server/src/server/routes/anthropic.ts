@@ -542,9 +542,20 @@ export function createAnthropicRoutes(): Hono {
           });
           return c.json(formatAnthropicError(502, message), 502);
         }
-        log.error("unexpected error in /v1/messages", { err });
         const rawMessage = err instanceof Error ? err.message : String(err);
         const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+        log.error("unexpected error in /v1/messages", {
+          err:
+            privacy !== undefined
+              ? {
+                  name: err instanceof Error ? err.name : "Unknown",
+                  message,
+                  stack: privacy.sanitizeError(
+                    err instanceof Error ? (err.stack ?? err.message) : String(err),
+                  ),
+                }
+              : err,
+        });
         const errType = err instanceof Error ? err.name : "Unknown";
         recordRequestFinish({
           requestId,

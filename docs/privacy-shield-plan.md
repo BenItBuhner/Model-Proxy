@@ -372,7 +372,7 @@ sessionHash = HMAC(masterKey, "privacy-session-id\0" + sessionSeed)   // stored 
 
 - Include `principalId` so vaults never cross users.
 - Deterministic within a session → same value maps to same token across turns; different sessions get different tokens (unlinkable).
-- If no session header and the conversation prefix changes, a new session starts; document that clients should send `x-opencode-session`/`x-session-affinity` for best multi-turn consistency.
+- If no session header is present, the request ID is used as the session seed so two conversations can never share a vault by accident. Clients that need multi-turn token rehydration on Chat/Anthropic should send `x-privacy-session`, `x-opencode-session`, `x-session-id`, `x-conversation-id`, or `x-claude-code-session-id`; Responses uses the encrypted `vault_blob` for `previous_response_id` chaining.
 
 **Backends (choose per deployment):**
 

@@ -147,6 +147,7 @@ The wire-leak harness asserts zero canaries in upstream request bodies, request 
 - Blocked tool calls are returned in-band by default with an error payload in `arguments` and `finish_reason: "tool_calls"`; use `tool_policy.block_response: "http_403"` for a hard HTTP block. Clients must treat the error payload as a block and not execute the call.
 - The `stateless` vault backend is not implemented. `memory` is shared across requests within one process; use `shared-sqlite` for shared/blue-green deployments. `vault.max_sessions` evicts the least-recently-used sessions.
 - Sealed Responses vault blobs use principal-bound AAD (`privacy-vault-blob-v2`); blobs sealed by older builds are not migrated and will be treated as absent.
+- Without a session header, Chat/Anthropic requests use the request ID as the vault session seed, so tokens are not shared across conversations. Send `x-privacy-session`, `x-opencode-session`, `x-session-id`, `x-conversation-id`, or `x-claude-code-session-id` for multi-turn token rehydration; Responses uses the encrypted `vault_blob` for `previous_response_id` chaining.
 - Images/audio are blocked in strict mode; OCR/STT inspection is not implemented. Audio transcription blocks when `audio: "block"` is enforced; live media frames are not scanned.
 - Tool execution is client-side; the proxy can block/rewrite tool calls but cannot sandbox the client.
 - Fusion cache is disabled while Privacy Shield is active in the OpenAI route; cache writes from other callers are storage-sanitized when `storage.redact_fusion_cache` is enabled.

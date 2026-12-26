@@ -522,7 +522,7 @@ export class FusionRouter {
       modelRouting: ctx.fusionConfig.task_divider.model_routing,
     });
     const divStart = performance.now();
-    const subTasks = await this.taskDivider.divide(ctx);
+    const subTasks = this.sanitizeSubTasks(ctx, await this.taskDivider.divide(ctx));
     steps.push({
       type: "task_division",
       label: "Task Division",
@@ -868,7 +868,7 @@ export class FusionRouter {
       "Breaking the request down into focused research sub-tasks before spawning subagents.\n\n",
     );
     const divStart = performance.now();
-    const subTasks = await this.taskDivider.divide(ctx);
+    const subTasks = this.sanitizeSubTasks(ctx, await this.taskDivider.divide(ctx));
     const divMs = Math.round(performance.now() - divStart);
     log.info(`task divided into ${subTasks.length} sub-tasks`);
     streamSteps.push({
@@ -1641,6 +1641,21 @@ export class FusionRouter {
       fusedContent: fusedContent !== undefined ? (sanitize(fusedContent) as string) : undefined,
       messages: sanitize(ctx.messages) as unknown[],
     };
+  }
+
+  private sanitizeSubTasks(ctx: FusionRequestContext, subTasks: SubTask[]): SubTask[] {
+    if (ctx.privacy === undefined || subTasks.length === 0) return subTasks;
+    return subTasks.map((subTask) => ({
+      ...subTask,
+      description: ctx.privacy!.sanitizeText(subTask.description, {
+        direction: "inbound",
+        fieldPath: "fusion.subtask.description",
+      }).text,
+      focus_area: ctx.privacy!.sanitizeText(subTask.focus_area, {
+        direction: "inbound",
+        fieldPath: "fusion.subtask.focus_area",
+      }).text,
+    }));
   }
 
   private sanitizeSubagentResults(

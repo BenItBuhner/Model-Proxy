@@ -20,7 +20,6 @@ import { PrivacyStreamProcessor } from "./streaming.ts";
 import type { PrivacyBlock, PrivacyProtocol, PrivacyVaultSnapshot } from "./types.ts";
 import {
   createVaultBackend,
-  deriveConversationSeed,
   derivePrivacySession,
   MemoryVaultBackend,
   PrivacyVault,
@@ -158,11 +157,7 @@ export function createPrivacyContext(
   if (policy.mode === "off") return undefined;
 
   const previous = openVaultBlob(options.previousVaultBlob, options.principalId);
-  const sessionSeed =
-    previous?.sessionSeed ??
-    options.sessionSeed ??
-    deriveConversationSeed(options.model, options.requestDict) ??
-    options.requestId;
+  const sessionSeed = previous?.sessionSeed ?? options.sessionSeed ?? options.requestId;
   const session = derivePrivacySession(options.principalId, sessionSeed, options.requestId);
   const backend = vaultBackendForPolicy(policy.vault.backend);
   const vault = new PrivacyVault({
