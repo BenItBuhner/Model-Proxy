@@ -28,6 +28,21 @@ export function closeOperationalDbForTests(): void {
 }
 
 function runMigrations(database: Database): void {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    runMigrationsLocked(database);
+    database.exec("COMMIT");
+  } catch (err) {
+    try {
+      database.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  }
+}
+
+function runMigrationsLocked(database: Database): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -358,19 +373,19 @@ function runMigrations(database: Database): void {
     `);
   }
   if (version < 10) {
-    database.transaction(() => migrateAccountPool(database))();
+    migrateAccountPool(database);
   }
   if (version < 11) {
-    database.transaction(() => migrateEmailAuth(database))();
+    migrateEmailAuth(database);
   }
   if (version < 12) {
-    database.transaction(() => migrateExternalIdentity(database))();
+    migrateExternalIdentity(database);
   }
   if (version < 13) {
-    database.transaction(() => migratePrivacyVault(database))();
+    migratePrivacyVault(database);
   }
   if (version < 14) {
-    database.transaction(() => migratePrivacyVaultSurrogateIndex(database))();
+    migratePrivacyVaultSurrogateIndex(database);
   }
 }
 
