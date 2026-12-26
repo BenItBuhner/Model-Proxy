@@ -9,6 +9,7 @@ import {
 import { modelConfigLoader } from "../../config/model-loader.ts";
 import { patchModelConfig, readModelConfig } from "../../config/model-writer.ts";
 import {
+  mergeCustomRulesFile,
   privacyConfigLoader,
   ruleMetadata,
   writeCustomRulesFile,
@@ -16,6 +17,11 @@ import {
 } from "../../privacy/config.ts";
 import { recentPrivacyFindings } from "../../privacy/audit.ts";
 import { PrivacyContext } from "../../privacy/context.ts";
+import {
+  ClassifierService,
+  NoopClassifierBackend,
+  TransformersClassifierBackend,
+} from "../../privacy/detectors/classifier.ts";
 import { getPrivacyMetricsSnapshot } from "../../privacy/metrics.ts";
 import { resolvePrivacyPolicy } from "../../privacy/policy.ts";
 import { createVaultBackend, derivePrivacySession, PrivacyVault } from "../../privacy/vault.ts";
@@ -25,7 +31,18 @@ import { readJsonObject } from "../read-json-object.ts";
 
 function canManagePrivacy(c: Context): boolean {
   const p = principal(c);
-  return p !== undefined && (p.isOwner || p.role === "admin");
+  if (p === undefined) return false;
+  if (p.authMethod === "session" || p.authMethod === "admin-key" || p.authMethod === "no-auth") {
+    return p.isOwner || p.role === "admin";
+  }
+  if (p.isOwner) return true;
+  if (p.role !== "admin") return false;
+  return (
+    p.scopes.includes("*") ||
+    p.scopes.includes("admin") ||
+    p.scopes.includes("privacy") ||
+    p.scopes.includes("privacy:manage")
+  );
 }
 
 const testBenchHits = new Map<string, number[]>();
@@ -175,7 +192,7 @@ export function createPrivacyAdminRoutes(): Hono {
       rules.push(parsed.data);
     }
     try {
-      const saved = writeCustomRulesFile(rules);
+      const saved = mergeCustomRulesFile(rules);
       const snapshot = privacyConfigLoader.getSnapshot();
       return c.json({
         rules: saved.map(ruleMetadata),
@@ -243,18 +260,26 @@ export function createPrivacyAdminRoutes(): Hono {
       ttlSeconds: 300,
       maxEntriesPerSession: 1000,
     });
+    const classifier = new ClassifierService(
+      policy.detectors.classifier.enabled
+        ? new TransformersClassifierBackend(policy.detectors.classifier.model)
+        : new NoopClassifierBackend(),
+      policy.detectors.classifier.timeoutMs,
+    );
     const ctx = new PrivacyContext({
       requestId,
       model: "admin-test-bench",
       policy,
       ruleSet: snapshot.ruleSet,
       vault,
+      classifier,
       sessionSeed: session.seedUsed,
       recordAudit: false,
     });
     let inboundText: string | undefined;
     let outboundText: string | undefined;
     if (text !== undefined) {
+      await ctx.prepareClassifier([text]);
       const inbound = ctx.sanitizeText(text, { direction: "inbound", fieldPath: "text" });
       inboundText = inbound.text;
       const outbound = ctx.sanitizeText(inbound.text, { direction: "outbound", fieldPath: "text" });
@@ -266,6 +291,7 @@ export function createPrivacyAdminRoutes(): Hono {
       if (name.length === 0) return c.json({ error: "toolCall.name is required" }, 400);
       const rawArgs = toolCall["arguments"];
       const args = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
+      await ctx.prepareRequest({ toolCall: { name, arguments: args } });
       const synthetic = {
         choices: [
           {
@@ -293,6 +319,10 @@ export function createPrivacyAdminRoutes(): Hono {
     return c.json({
       mode: policy.mode,
       profile: policy.profile,
+      classifier: {
+        enabled: policy.detectors.classifier.enabled,
+        backend: classifier.backendId,
+      },
       inbound: inboundText,
       outbound: outboundText,
       toolCall: toolCallResult,

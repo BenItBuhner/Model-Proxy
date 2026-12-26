@@ -7,6 +7,8 @@ import type { ProviderConfig } from "@model-proxy/contracts/schemas/provider.ts"
 import type {
   AnthropicCallArgs,
   BaseProvider,
+  DecisionsCallArgs,
+  DecisionsRawResponse,
   OpenAICallArgs,
   ProviderCallContext,
   ResponsesCallArgs,
@@ -228,6 +230,22 @@ class LeakFakeProvider implements BaseProvider {
     return this.responsesObject(args);
   }
 
+  async callDecisions(
+    args: DecisionsCallArgs,
+    _ctx: ProviderCallContext,
+  ): Promise<DecisionsRawResponse> {
+    this.capture("callDecisions", args);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        id: "decisions_fake",
+        answers: { echo: this.text(args) },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      contentType: "application/json",
+    };
+  }
+
   async *streamResponses(
     args: ResponsesCallArgs,
     _ctx: ProviderCallContext,
@@ -323,6 +341,21 @@ function writeConfig(): void {
     );
   }
   writeFileSync(
+    join(root, "providers", "privacy-decisions-fake.json"),
+    JSON.stringify({
+      name: "privacy-decisions-fake",
+      api_keys: { env_var_patterns: [], default_value: "public" },
+      endpoints: {
+        base_url: "http://127.0.0.1:9997",
+        completions: "/v1/chat/completions",
+        streaming: "/v1/chat/completions",
+        decisions: "/decisions",
+        compatible_format: "openai",
+      },
+      authentication: { type: "none" },
+    }),
+  );
+  writeFileSync(
     join(root, "providers", "privacy-failing-fake.json"),
     JSON.stringify({
       name: "privacy-failing-fake",
@@ -410,6 +443,35 @@ function writeConfig(): void {
           model: "fake-model",
           wire_protocol: "responses",
           auth_mode: "public",
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(root, "models", "privacy-decisions.json"),
+    JSON.stringify({
+      logical_name: "privacy-decisions",
+      persist_completions: true,
+      model_routings: [
+        {
+          provider: "privacy-decisions-fake",
+          model: "fake-decisions-model",
+          wire_protocol: "decisions",
+          auth_mode: "public",
+        },
+      ],
+    }),
+  );
+  mkdirSync(join(root, "audio-models"), { recursive: true });
+  writeFileSync(
+    join(root, "audio-models", "privacy-audio.json"),
+    JSON.stringify({
+      logical_name: "privacy-audio",
+      audio_routings: [
+        {
+          provider: "privacy-decisions-fake",
+          model: "whisper-fake",
+          format: "openai_audio",
         },
       ],
     }),
@@ -547,6 +609,10 @@ beforeAll(() => {
     "privacy-responses-fake",
     () => new LeakFakeProvider("privacy-responses-fake", "responses"),
   );
+  providerRegistry.registerProvider(
+    "privacy-decisions-fake",
+    () => new LeakFakeProvider("privacy-decisions-fake", "openai"),
+  );
   providerRegistry.registerProvider("privacy-failing-fake", () => new FailingFakeProvider());
 });
 
@@ -565,6 +631,7 @@ afterAll(() => {
   providerRegistry.unregisterProvider("privacy-openai-fake");
   providerRegistry.unregisterProvider("privacy-anthropic-fake");
   providerRegistry.unregisterProvider("privacy-responses-fake");
+  providerRegistry.unregisterProvider("privacy-decisions-fake");
   providerRegistry.unregisterProvider("privacy-failing-fake");
   closeOperationalDbForTests();
   setStorageRootForTests(undefined);
@@ -689,7 +756,10 @@ describe("wire-leak canary harness", () => {
     assertNoCanaries(recentRequestLogs(20), "request log");
     assertNoCanaries(readCompletionEnvelope(nonstreamId), "completion archive");
     assertNoCanaries(eventSink.get(nonstreamId), "event sink");
-    const stored = getGlobalResponseStore().get(String(nonstreamBody["id"]));
+    const stored = getGlobalResponseStore().get(
+      String(nonstreamBody["id"]),
+      "admin-key-owner",
+    );
     expect(stored).toBeDefined();
     assertNoCanaries(stored, "response store");
     expect(stored?.vaultBlob).toBeDefined();
@@ -1179,8 +1249,58 @@ describe("wire-leak canary harness", () => {
     expect(wsLog).toBeDefined();
     expect(wsLog?.["privacyMode"]).toBe("enforce");
     assertNoCanaries(eventSink.get(String(wsLog?.["requestId"])), "ws event sink");
-    const stored = getGlobalResponseStore().get("resp_fake_1");
+    const stored = getGlobalResponseStore().get("resp_fake_1", "admin-key-owner");
     expect(stored).toBeDefined();
     assertNoCanaries(stored, "ws response store");
+  });
+
+  test("Decisions route sanitizes upstream request, client response, and storage", async () => {
+    const res = await app.request("http://localhost/v1/decisions", {
+      method: "POST",
+      headers: headers("wire-decisions"),
+      body: JSON.stringify({
+        model: "privacy-decisions",
+        state: {
+          messages: [
+            {
+              role: "user",
+              content: `Email ${CANARY_EMAIL} key ${CANARY_SECRET}`,
+            },
+          ],
+        },
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    assertNoCanaries(LeakFakeProvider.captured, "decisions upstream request");
+    assertHasCanary(body, "decisions client response");
+    const logs = recentRequestLogs(20) as unknown as Array<Record<string, unknown>>;
+    assertNoCanaries(logs, "decisions request log");
+  });
+
+  test("audio transcription route blocks when audio policy is block", async () => {
+    const policyPath = join(root, "privacy", "policy.json");
+    const original = readFileSync(policyPath, "utf8");
+    writeFileSync(
+      policyPath,
+      JSON.stringify({ mode: "enforce", audio: "block", vault: { backend: "memory" } }),
+    );
+    privacyConfigLoader.reload();
+    try {
+      const fd = new FormData();
+      fd.set("model", "privacy-audio");
+      fd.set("file", new Blob(["fake audio"], { type: "audio/wav" }), "audio.wav");
+      const res = await app.request("http://localhost/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { authorization: "Bearer privacy-wire-test-key" },
+        body: fd,
+      });
+      expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(JSON.stringify(body)).toContain("Privacy Shield blocked audio input");
+    } finally {
+      writeFileSync(policyPath, original);
+      privacyConfigLoader.reload();
+    }
   });
 });

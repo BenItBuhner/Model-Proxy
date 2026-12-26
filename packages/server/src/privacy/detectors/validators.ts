@@ -3,20 +3,23 @@ import { isIP } from "node:net";
 import type { PrivacyValidator } from "@model-proxy/contracts/schemas/privacy.ts";
 
 export function shannonEntropy(value: string): number {
-  if (value.length === 0) return 0;
+  const chars = [...value];
+  if (chars.length === 0) return 0;
   const counts = new Map<string, number>();
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  for (const ch of chars) counts.set(ch, (counts.get(ch) ?? 0) + 1);
   let entropy = 0;
   for (const count of counts.values()) {
-    const p = count / value.length;
+    const p = count / chars.length;
     entropy -= p * Math.log2(p);
   }
   return entropy;
 }
 
 export function luhnValid(value: string): boolean {
+  if (/[^0-9\s-]/.test(value)) return false;
   const digits = value.replace(/\D/g, "");
   if (digits.length < 13 || digits.length > 19) return false;
+  if (/^0+$/.test(digits)) return false;
   let sum = 0;
   let double = false;
   for (let i = digits.length - 1; i >= 0; i--) {
@@ -56,8 +59,10 @@ export function jwtValid(value: string): boolean {
     return (
       typeof header === "object" &&
       header !== null &&
+      !Array.isArray(header) &&
       typeof payload === "object" &&
-      payload !== null
+      payload !== null &&
+      !Array.isArray(payload)
     );
   } catch {
     return false;
@@ -65,13 +70,15 @@ export function jwtValid(value: string): boolean {
 }
 
 export function pemValid(value: string): boolean {
-  return /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(value);
+  return /-----BEGIN (?:PGP PRIVATE KEY BLOCK|(?:[A-Z0-9 ]+ )?PRIVATE KEY)-----/.test(value);
 }
 
 export function ipv4Valid(value: string): boolean {
   const parts = value.split(".");
   if (parts.length !== 4) return false;
-  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+  return parts.every(
+    (part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) >= 0 && Number(part) <= 255,
+  );
 }
 
 export function ipv6Valid(value: string): boolean {
@@ -79,7 +86,8 @@ export function ipv6Valid(value: string): boolean {
 }
 
 export function macValid(value: string): boolean {
-  return /^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(value);
+  const match = /^([0-9A-Fa-f]{2})([:-])(?:[0-9A-Fa-f]{2}\2){4}[0-9A-Fa-f]{2}$/.exec(value);
+  return match !== null;
 }
 
 export function ssnValid(value: string): boolean {

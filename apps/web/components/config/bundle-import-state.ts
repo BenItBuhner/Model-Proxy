@@ -1,6 +1,6 @@
 import type { BundleDiff, ImportConflictPolicy, ImportOptions } from "@/lib/bundle-api";
 
-export type BundleSection = "providers" | "models" | "env";
+export type BundleSection = "providers" | "models" | "env" | "privacy";
 
 /** The panel always uses a complete options object. This avoids relying on
  * server-side defaults when comparing a preview with a later apply. */
@@ -10,7 +10,7 @@ export type ExplicitImportOptions = Required<Pick<ImportOptions, "conflict_polic
 
 export const DEFAULT_IMPORT_OPTIONS: ExplicitImportOptions = {
   conflict_policy: "overwrite",
-  sections: { providers: true, models: true, env: true },
+  sections: { providers: true, models: true, env: true, privacy: true },
   strict: false,
 };
 
@@ -35,7 +35,8 @@ export function importOptionsEqual(
     left.strict === right.strict &&
     left.sections.providers === right.sections.providers &&
     left.sections.models === right.sections.models &&
-    left.sections.env === right.sections.env
+    left.sections.env === right.sections.env &&
+    left.sections.privacy === right.sections.privacy
   );
 }
 
@@ -137,6 +138,9 @@ export function bundleApplyConfirmation(diff: BundleDiff, options: ExplicitImpor
     if ([...diff.env.add, ...diff.env.overwrite].includes("CLIENT_API_KEY")) {
       lines.push("CLIENT_API_KEY will change; this browser session will re-authenticate.");
     }
+  }
+  if (options.sections.privacy) {
+    lines.push("privacy: policy and custom rules will be applied");
   }
   return [`Apply this bundle (conflicts: ${options.conflict_policy})?`, "", ...lines].join("\n");
 }

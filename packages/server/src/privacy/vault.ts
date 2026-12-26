@@ -14,7 +14,7 @@ import type {
 } from "./types.ts";
 
 const TOKEN_RE = /^mpv1_([a-z]{2,6})_([0-9a-f]{16})_([0-9a-f]{4})$/i;
-const TOKEN_SCAN_RE = /\bmpv1_([a-z]{2,6})_([0-9a-f]{16})_([0-9a-f]{4})\b/gi;
+const TOKEN_SCAN_RE = /mpv1_([a-z]{2,6})_([0-9a-f]{16})_([0-9a-f]{4})/gi;
 
 const KIND_CODES: Record<string, string> = {
   "secret.credential": "cred",
@@ -169,6 +169,7 @@ export interface PrivacyVaultBackend {
   set(entry: PrivacyVaultEntry): void;
   delete(tokenId: string, sessionHash: string): void;
   evictOldest(sessionHash: string, count: number): void;
+  enforceMaxSessions(maxSessions: number, keepSessionHash: string): void;
   cleanup(now: number): void;
   size(): number;
 }
@@ -253,7 +254,12 @@ export class MemoryVaultBackend implements PrivacyVaultBackend {
   set(entry: PrivacyVaultEntry): void {
     const key = this.key(entry.sessionHash, entry.tokenId);
     const existing = this.entries.get(key);
-    if (existing !== undefined && existing !== entry) zeroizeEntry(existing);
+    if (existing !== undefined && existing !== entry) {
+      if (existing.surrogate !== undefined) {
+        this.surrogates.delete(`${entry.sessionHash}:${existing.surrogate}`);
+      }
+      zeroizeEntry(existing);
+    }
     this.entries.set(key, entry);
     if (entry.surrogate !== undefined) {
       this.surrogates.set(`${entry.sessionHash}:${entry.surrogate}`, entry);
@@ -272,6 +278,32 @@ export class MemoryVaultBackend implements PrivacyVaultBackend {
   evictOldest(sessionHash: string, count: number): void {
     const candidates = this.listSession(sessionHash).sort((a, b) => a.lastUsedAt - b.lastUsedAt);
     for (const entry of candidates.slice(0, count)) this.delete(entry.tokenId, sessionHash);
+  }
+
+  enforceMaxSessions(maxSessions: number, keepSessionHash: string): void {
+    if (maxSessions <= 0) return;
+    const sessions = new Map<string, number>();
+    for (const [key, entry] of this.entries.entries()) {
+      const session = key.slice(0, key.indexOf(":"));
+      const lastUsed = sessions.get(session) ?? 0;
+      if (entry.lastUsedAt > lastUsed) sessions.set(session, entry.lastUsedAt);
+    }
+    if (sessions.size <= maxSessions) return;
+    const ordered = [...sessions.entries()].sort((a, b) => a[1] - b[1]);
+    let count = ordered.length;
+    for (const [session] of ordered) {
+      if (count <= maxSessions) break;
+      if (session === keepSessionHash) continue;
+      for (const [key, entry] of [...this.entries.entries()]) {
+        if (!key.startsWith(`${session}:`)) continue;
+        this.entries.delete(key);
+        if (entry.surrogate !== undefined) {
+          this.surrogates.delete(`${session}:${entry.surrogate}`);
+        }
+        zeroizeEntry(entry);
+      }
+      count--;
+    }
   }
 
   cleanup(now: number): void {
@@ -303,14 +335,28 @@ interface VaultRow {
 }
 
 export class SqliteVaultBackend implements PrivacyVaultBackend {
-  private aad(sessionHash: string, tokenId: string, kind: string): string {
-    return `${sessionHash}|${tokenId}|${kind}`;
+  private aad(
+    sessionHash: string,
+    tokenId: string,
+    kind: string,
+    action: string,
+    surrogate: string | null,
+    expiresAt: number,
+  ): string {
+    return `${sessionHash}|${tokenId}|${kind}|${action}|${surrogate ?? ""}|${expiresAt}`;
   }
 
   private rowToEntry(row: VaultRow): PrivacyVaultEntry {
     const value = openCredentialWithAad(
       row.value_ciphertext,
-      this.aad(row.session_hash, row.token_id, row.kind),
+      this.aad(
+        row.session_hash,
+        row.token_id,
+        row.kind,
+        row.action,
+        row.surrogate,
+        row.expires_at,
+      ),
     );
     return {
       tokenId: row.token_id,
@@ -335,9 +381,12 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
       )
       .get({ $token_id: tokenId, $session_hash: sessionHash, $now: now }) as VaultRow | null;
     if (row === null) return undefined;
-    db.query("UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id").run({
+    db.query(
+      "UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id AND session_hash = $session_hash",
+    ).run({
       $now: now,
       $token_id: tokenId,
+      $session_hash: sessionHash,
     });
     return this.rowToEntry({ ...row, last_used_at: now });
   }
@@ -353,9 +402,12 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
       )
       .get({ $session_hash: sessionHash, $surrogate: surrogate, $now: now }) as VaultRow | null;
     if (row === null) return undefined;
-    db.query("UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id").run({
+    db.query(
+      "UPDATE privacy_vault SET last_used_at = $now WHERE token_id = $token_id AND session_hash = $session_hash",
+    ).run({
       $now: now,
       $token_id: row.token_id,
+      $session_hash: sessionHash,
     });
     return this.rowToEntry({ ...row, last_used_at: now });
   }
@@ -417,7 +469,14 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
     const db = getOperationalDb();
     const ciphertext = sealCredentialWithAad(
       entry.value.toString("utf8"),
-      this.aad(entry.sessionHash, entry.tokenId, entry.kind),
+      this.aad(
+        entry.sessionHash,
+        entry.tokenId,
+        entry.kind,
+        entry.action,
+        entry.surrogate ?? null,
+        entry.expiresAt,
+      ),
     );
     db.query(
       `INSERT INTO privacy_vault (
@@ -425,14 +484,14 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
        ) VALUES (
          $token_id, $session_hash, $kind, $action, $value_ciphertext, $surrogate, $created_at, $expires_at, $last_used_at
        ) ON CONFLICT(token_id) DO UPDATE SET
-         session_hash = excluded.session_hash,
          kind = excluded.kind,
          action = excluded.action,
          value_ciphertext = excluded.value_ciphertext,
          surrogate = excluded.surrogate,
          created_at = excluded.created_at,
          expires_at = excluded.expires_at,
-         last_used_at = excluded.last_used_at`,
+         last_used_at = excluded.last_used_at
+       WHERE privacy_vault.session_hash = excluded.session_hash`,
     ).run({
       $token_id: entry.tokenId,
       $session_hash: entry.sessionHash,
@@ -465,6 +524,26 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
     for (const row of rows) this.delete(row.token_id, sessionHash);
   }
 
+  enforceMaxSessions(maxSessions: number, keepSessionHash: string): void {
+    if (maxSessions <= 0) return;
+    const db = getOperationalDb();
+    const rows = db
+      .query(
+        `SELECT session_hash, MAX(last_used_at) AS last_used
+         FROM privacy_vault GROUP BY session_hash ORDER BY last_used ASC`,
+      )
+      .all() as Array<{ session_hash: string; last_used: number }>;
+    let count = rows.length;
+    for (const row of rows) {
+      if (count <= maxSessions) break;
+      if (row.session_hash === keepSessionHash) continue;
+      db.query("DELETE FROM privacy_vault WHERE session_hash = $session_hash").run({
+        $session_hash: row.session_hash,
+      });
+      count--;
+    }
+  }
+
   cleanup(now: number): void {
     getOperationalDb()
       .query("DELETE FROM privacy_vault WHERE expires_at <= $now")
@@ -489,6 +568,7 @@ export interface PrivacyVaultOptions {
   backend: PrivacyVaultBackend;
   ttlSeconds: number;
   maxEntriesPerSession: number;
+  maxSessions?: number;
 }
 
 export class PrivacyVault {
@@ -497,6 +577,7 @@ export class PrivacyVault {
   private readonly backend: PrivacyVaultBackend;
   private readonly ttlMs: number;
   private readonly maxEntries: number;
+  private readonly maxSessions: number;
   private readonly surrogateMap = new Map<string, PrivacyVaultEntry>();
 
   constructor(options: PrivacyVaultOptions) {
@@ -505,6 +586,8 @@ export class PrivacyVault {
     this.backend = options.backend;
     this.ttlMs = options.ttlSeconds * 1000;
     this.maxEntries = options.maxEntriesPerSession;
+    this.maxSessions = options.maxSessions ?? 1_000;
+    this.backend.enforceMaxSessions(this.maxSessions, this.sessionHash);
     for (const entry of this.backend.listSurrogates(this.sessionHash)) {
       if (entry.surrogate !== undefined) this.surrogateMap.set(entry.surrogate, entry);
     }
@@ -705,16 +788,15 @@ export class PrivacyVault {
       /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/.test(value) ||
       /^02:00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$/i.test(value) ||
       /Exampleville$/.test(value) ||
-      /^https:\/\/example\.invalid\//.test(value)
+      /^https:\/\/example\.invalid\//.test(value) ||
+      SURROGATE_NAME_POOL.includes(value)
     );
   }
 
   isKnownTokenOrSurrogate(value: string): boolean {
     if (this.surrogateMap.has(value)) return true;
     if (this.looksLikeSurrogate(value) && this.lookupSurrogate(value) !== undefined) return true;
-    const parsed = this.parseToken(value);
-    if (parsed !== undefined && this.checksumValid(parsed)) return true;
-    return false;
+    return this.lookupToken(value) !== undefined;
   }
 
   findTokensInText(text: string): Array<{ token: string; entry: PrivacyVaultEntry }> {
@@ -728,6 +810,11 @@ export class PrivacyVault {
     return out;
   }
 
+  private surrogateOccursIn(text: string, surrogate: string): boolean {
+    const escaped = surrogate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(text);
+  }
+
   findSurrogatesInText(text: string): Array<{ surrogate: string; entry: PrivacyVaultEntry }> {
     const out: Array<{ surrogate: string; entry: PrivacyVaultEntry }> = [];
     if (this.surrogateMap.size === 0 && this.backend instanceof SqliteVaultBackend) {
@@ -736,7 +823,7 @@ export class PrivacyVault {
       }
     }
     for (const surrogate of [...this.surrogateMap.keys()]) {
-      if (text.includes(surrogate)) {
+      if (this.surrogateOccursIn(text, surrogate)) {
         const entry = this.lookupSurrogate(surrogate);
         if (entry !== undefined) out.push({ surrogate, entry });
       }
@@ -745,23 +832,36 @@ export class PrivacyVault {
   }
 
   rehydrateText(text: string): { text: string; rehydrated: number } {
-    let out = text;
+    const surrogates = [...this.surrogateMap.keys()].sort((a, b) => b.length - a.length);
+    if (surrogates.length === 0) {
+      let rehydrated = 0;
+      const out = text.replace(TOKEN_SCAN_RE, (token) => {
+        const entry = this.lookupToken(token);
+        if (entry === undefined) return token;
+        rehydrated++;
+        return entry.value.toString("utf8");
+      });
+      return { text: out, rehydrated };
+    }
+    const tokenPattern = "mpv1_[a-z]{2,6}_[0-9a-f]{16}_[0-9a-f]{4}";
+    const surrogatePatterns = surrogates.map((surrogate) => {
+      const escaped = surrogate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return `(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`;
+    });
+    const combined = new RegExp([tokenPattern, ...surrogatePatterns].join("|"), "gi");
     let rehydrated = 0;
-    out = out.replace(TOKEN_SCAN_RE, (token) => {
-      const entry = this.lookupToken(token);
-      if (entry === undefined) return token;
+    const out = text.replace(combined, (match) => {
+      if (/^mpv1_/i.test(match)) {
+        const entry = this.lookupToken(match);
+        if (entry === undefined) return match;
+        rehydrated++;
+        return entry.value.toString("utf8");
+      }
+      const entry = this.lookupSurrogate(match);
+      if (entry === undefined) return match;
       rehydrated++;
       return entry.value.toString("utf8");
     });
-    const surrogates = [...this.surrogateMap.keys()].sort((a, b) => b.length - a.length);
-    for (const surrogate of surrogates) {
-      if (!out.includes(surrogate)) continue;
-      const entry = this.lookupSurrogate(surrogate);
-      if (entry === undefined) continue;
-      const parts = out.split(surrogate);
-      rehydrated += parts.length - 1;
-      out = parts.join(entry.value.toString("utf8"));
-    }
     return { text: out, rehydrated };
   }
 
@@ -778,12 +878,33 @@ export class PrivacyVault {
     if (safeLen <= 0) return 0;
     if (safeLen >= text.length) return text.length;
     let limit = safeLen;
+    if (
+      limit > 0 &&
+      limit < text.length &&
+      text.charCodeAt(limit - 1) >= 0xd800 &&
+      text.charCodeAt(limit - 1) <= 0xdbff &&
+      text.charCodeAt(limit) >= 0xdc00 &&
+      text.charCodeAt(limit) <= 0xdfff
+    ) {
+      limit--;
+    }
     const prefix = text.slice(0, limit);
-    const partialToken = /(?:^|[^A-Za-z0-9_])(mpv1_[a-z0-9_]*)$/i.exec(prefix);
+    const partialToken = /(?:^|[^A-Za-z0-9_])(mpv1(?:_[a-z0-9_]*)?|mpv|mp|m)$/i.exec(prefix);
     if (partialToken !== null) {
       const tokenPart = partialToken[1]!;
-      if (this.parseToken(tokenPart) === undefined) {
-        const start = partialToken.index + (partialToken[0].length - tokenPart.length);
+      const start = partialToken.index + (partialToken[0].length - tokenPart.length);
+      const rest = text.slice(limit);
+      const expected =
+        tokenPart.length === 1
+          ? /^p/i
+          : tokenPart.length === 2
+            ? /^v/i
+            : tokenPart.length === 3
+              ? /^1/
+              : tokenPart.length === 4
+                ? /^_/
+                : /^[a-z0-9_]/i;
+      if (this.parseToken(tokenPart) === undefined && expected.test(rest)) {
         limit = Math.min(limit, start);
       }
     }
@@ -839,6 +960,7 @@ export class PrivacyVault {
         expiresAt: entry.expiresAt,
         lastUsedAt: now,
       };
+      this.ensureCapacity();
       this.backend.set(restoredEntry);
       if (entry.surrogate !== undefined) this.surrogateMap.set(entry.surrogate, restoredEntry);
       restored++;
@@ -850,7 +972,12 @@ export class PrivacyVault {
     this.backend.cleanup(Date.now());
     const now = Date.now();
     for (const [surrogate, entry] of [...this.surrogateMap.entries()]) {
-      if (entry.expiresAt <= now) this.surrogateMap.delete(surrogate);
+      if (
+        entry.expiresAt <= now ||
+        !this.backend.has(entry.tokenId, this.sessionHash)
+      ) {
+        this.surrogateMap.delete(surrogate);
+      }
     }
   }
 

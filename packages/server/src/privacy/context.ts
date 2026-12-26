@@ -2,6 +2,7 @@ import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 import type { PrivacyAction } from "@model-proxy/contracts/schemas/privacy.ts";
 
 import { eventSink, type Emitter } from "../observability/event-sink.ts";
+import { decodeProxyCompaction, encodeProxyCompaction } from "../format/compaction.ts";
 import type { PrivacyRuleSet } from "./config.ts";
 import { recordPrivacyFindings } from "./audit.ts";
 import {
@@ -83,9 +84,12 @@ interface WalkState {
   rehydrate?: boolean;
   recordFindings?: boolean;
   inTools: boolean;
+  inToolArgs?: boolean;
   channel?: "content" | "reasoning";
   media?: "image" | "audio";
   metadata?: boolean;
+  depth?: number;
+  seen?: WeakSet<object>;
 }
 
 const STRUCTURAL_KEYS = new Set([
@@ -131,12 +135,10 @@ const STRUCTURAL_KEYS = new Set([
   "output_index",
   "content_index",
   "summary_index",
-  "logprobs",
   "encrypted_content",
   "signature",
   "strict",
   "cache_control",
-  "audio",
   "input_audio",
   "b64_json",
 ]);
@@ -182,6 +184,28 @@ const ZERO_WIDTH_CHARS = new Set([
   "\u2067",
   "\u2068",
   "\u2069",
+  "\u034F",
+  "\u061C",
+  "\u2061",
+  "\u2062",
+  "\u2063",
+  "\u2064",
+  "\uFE00",
+  "\uFE01",
+  "\uFE02",
+  "\uFE03",
+  "\uFE04",
+  "\uFE05",
+  "\uFE06",
+  "\uFE07",
+  "\uFE08",
+  "\uFE09",
+  "\uFE0A",
+  "\uFE0B",
+  "\uFE0C",
+  "\uFE0D",
+  "\uFE0E",
+  "\uFE0F",
 ]);
 
 function normalizeDetectionText(text: string): { normalized: string; map: number[] } | undefined {
@@ -312,13 +336,12 @@ export class PrivacyContext {
     const cfg = this.policy.detectors.entropy;
     if (!cfg.enabled) return [];
     const spans: PrivacySpan[] = [];
-    const re = /[A-Za-z0-9+/=_-]{20,}/g;
+    const minLength = Math.max(1, Math.min(4096, Math.floor(cfg.minLength)));
+    const re = new RegExp(`[A-Za-z0-9+/=_-]{${minLength},}`, "g");
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
       const value = match[0];
-      if (value.length < cfg.minLength) continue;
       if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) continue;
-      if (value.startsWith("mpv1_")) continue;
       if (shannonEntropy(value) < cfg.threshold) continue;
       spans.push({
         start: match.index,
@@ -332,6 +355,59 @@ export class PrivacyContext {
       });
     }
     return spans;
+  }
+
+  private baseActionForSpan(span: PrivacySpan): PrivacyAction {
+    return (
+      span.action ??
+      this.policy.actions[span.kind] ??
+      this.policy.actions[span.kind.split(".")[0]!] ??
+      "vault"
+    );
+  }
+
+  private stricterAction(a: PrivacyAction, b: PrivacyAction): PrivacyAction {
+    const rank: Record<PrivacyAction, number> = {
+      block: 5,
+      redact: 4,
+      vault: 3,
+      surrogate: 2,
+      audit: 1,
+      keep: 0,
+    };
+    return rank[a] >= rank[b] ? a : b;
+  }
+
+  private subtractRegions(
+    span: PrivacySpan,
+    regions: Array<{ start: number; end: number }>,
+  ): PrivacySpan[] {
+    let segments: Array<{ start: number; end: number }> = [{ start: span.start, end: span.end }];
+    for (const region of regions) {
+      const next: Array<{ start: number; end: number }> = [];
+      for (const segment of segments) {
+        if (region.end <= segment.start || region.start >= segment.end) {
+          next.push(segment);
+          continue;
+        }
+        if (region.start > segment.start) {
+          next.push({ start: segment.start, end: region.start });
+        }
+        if (region.end < segment.end) {
+          next.push({ start: region.end, end: segment.end });
+        }
+      }
+      segments = next;
+      if (segments.length === 0) break;
+    }
+    return segments
+      .filter((segment) => segment.end > segment.start)
+      .map((segment) => ({
+        ...span,
+        start: segment.start,
+        end: segment.end,
+        ...(span.value !== undefined ? { value: span.value.slice(segment.start - span.start, segment.end - span.start) } : {}),
+      }));
   }
 
   private mergeSpans(spans: PrivacySpan[]): PrivacySpan[] {
@@ -350,10 +426,21 @@ export class PrivacyContext {
       const spanLen = span.end - span.start;
       const lastLen = last.end - last.start;
       const mergedEnd = Math.max(last.end, span.end);
+      const mergedAction = this.stricterAction(
+        this.baseActionForSpan(last),
+        this.baseActionForSpan(span),
+      );
       if (span.priority > last.priority || (span.priority === last.priority && spanLen > lastLen)) {
-        out[out.length - 1] = { ...span, end: mergedEnd };
+        out[out.length - 1] = {
+          ...span,
+          start: last.start,
+          end: mergedEnd,
+          action: mergedAction,
+        };
       } else {
+        last.start = Math.min(last.start, span.start);
         last.end = mergedEnd;
+        last.action = mergedAction;
       }
     }
     return out;
@@ -396,10 +483,15 @@ export class PrivacyContext {
             };
           });
     const regions = this.knownRegions(text);
-    const filtered = mapped.filter((span) => {
-      if (span.value !== undefined && this.vault.isKnownTokenOrSurrogate(span.value)) return false;
-      return !overlaps(span.start, span.end, regions);
-    });
+    const filtered: PrivacySpan[] = [];
+    for (const span of mapped) {
+      if (span.value !== undefined && this.vault.isKnownTokenOrSurrogate(span.value)) continue;
+      if (!overlaps(span.start, span.end, regions)) {
+        filtered.push(span);
+        continue;
+      }
+      filtered.push(...this.subtractRegions(span, regions));
+    }
     return this.mergeSpans(filtered);
   }
 
@@ -472,7 +564,7 @@ export class PrivacyContext {
     this.findings.push(safeFinding);
     if (this.findings.length > 500) this.findings.splice(0, this.findings.length - 500);
     if (this.recordAudit) {
-      recordPrivacyFindings([safeFinding]);
+      recordPrivacyFindings([safeFinding], this.policy.audit.retentionDays);
       recordPrivacyFinding(safeFinding);
     }
     this.emitPrivacy({
@@ -519,12 +611,13 @@ export class PrivacyContext {
     kind: string,
     direction: PrivacyDirection,
     fieldPath: string,
+    recordFindings = true,
   ): void {
-    if (this.isAudit) {
+    if (recordFindings) {
       this.addFinding({
         ruleId,
         kind,
-        action: "audit",
+        action: this.isAudit ? "audit" : direction === "storage" ? "redact" : "block",
         source: "media",
         direction,
         fieldPath,
@@ -533,8 +626,8 @@ export class PrivacyContext {
         requestId: this.requestId,
         ...(this.model !== undefined ? { model: this.model } : {}),
       });
-      return;
     }
+    if (this.isAudit || direction === "storage") return;
     this.block(message, ruleId, kind, 403);
   }
 
@@ -793,26 +886,29 @@ export class PrivacyContext {
   }
 
   private sanitizeString(value: string, state: WalkState): string {
-    if (value.startsWith("data:image/")) {
-      if (this.policy.images === "block") {
+    const trimmed = value.trimStart();
+    if (state.media === "image" && /^data:image\//i.test(trimmed)) {
+      if (this.policy.images !== "allow") {
         this.blockMedia(
           "Privacy Shield blocked an image input",
           "media.image",
           "media.image",
           state.direction,
           state.path,
+          state.recordFindings !== false,
         );
       }
       return value;
     }
-    if (value.startsWith("data:audio/")) {
-      if (this.policy.audio === "block") {
+    if (state.media === "audio" && /^data:audio\//i.test(trimmed)) {
+      if (this.policy.audio !== "allow") {
         this.blockMedia(
           "Privacy Shield blocked an audio input",
           "media.audio",
           "media.audio",
           state.direction,
           state.path,
+          state.recordFindings !== false,
         );
       }
       return value;
@@ -873,6 +969,7 @@ export class PrivacyContext {
   }
 
   private shouldSkipKey(key: string, state: WalkState): boolean {
+    if (state.inToolArgs === true || state.metadata === true) return false;
     if (STRUCTURAL_KEYS.has(key)) return true;
     if (SCHEMA_KEYS.has(key)) return true;
     if (
@@ -880,59 +977,94 @@ export class PrivacyContext {
       (state.inTools ||
         state.path.includes("tool_calls") ||
         state.path.includes("function_call") ||
-        state.path.includes("tool_use"))
+        state.path.includes("tool_use") ||
+        state.path.includes("mcp_call") ||
+        state.path.includes("mcp_tool_use") ||
+        state.path.includes("server_tool_use") ||
+        state.path.includes("custom_tool_call"))
     ) {
       return true;
     }
     if (
       key === "arguments" &&
       state.skipToolArgs &&
-      (state.path.includes("tool_calls") || state.path.includes("function_call"))
+      (state.path.includes("tool_calls") ||
+        state.path.includes("function_call") ||
+        state.path.includes("mcp_call") ||
+        state.path.includes("mcp_approval_request") ||
+        state.path.includes("local_shell_call") ||
+        state.path.includes("shell_call"))
     ) {
       return true;
     }
-    if (key === "input" && state.skipToolArgs && state.path.includes("tool_use")) {
+    if (
+      key === "input" &&
+      state.skipToolArgs &&
+      (state.path.includes("tool_use") ||
+        state.path.includes("mcp_tool_use") ||
+        state.path.includes("server_tool_use") ||
+        state.path.includes("custom_tool_call"))
+    ) {
       return true;
     }
     return false;
   }
 
   private walkJson(value: unknown, state: WalkState): unknown {
+    const depth = state.depth ?? 0;
+    if (depth > 64) return value;
+    const seen = state.seen ?? new WeakSet<object>();
     if (typeof value === "string") return this.sanitizeString(value, state);
     if (Array.isArray(value)) {
+      if (seen.has(value)) return value;
+      seen.add(value);
       return value.map((item, index) =>
-        this.walkJson(item, { ...state, path: `${state.path}[${index}]` }),
+        this.walkJson(item, {
+          ...state,
+          path: `${state.path}[${index}]`,
+          depth: depth + 1,
+          seen,
+        }),
       );
     }
     if (!isPlainObject(value)) return value;
+    if (seen.has(value)) return value;
+    seen.add(value);
     const out: Record<string, unknown> = {};
     const isToolCallObject =
       state.skipToolArgs &&
       (value["type"] === "function_call" ||
         value["type"] === "custom_tool_call" ||
         value["type"] === "mcp_call" ||
-        value["type"] === "tool_use");
+        value["type"] === "mcp_approval_request" ||
+        value["type"] === "local_shell_call" ||
+        value["type"] === "shell_call" ||
+        value["type"] === "tool_use" ||
+        value["type"] === "mcp_tool_use" ||
+        value["type"] === "server_tool_use");
     const mediaType = typeof value["type"] === "string" ? value["type"] : undefined;
     const isImageObject =
       mediaType === "image" || mediaType === "input_image" || mediaType === "image_url";
     const isAudioObject = mediaType === "input_audio" || mediaType === "audio";
     const media = isImageObject ? "image" : isAudioObject ? "audio" : state.media;
-    if (isImageObject && this.policy.images === "block") {
+    if (isImageObject && this.policy.images !== "allow") {
       this.blockMedia(
         "Privacy Shield blocked an image input",
         "media.image",
         "media.image",
         state.direction,
         state.path,
+        state.recordFindings !== false,
       );
     }
-    if (isAudioObject && this.policy.audio === "block") {
+    if (isAudioObject && this.policy.audio !== "allow") {
       this.blockMedia(
         "Privacy Shield blocked an audio input",
         "media.audio",
         "media.audio",
         state.direction,
         state.path,
+        state.recordFindings !== false,
       );
     }
     for (const [key, child] of Object.entries(value)) {
@@ -949,27 +1081,49 @@ export class PrivacyContext {
         out[safeKey] = this.sanitizeTools(child, { ...state, path });
         continue;
       }
-      if (key === "input_audio" || key === "audio") {
-        if (this.policy.audio === "block") {
+      if (key === "input_audio") {
+        if (this.policy.audio !== "allow") {
           this.blockMedia(
             "Privacy Shield blocked an audio input",
             "media.audio",
             "media.audio",
             state.direction,
             path,
+            state.recordFindings !== false,
+          );
+        }
+        out[safeKey] = child;
+        continue;
+      }
+      if (
+        key === "audio" &&
+        isPlainObject(child) &&
+        (typeof child["data"] === "string" ||
+          typeof child["id"] === "string" ||
+          child["type"] === "audio")
+      ) {
+        if (this.policy.audio !== "allow") {
+          this.blockMedia(
+            "Privacy Shield blocked an audio input",
+            "media.audio",
+            "media.audio",
+            state.direction,
+            path,
+            state.recordFindings !== false,
           );
         }
         out[safeKey] = child;
         continue;
       }
       if (key === "b64_json") {
-        if (this.policy.images === "block") {
+        if (this.policy.images !== "allow") {
           this.blockMedia(
             "Privacy Shield blocked an image response",
             "media.image",
             "media.image",
             state.direction,
             path,
+            state.recordFindings !== false,
           );
         }
         out[safeKey] = child;
@@ -979,8 +1133,18 @@ export class PrivacyContext {
         media === "image" &&
         (key === "url" || key === "image_url") &&
         typeof child === "string" &&
-        child.startsWith("data:image/")
+        /^data:image\//i.test(child.trimStart())
       ) {
+        if (this.policy.images !== "allow") {
+          this.blockMedia(
+            "Privacy Shield blocked an image input",
+            "media.image",
+            "media.image",
+            state.direction,
+            path,
+            state.recordFindings !== false,
+          );
+        }
         out[safeKey] = child;
         continue;
       }
@@ -988,32 +1152,40 @@ export class PrivacyContext {
         media === "audio" &&
         (key === "url" || key === "audio" || key === "input_audio") &&
         typeof child === "string" &&
-        child.startsWith("data:audio/")
+        /^data:audio\//i.test(child.trimStart())
       ) {
-        out[safeKey] = child;
-        continue;
-      }
-      if (
-        key === "data" &&
-        typeof child === "string" &&
-        (path.includes("image") || path.includes("audio"))
-      ) {
-        if (path.includes("image") && this.policy.images === "block") {
-          this.blockMedia(
-            "Privacy Shield blocked an image input",
-            "media.image",
-            "media.image",
-            state.direction,
-            path,
-          );
-        }
-        if (path.includes("audio") && this.policy.audio === "block") {
+        if (this.policy.audio !== "allow") {
           this.blockMedia(
             "Privacy Shield blocked an audio input",
             "media.audio",
             "media.audio",
             state.direction,
             path,
+            state.recordFindings !== false,
+          );
+        }
+        out[safeKey] = child;
+        continue;
+      }
+      if (key === "data" && typeof child === "string" && (media === "image" || media === "audio")) {
+        if (media === "image" && this.policy.images !== "allow") {
+          this.blockMedia(
+            "Privacy Shield blocked an image input",
+            "media.image",
+            "media.image",
+            state.direction,
+            path,
+            state.recordFindings !== false,
+          );
+        }
+        if (media === "audio" && this.policy.audio !== "allow") {
+          this.blockMedia(
+            "Privacy Shield blocked an audio input",
+            "media.audio",
+            "media.audio",
+            state.direction,
+            path,
+            state.recordFindings !== false,
           );
         }
         out[safeKey] = child;
@@ -1028,6 +1200,8 @@ export class PrivacyContext {
             sourceOut[sourceKey] = this.walkJson(sourceValue, {
               ...state,
               path: `${path}.${sourceKey}`,
+              depth: depth + 1,
+              seen,
             });
           }
         }
@@ -1038,6 +1212,23 @@ export class PrivacyContext {
         out[safeKey] = child;
         continue;
       }
+      if (
+        key === "encrypted_content" &&
+        typeof child === "string" &&
+        child.startsWith("mpx-compaction.v1.")
+      ) {
+        const summary = decodeProxyCompaction(child);
+        if (summary !== undefined) {
+          const sanitized = this.sanitizeText(summary, {
+            direction: state.direction,
+            fieldPath: path,
+            ...(state.rehydrate !== undefined ? { rehydrate: state.rehydrate } : {}),
+            ...(state.recordFindings !== undefined ? { recordFindings: state.recordFindings } : {}),
+          }).text;
+          out[safeKey] = encodeProxyCompaction(sanitized);
+          continue;
+        }
+      }
       if (this.shouldSkipKey(key, state)) {
         out[safeKey] = child;
         continue;
@@ -1045,17 +1236,20 @@ export class PrivacyContext {
       if (key === "metadata" || key === "headers") {
         if (isPlainObject(child)) {
           const nested: Record<string, unknown> = {};
-          const childMetadata = key === "metadata" ? true : state.metadata;
+          const childMetadata = true;
           for (const [metaKey, metaValue] of Object.entries(child)) {
             const metaPath = `${path}.${metaKey}`;
-            const safeMetaKey =
-              key === "metadata"
-                ? this.sanitizeString(metaKey, { ...state, path: metaPath, rehydrate: false })
-                : metaKey;
+            const safeMetaKey = this.sanitizeString(metaKey, {
+              ...state,
+              path: metaPath,
+              rehydrate: false,
+            });
             nested[safeMetaKey] = this.walkJson(metaValue, {
               ...state,
               path: metaPath,
-              ...(childMetadata !== undefined ? { metadata: childMetadata } : {}),
+              depth: depth + 1,
+              seen,
+              metadata: childMetadata,
             });
           }
           out[safeKey] = nested;
@@ -1067,7 +1261,12 @@ export class PrivacyContext {
       if (
         key === "arguments" &&
         typeof child === "string" &&
-        (path.includes("tool_calls") || path.includes("function_call"))
+        (path.includes("tool_calls") ||
+          path.includes("function_call") ||
+          path.includes("mcp_call") ||
+          path.includes("mcp_approval_request") ||
+          path.includes("local_shell_call") ||
+          path.includes("shell_call"))
       ) {
         if (state.direction === "outbound" && state.skipToolArgs) {
           out[safeKey] = child;
@@ -1075,16 +1274,63 @@ export class PrivacyContext {
         }
         const parsed = this.tryParseJson(child);
         if (parsed !== undefined) {
-          out[safeKey] = JSON.stringify(this.walkJson(parsed, { ...state, path }));
+          out[safeKey] = JSON.stringify(
+            this.walkJson(parsed, {
+              ...state,
+              path,
+              depth: depth + 1,
+              seen,
+              inToolArgs: true,
+            }),
+          );
         } else {
-          out[safeKey] = this.sanitizeString(child, { ...state, path });
+          out[safeKey] = this.sanitizeString(child, { ...state, path, inToolArgs: true });
         }
         continue;
       }
+      if (
+        key === "input" &&
+        typeof child === "string" &&
+        (path.includes("tool_use") ||
+          path.includes("mcp_tool_use") ||
+          path.includes("server_tool_use") ||
+          path.includes("custom_tool_call"))
+      ) {
+        if (state.direction === "outbound" && state.skipToolArgs) {
+          out[safeKey] = child;
+          continue;
+        }
+        const parsed = this.tryParseJson(child);
+        if (parsed !== undefined) {
+          out[safeKey] = JSON.stringify(
+            this.walkJson(parsed, {
+              ...state,
+              path,
+              depth: depth + 1,
+              seen,
+              inToolArgs: true,
+            }),
+          );
+        } else {
+          out[safeKey] = this.sanitizeString(child, { ...state, path, inToolArgs: true });
+        }
+        continue;
+      }
+      const childChannel =
+        key === "reasoning" ||
+        key === "reasoning_content" ||
+        key === "thinking" ||
+        key === "reasoning_text" ||
+        key === "summary_text"
+          ? "reasoning"
+          : state.channel;
       out[safeKey] = this.walkJson(child, {
         ...state,
         path,
+        depth: depth + 1,
+        seen,
         ...(media !== undefined ? { media } : {}),
+        ...(childChannel !== undefined ? { channel: childChannel } : {}),
       });
     }
     return out;

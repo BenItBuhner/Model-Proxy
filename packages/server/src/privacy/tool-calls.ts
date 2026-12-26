@@ -73,18 +73,26 @@ function addToolFinding(
 
 function toolMatches(pattern: string, name: string): boolean {
   if (pattern === "*" || pattern === name) return true;
-  if (pattern.endsWith(".*")) return name.startsWith(pattern.slice(0, -1));
+  if (pattern.endsWith(".*") && !pattern.slice(0, -2).includes("*")) {
+    return name.startsWith(pattern.slice(0, -1));
+  }
   if (!pattern.includes("*")) return false;
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`).test(name);
 }
 
+function normalizePath(path: string): string {
+  return path.replace(/\[(\d+)\]/g, ".$1");
+}
+
 function pathMatches(pattern: string, path: string): boolean {
   if (pattern === "*" || pattern === "**") return true;
-  if (pattern === path) return true;
-  if (!pattern.includes(".") && path.endsWith(`.${pattern}`)) return true;
-  const patternParts = pattern.split(".");
-  const pathParts = path.length === 0 ? [] : path.split(".");
+  const normalizedPattern = normalizePath(pattern);
+  const normalizedPath = normalizePath(path);
+  if (normalizedPattern === normalizedPath) return true;
+  if (!normalizedPattern.includes(".") && normalizedPath.endsWith(`.${normalizedPattern}`)) return true;
+  const patternParts = normalizedPattern.split(".");
+  const pathParts = normalizedPath.length === 0 ? [] : normalizedPath.split(".");
   const match = (pi: number, si: number): boolean => {
     if (pi === patternParts.length) return si === pathParts.length;
     const part = patternParts[pi]!;
@@ -120,14 +128,11 @@ function resolveDeniedAction(ctx: PrivacyContext, kind: string): DeniedAction {
   if (byPrefix !== undefined) return byPrefix;
   if (configured["secret"] !== undefined && kind.startsWith("secret.")) return configured["secret"];
   if (configured["pii"] !== undefined && kind.startsWith("pii.")) return configured["pii"];
-  return kind.startsWith("secret.") ? "block" : "keep";
+  return kind.startsWith("pii.") ? "keep" : "block";
 }
 
-function findRehydrateRule(
-  ctx: PrivacyContext,
-  toolName: string,
-): PrivacyRehydrateRule | undefined {
-  return ctx.policy.toolPolicy.rehydrateRules.find((rule) => toolMatches(rule.tool, toolName));
+function findRehydrateRules(ctx: PrivacyContext, toolName: string): PrivacyRehydrateRule[] {
+  return ctx.policy.toolPolicy.rehydrateRules.filter((rule) => toolMatches(rule.tool, toolName));
 }
 
 function collectStrings(value: unknown, out: string[] = []): string[] {
@@ -136,7 +141,10 @@ function collectStrings(value: unknown, out: string[] = []): string[] {
   } else if (Array.isArray(value)) {
     for (const item of value) collectStrings(item, out);
   } else if (isPlainObject(value)) {
-    for (const child of Object.values(value)) collectStrings(child, out);
+    for (const [key, child] of Object.entries(value)) {
+      out.push(key);
+      collectStrings(child, out);
+    }
   }
   return out;
 }
@@ -179,18 +187,16 @@ function hostMatches(pattern: string, host: string): boolean {
 function destinationAllowed(rule: PrivacyRehydrateRule, argsRoot: unknown): boolean {
   if (rule.destinations === undefined || rule.destinations.length === 0) return true;
   const candidates = collectDestinationStrings(argsRoot);
-  for (const candidate of candidates) {
+  if (candidates.length === 0) return false;
+  return candidates.every((candidate) => {
     let host = candidate;
     try {
       host = new URL(candidate).hostname;
     } catch {
       // treat as hostname/path
     }
-    for (const destination of rule.destinations) {
-      if (hostMatches(destination, host)) return true;
-    }
-  }
-  return false;
+    return rule.destinations!.some((destination) => hostMatches(destination, host));
+  });
 }
 
 function findToolSchema(
@@ -236,7 +242,7 @@ function validateSchema(
   path = "$",
   depth = 0,
 ): string[] {
-  if (depth > 8) return [];
+  if (depth > 32) return [`${path}: schema validation depth limit exceeded`];
   const issues: string[] = [];
   const expectedType = schema["type"];
   if (expectedType !== undefined && !typeMatches(expectedType, value)) {
@@ -245,6 +251,11 @@ function validateSchema(
     );
     return issues;
   }
+  if (Object.prototype.hasOwnProperty.call(schema, "const")) {
+    if (JSON.stringify(schema["const"]) !== JSON.stringify(value)) {
+      issues.push(`${path}: value does not match const`);
+    }
+  }
   const enumValues = schema["enum"];
   if (
     Array.isArray(enumValues) &&
@@ -252,25 +263,62 @@ function validateSchema(
   ) {
     issues.push(`${path}: value is not in enum`);
   }
+  if (typeof value === "string" && typeof schema["pattern"] === "string") {
+    try {
+      if (!new RegExp(schema["pattern"]).test(value)) {
+        issues.push(`${path}: value does not match pattern`);
+      }
+    } catch {
+      issues.push(`${path}: schema pattern is invalid`);
+    }
+  }
+  const anyOf = schema["anyOf"];
+  if (Array.isArray(anyOf) && anyOf.length > 0) {
+    const matched = anyOf.some(
+      (candidate) =>
+        isPlainObject(candidate) && validateSchema(candidate, value, path, depth + 1).length === 0,
+    );
+    if (!matched) issues.push(`${path}: value does not match anyOf`);
+  }
+  const oneOf = schema["oneOf"];
+  if (Array.isArray(oneOf) && oneOf.length > 0) {
+    const matches = oneOf.filter(
+      (candidate) =>
+        isPlainObject(candidate) && validateSchema(candidate, value, path, depth + 1).length === 0,
+    ).length;
+    if (matches !== 1) issues.push(`${path}: value must match exactly one oneOf schema`);
+  }
+  const allOf = schema["allOf"];
+  if (Array.isArray(allOf)) {
+    for (const candidate of allOf) {
+      if (isPlainObject(candidate)) {
+        issues.push(...validateSchema(candidate, value, path, depth + 1));
+      }
+    }
+  }
   if (isPlainObject(value)) {
     const required = schema["required"];
     if (Array.isArray(required)) {
       for (const key of required) {
-        if (typeof key === "string" && !(key in value))
+        if (typeof key === "string" && !Object.prototype.hasOwnProperty.call(value, key)) {
           issues.push(`${path}.${key}: required property missing`);
+        }
       }
     }
     const properties = schema["properties"];
     if (isPlainObject(properties)) {
       for (const [key, childSchema] of Object.entries(properties)) {
-        if (key in value && isPlainObject(childSchema)) {
+        if (Object.prototype.hasOwnProperty.call(value, key) && isPlainObject(childSchema)) {
           issues.push(...validateSchema(childSchema, value[key], `${path}.${key}`, depth + 1));
         }
       }
     }
-    if (schema["additionalProperties"] === false && isPlainObject(properties)) {
+    if (schema["additionalProperties"] === false) {
+      const allowed = isPlainObject(properties) ? properties : {};
       for (const key of Object.keys(value)) {
-        if (!(key in properties)) issues.push(`${path}.${key}: additional property not allowed`);
+        if (!Object.prototype.hasOwnProperty.call(allowed, key)) {
+          issues.push(`${path}.${key}: additional property not allowed`);
+        }
       }
     }
   }
@@ -287,18 +335,41 @@ function validateSchema(
 
 function extractCommandStrings(args: unknown): string[] {
   const out: string[] = [];
+  const commandKeys = new Set([
+    "command",
+    "cmd",
+    "script",
+    "code",
+    "input",
+    "args",
+    "arguments",
+    "shell",
+    "exec",
+  ]);
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 16) return;
+    if (typeof value === "string") {
+      if (value.trim().length > 0) out.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    if (!isPlainObject(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      if (commandKeys.has(key.toLowerCase())) {
+        visit(child, depth + 1);
+      } else if (isPlainObject(child) || Array.isArray(child)) {
+        visit(child, depth + 1);
+      }
+    }
+  };
   if (typeof args === "string") {
-    out.push(args);
+    if (args.trim().length > 0) out.push(args);
     return out;
   }
-  if (isPlainObject(args)) {
-    for (const key of ["command", "cmd", "script", "code"]) {
-      const value = args[key];
-      if (typeof value === "string" && value.trim().length > 0) out.push(value);
-    }
-    const input = args["input"];
-    if (out.length === 0 && typeof input === "string" && input.trim().length > 0) out.push(input);
-  }
+  visit(args, 0);
   return out;
 }
 
@@ -337,9 +408,9 @@ function evaluateBlockRules(
   );
   const hasSecret =
     rawSecret ||
-    tokens.some(({ entry }) => entry.kind.startsWith("secret.")) ||
-    surrogates.some(({ entry }) => entry.kind.startsWith("secret."));
-  const hasAny = tokens.length > 0 || surrogates.length > 0;
+    tokens.some(({ entry }) => !entry.kind.startsWith("pii.")) ||
+    surrogates.some(({ entry }) => !entry.kind.startsWith("pii."));
+  const hasAny = rawSecret || tokens.length > 0 || surrogates.length > 0;
 
   for (const rule of ctx.policy.toolPolicy.blockRules) {
     if (!toolMatches(rule.tool, toolName)) continue;
@@ -381,6 +452,23 @@ function evaluateBlockRules(
       const commands = extractCommandStrings(args);
       const policyRules: PrivacyCommandPolicyRule[] =
         ctx.ruleSet.commandRuleSets.get(rule.command_policy) ?? [];
+      if (policyRules.length === 0 && ctx.policy.toolPolicy.failClosedOnParseError) {
+        const reason = `command policy '${rule.command_policy}' is not configured`;
+        addToolFinding(ctx, {
+          ruleId: "tool.command_policy_missing",
+          kind: "tool.command",
+          action: auditOnly ? "audit" : "block",
+          fieldPath: "command",
+        });
+        if (!auditOnly) {
+          return {
+            blocked: true,
+            reason,
+            ruleId: "tool.command_policy_missing",
+            kind: "tool.command",
+          };
+        }
+      }
       for (const command of commands) {
         const parsed = parseShellCommand(command);
         const findings = evaluateCommandPolicy(parsed, policyRules, {
@@ -411,7 +499,7 @@ function processStringValue(
   ctx: PrivacyContext,
   value: string,
   path: string,
-  rule: PrivacyRehydrateRule | undefined,
+  rules: PrivacyRehydrateRule[],
   state: RehydrateState,
 ): string {
   if (value.length === 0) return value;
@@ -435,20 +523,26 @@ function processStringValue(
     if (seen.has(token)) continue;
     seen.add(token);
     const allowed =
-      rule !== undefined &&
-      rule.arg_paths.some((pattern) => pathMatches(pattern, path)) &&
-      kindMatches(rule.secret_kinds, entry.kind) &&
-      destinationAllowed(rule, state.argsRoot);
+      rules.some(
+        (rule) =>
+          rule.arg_paths.some((pattern) => pathMatches(pattern, path)) &&
+          kindMatches(rule.secret_kinds, entry.kind) &&
+          destinationAllowed(rule, state.argsRoot),
+      ) ||
+      (rules.length === 0 && ctx.policy.toolPolicy.defaultRehydrate === "allow");
     replacements.push({ needle: token, entryKind: entry.kind, allowed });
   }
   for (const { surrogate, entry } of surrogates) {
     if (seen.has(surrogate)) continue;
     seen.add(surrogate);
     const allowed =
-      rule !== undefined &&
-      rule.arg_paths.some((pattern) => pathMatches(pattern, path)) &&
-      kindMatches(rule.secret_kinds, entry.kind) &&
-      destinationAllowed(rule, state.argsRoot);
+      rules.some(
+        (rule) =>
+          rule.arg_paths.some((pattern) => pathMatches(pattern, path)) &&
+          kindMatches(rule.secret_kinds, entry.kind) &&
+          destinationAllowed(rule, state.argsRoot),
+      ) ||
+      (rules.length === 0 && ctx.policy.toolPolicy.defaultRehydrate === "allow");
     replacements.push({ needle: surrogate, entryKind: entry.kind, allowed });
   }
 
@@ -515,23 +609,25 @@ function processArgsValue(
   ctx: PrivacyContext,
   value: unknown,
   path: string,
-  rule: PrivacyRehydrateRule | undefined,
+  rules: PrivacyRehydrateRule[],
   state: RehydrateState,
 ): unknown {
   if (state.blocked) return value;
   if (typeof value === "string") {
-    return processStringValue(ctx, value, path, rule, state);
+    return processStringValue(ctx, value, path, rules, state);
   }
   if (Array.isArray(value)) {
     return value.map((item, index) =>
-      processArgsValue(ctx, item, `${path}[${index}]`, rule, state),
+      processArgsValue(ctx, item, `${path}[${index}]`, rules, state),
     );
   }
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
       const childPath = path.length === 0 ? key : `${path}.${key}`;
-      out[key] = processArgsValue(ctx, child, childPath, rule, state);
+      const processedKey = processStringValue(ctx, key, childPath, rules, state);
+      if (state.blocked) break;
+      out[processedKey] = processArgsValue(ctx, child, childPath, rules, state);
       if (state.blocked) break;
     }
     return out;
@@ -554,7 +650,7 @@ function processSingleToolCall(
     args = { input: argsValue };
   } else if (typeof argsValue === "string") {
     try {
-      args = JSON.parse(argsValue) as unknown;
+      args = argsValue.trim().length === 0 ? {} : (JSON.parse(argsValue) as unknown);
     } catch {
       const action: PrivacyAction =
         ctx.isAudit || !ctx.policy.toolPolicy.failClosedOnParseError ? "audit" : "block";
@@ -568,7 +664,7 @@ function processSingleToolCall(
       if (action === "block") {
         const reason = `arguments for tool '${toolName}' are not valid JSON`;
         applyBlock(ctx, reason, "tool.parse_error", "tool.parse_error", toolName);
-        return { value: blockedArgs(originalWasString, reason), blocked: true };
+        return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
       }
       const sanitized = ctx.sanitizeText(argsValue, {
         direction: "tool_call",
@@ -618,9 +714,49 @@ function processSingleToolCall(
     return { value: argsValue, blocked: false };
   }
 
+  const rules = findRehydrateRules(ctx, toolName);
+  if (ctx.policy.toolPolicy.defaultAction === "block" && rules.length === 0) {
+    const reason = `tool '${toolName}' is blocked by default tool policy`;
+    applyBlock(ctx, reason, "tool.default_block", "tool.block", toolName);
+    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+  }
+
+  const blockResult = evaluateBlockRules(ctx, toolName, args);
+  if (blockResult.blocked) {
+    const reason = blockResult.reason ?? `tool '${toolName}' is blocked by policy`;
+    applyBlock(
+      ctx,
+      reason,
+      blockResult.ruleId ?? "tool.block",
+      blockResult.kind ?? "tool.block",
+      toolName,
+    );
+    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+  }
+
+  const state: RehydrateState = {
+    argsRoot: args,
+    blocked: false,
+    changed: false,
+    rehydrate: options.rehydrate !== false,
+    recordFindings: options.recordFindings !== false,
+  };
+  const processed = processArgsValue(ctx, args, "", rules, state);
+  if (state.blocked) {
+    const reason = state.blockReason ?? `tool '${toolName}' may not receive secret tokens`;
+    applyBlock(
+      ctx,
+      reason,
+      state.blockRuleId ?? "tool.rehydrate.denied",
+      state.blockKind ?? "tool.secret_token",
+      toolName,
+    );
+    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
+  }
+
   const schema = customString ? undefined : findToolSchema(requestTools, toolName);
   if (schema !== undefined && ctx.policy.toolPolicy.schemaValidation !== "off") {
-    const issues = validateSchema(schema, args);
+    const issues = validateSchema(schema, processed);
     if (issues.length > 0) {
       const action: PrivacyAction =
         ctx.policy.toolPolicy.schemaValidation === "block" ? "block" : "audit";
@@ -634,44 +770,24 @@ function processSingleToolCall(
       if (action === "block") {
         const reason = `arguments for tool '${toolName}' failed schema validation: ${issues[0]}`;
         applyBlock(ctx, reason, "tool.schema", "tool.schema", toolName);
-        return { value: blockedArgs(originalWasString, reason), blocked: true };
+        return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
       }
     }
   }
 
-  const blockResult = evaluateBlockRules(ctx, toolName, args);
-  if (blockResult.blocked) {
-    const reason = blockResult.reason ?? `tool '${toolName}' is blocked by policy`;
+  const postBlock = evaluateBlockRules(ctx, toolName, processed);
+  if (postBlock.blocked) {
+    const reason = postBlock.reason ?? `tool '${toolName}' is blocked by policy`;
     applyBlock(
       ctx,
       reason,
-      blockResult.ruleId ?? "tool.block",
-      blockResult.kind ?? "tool.block",
+      postBlock.ruleId ?? "tool.block",
+      postBlock.kind ?? "tool.block",
       toolName,
     );
-    return { value: blockedArgs(originalWasString, reason), blocked: true };
+    return { value: blockedArgs(originalWasString, ctx.sanitizeError(reason)), blocked: true };
   }
 
-  const rule = findRehydrateRule(ctx, toolName);
-  const state: RehydrateState = {
-    argsRoot: args,
-    blocked: false,
-    changed: false,
-    rehydrate: options.rehydrate !== false,
-    recordFindings: options.recordFindings !== false,
-  };
-  const processed = processArgsValue(ctx, args, "", rule, state);
-  if (state.blocked) {
-    const reason = state.blockReason ?? `tool '${toolName}' may not receive secret tokens`;
-    applyBlock(
-      ctx,
-      reason,
-      state.blockRuleId ?? "tool.rehydrate.denied",
-      state.blockKind ?? "tool.secret_token",
-      toolName,
-    );
-    return { value: blockedArgs(originalWasString, reason), blocked: true };
-  }
   if (customString) {
     const processedObj = isPlainObject(processed) ? processed : {};
     const out = processedObj["input"];
@@ -698,15 +814,29 @@ function processOpenAiChat(
       for (const toolCall of toolCalls) {
         if (!isPlainObject(toolCall)) continue;
         const fn = toolCall["function"];
-        if (!isPlainObject(fn) || typeof fn["name"] !== "string") continue;
-        const result = processSingleToolCall(
-          ctx,
-          fn["name"],
-          fn["arguments"],
-          requestTools,
-          options,
-        );
-        fn["arguments"] = result.value;
+        if (isPlainObject(fn) && typeof fn["name"] === "string") {
+          const result = processSingleToolCall(
+            ctx,
+            fn["name"],
+            fn["arguments"],
+            requestTools,
+            options,
+          );
+          fn["arguments"] = result.value;
+          continue;
+        }
+        const custom = toolCall["custom"];
+        if (isPlainObject(custom) && typeof custom["name"] === "string") {
+          const result = processSingleToolCall(
+            ctx,
+            custom["name"],
+            custom["input"],
+            requestTools,
+            options,
+            false,
+          );
+          custom["input"] = result.value;
+        }
       }
     }
     const functionCall = message["function_call"];
@@ -753,7 +883,10 @@ function processOpenAiResponses(
         false,
       );
       item["input"] = result.value;
-    } else if (type === "mcp_call" && typeof item["name"] === "string") {
+    } else if (
+      (type === "mcp_call" || type === "mcp_approval_request") &&
+      typeof item["name"] === "string"
+    ) {
       const result = processSingleToolCall(
         ctx,
         item["name"],
@@ -762,6 +895,17 @@ function processOpenAiResponses(
         options,
       );
       item["arguments"] = result.value;
+    } else if (type === "local_shell_call" || type === "shell_call") {
+      const toolName = type;
+      const result = processSingleToolCall(
+        ctx,
+        toolName,
+        item["action"] ?? item["command"] ?? {},
+        requestTools,
+        options,
+      );
+      if (item["action"] !== undefined) item["action"] = result.value;
+      else item["command"] = result.value;
     }
   }
 }
@@ -776,7 +920,12 @@ function processAnthropic(
   if (!Array.isArray(content)) return;
   for (const block of content) {
     if (!isPlainObject(block)) continue;
-    if (block["type"] === "tool_use" && typeof block["name"] === "string") {
+    if (
+      (block["type"] === "tool_use" ||
+        block["type"] === "mcp_tool_use" ||
+        block["type"] === "server_tool_use") &&
+      typeof block["name"] === "string"
+    ) {
       const result = processSingleToolCall(
         ctx,
         block["name"],

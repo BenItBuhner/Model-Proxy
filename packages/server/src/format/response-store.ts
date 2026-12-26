@@ -65,14 +65,11 @@ export class ResponseStore {
         .get({ $id: id, $now: new Date().toISOString() }) as ResponseRow | null;
       if (row !== null) {
         const loaded = rowToEntry(row);
-        if (loaded !== undefined) {
-          entry = loaded;
-          this.map.set(id, loaded);
-        }
+        if (loaded !== undefined) entry = loaded;
       }
     }
     if (entry === undefined) return undefined;
-    if (ownerId !== undefined && entry.ownerId !== ownerId) {
+    if (entry.ownerId !== ownerId) {
       return undefined;
     }
     if (Date.now() - entry.createdAt * 1000 > this.ttlMs) {
@@ -82,11 +79,22 @@ export class ResponseStore {
     // LRU touch
     this.map.delete(id);
     this.map.set(id, entry);
+    while (this.map.size > this.maxEntries) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      this.map.delete(oldest);
+    }
     return entry;
   }
 
   set(entry: StoredResponseEntry): void {
     this.evictExpired();
+    const existing = this.map.get(entry.id);
+    if (existing !== undefined && existing.ownerId !== entry.ownerId) return;
+    const existingRow = getOperationalDb()
+      .query("SELECT owner_id FROM responses WHERE id = $id")
+      .get({ $id: entry.id }) as { owner_id: string | null } | null;
+    if (existingRow !== null && (existingRow.owner_id ?? undefined) !== entry.ownerId) return;
     if (this.map.has(entry.id)) this.map.delete(entry.id);
     this.map.set(entry.id, entry);
     const expiresAt = new Date(entry.createdAt * 1000 + this.ttlMs).toISOString();

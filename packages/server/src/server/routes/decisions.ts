@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-import { RoutingError } from "@model-proxy/contracts/schemas/routing.ts";
+import { RoutingError, type ModelRoutingConfig } from "@model-proxy/contracts/schemas/routing.ts";
 import {
   ConfigNotFoundError,
   ConfigParseError,
@@ -14,6 +14,7 @@ import { emit, nowIso, runWithRequestContext } from "../../observability/request
 import { RouteExecutionError } from "../../providers/errors.ts";
 import { DECISIONS_RAW_RESPONSE, type DecisionsRawResponse } from "../../providers/base.ts";
 import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
+import { privacyBlockedResponse, privacyContextForRequest } from "../../privacy/integration.ts";
 import { FallbackRouter } from "../../routing/fallback.ts";
 import {
   buildUpstreamExtraHeaders,
@@ -105,7 +106,7 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
       400,
     );
   }
-  const requestDict = { ...(body as Record<string, unknown>) };
+  let requestDict = { ...(body as Record<string, unknown>) };
   const model = requestDict["model"];
   if (typeof model !== "string" || model.length === 0) {
     return c.json(formatOpenAIError(400, "model is required", "invalid_request_error"), 400);
@@ -122,8 +123,9 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
     }
     throw err;
   }
+  let modelConfig: ModelRoutingConfig;
   try {
-    modelConfigLoader.loadConfig(model);
+    modelConfig = modelConfigLoader.loadConfig(model);
   } catch (err) {
     if (
       err instanceof ConfigNotFoundError ||
@@ -144,6 +146,22 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
       );
     }
     throw err;
+  }
+
+  const privacy = privacyContextForRequest(c, {
+    requestId,
+    model,
+    modelConfig,
+    requestDict,
+    ...(p !== undefined ? { principalId: p.userId ?? p.id } : {}),
+  });
+  if (privacy !== undefined) {
+    await privacy.prepareRequest(requestDict);
+    const sanitizedRequest = privacy.sanitizeRequest(requestDict, "openai");
+    if (sanitizedRequest.blocked !== undefined) {
+      return privacyBlockedResponse(c, "openai", sanitizedRequest.blocked);
+    }
+    requestDict = sanitizedRequest.request;
   }
 
   const limitDecision = reserveAndRecordRequestStart(p, {
@@ -203,6 +221,40 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
     } catch {
       parsed = undefined;
     }
+    let responseBody = raw.body;
+    let storageBody: unknown = parsed;
+    if (privacy !== undefined) {
+      if (parsed !== undefined) {
+        await privacy.prepareResponse(parsed);
+        const sanitizedResponse = privacy.sanitizeResponse(parsed, "openai");
+        if (sanitizedResponse.blocked !== undefined) {
+          const blocked = sanitizedResponse.blocked;
+          recordRequestFinish({
+            requestId,
+            responseStatus: blocked.status,
+            responseTimeMs: Math.round(performance.now() - startedAt),
+            errorMessage: blocked.message,
+            errorType: "privacy_policy_violation",
+          });
+          emit({
+            type: "request.finished",
+            at: nowIso(),
+            status: blocked.status,
+            totalMs: Math.round(performance.now() - startedAt),
+          });
+          return privacyBlockedResponse(c, "openai", blocked);
+        }
+        parsed = sanitizedResponse.response;
+        responseBody = JSON.stringify(parsed);
+        storageBody = privacy.sanitizeForStorage(parsed, { recordFindings: false });
+      } else {
+        responseBody = privacy.sanitizeText(raw.body, {
+          direction: "outbound",
+          fieldPath: "response",
+        }).text;
+        storageBody = privacy.sanitizeForStorage(raw.body, { recordFindings: false });
+      }
+    }
     const usage =
       typeof parsed === "object" &&
       parsed !== null &&
@@ -213,9 +265,11 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
       requestId,
       responseStatus: raw.status,
       responseTimeMs: Math.round(performance.now() - startedAt),
-      ...(typeof parsed === "object" && parsed !== null
-        ? { responseBody: parsed as Record<string, unknown> }
-        : {}),
+      ...(typeof storageBody === "object" && storageBody !== null
+        ? { responseBody: storageBody as Record<string, unknown> }
+        : typeof storageBody === "string"
+          ? { responseBody: storageBody }
+          : {}),
       promptTokens: typeof usage["input_tokens"] === "number" ? usage["input_tokens"] : undefined,
       completionTokens:
         typeof usage["output_tokens"] === "number" ? usage["output_tokens"] : undefined,
@@ -226,15 +280,20 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
       status: raw.status,
       totalMs: Math.round(performance.now() - startedAt),
     });
-    return relay(raw.status, raw.body, raw.contentType);
+    return relay(raw.status, responseBody, raw.contentType);
   } catch (err) {
     if (err instanceof RoutingError && err.upstreamHttpError !== undefined) {
       const up = err.upstreamHttpError;
+      const message = privacy !== undefined ? privacy.sanitizeError(err.message) : err.message;
+      const body =
+        privacy !== undefined
+          ? privacy.sanitizeText(up.body, { direction: "outbound", fieldPath: "error" }).text
+          : up.body;
       recordRequestFinish({
         requestId,
         responseStatus: up.status,
         responseTimeMs: Math.round(performance.now() - startedAt),
-        errorMessage: err.message,
+        errorMessage: message,
         errorType: err.name,
       });
       emit({
@@ -243,7 +302,7 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
         status: up.status,
         totalMs: Math.round(performance.now() - startedAt),
       });
-      return relay(up.status, up.body, up.contentType ?? null);
+      return relay(up.status, body, up.contentType ?? null);
     }
     const status =
       err instanceof RoutingError
@@ -251,7 +310,8 @@ async function handleDecisions(c: Context, endpointPath: string): Promise<Respon
         : err instanceof RouteExecutionError
           ? (err.statusCode ?? 502)
           : 500;
-    const message = err instanceof Error ? err.message : String(err);
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
     log.warn("decisions request failed", { requestId, model, status, err: message });
     recordRequestFinish({
       requestId,

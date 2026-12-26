@@ -163,7 +163,10 @@ export function recordRequestStart(entry: StartEntry): void {
     streamChunkCount: undefined,
     streamBytes: undefined,
     startedAtEpochMs: Date.now(),
-    requestBody: entry.requestBody,
+    requestBody:
+      privacy !== undefined && !privacy.policy.storage.storeRaw
+        ? privacy.sanitizeForStorage(entry.requestBody, { recordFindings: false })
+        : entry.requestBody,
     persistCompletions: entry.persistCompletions,
     ...(privacy !== undefined
       ? {
@@ -205,9 +208,15 @@ export function recordRequestProgress(entry: ProgressEntry): void {
 
 export function recordRequestFinish(entry: FinishEntry): void {
   const base = inflight.get(entry.requestId);
-  if (base === undefined) return;
-  inflight.delete(entry.requestId);
   const privacy = getPrivacyContext(entry.requestId);
+  if (base === undefined) {
+    if (privacy !== undefined) {
+      privacy.finish();
+      unregisterPrivacyContext(entry.requestId);
+    }
+    return;
+  }
+  inflight.delete(entry.requestId);
   const completedAt = new Date().toISOString();
   const resolvedProvider = entry.resolvedProvider ?? base.resolvedProvider;
   const resolvedModel = entry.resolvedModel ?? base.resolvedModel;
@@ -279,7 +288,10 @@ export function recordRequestFinish(entry: FinishEntry): void {
     hedgeCancelledCount: base?.hedgeCancelledCount,
     hedgeFailedCount: base?.hedgeFailedCount,
     retryCount: entry.retryCount ?? base?.retryCount ?? 0,
-    errorMessage: entry.errorMessage,
+    errorMessage:
+      entry.errorMessage !== undefined && privacy !== undefined
+        ? privacy.sanitizeError(entry.errorMessage)
+        : entry.errorMessage,
     errorType: entry.errorType,
     promptTokens: usageForAnalytics.promptTokens,
     promptTokensEstimated: usageForAnalytics.promptTokensEstimated,
@@ -338,10 +350,20 @@ export function recordRequestAbort(entry: {
 export function recentRequestLogs(limit = 100, offset = 0): RequestLogRecord[] {
   pruneStaleInflight();
   const now = Date.now();
-  const active = Array.from(inflight.values()).map((record) => ({
-    ...record,
-    elapsedMs: Math.max(0, now - record.startedAtEpochMs),
-  }));
+  const active = Array.from(inflight.values()).map((record) => {
+    const privacy = getPrivacyContext(record.requestId);
+    return {
+      ...record,
+      ...(privacy !== undefined && !privacy.policy.storage.storeRaw
+        ? {
+            requestBody: privacy.sanitizeForStorage(record.requestBody, {
+              recordFindings: false,
+            }),
+          }
+        : {}),
+      elapsedMs: Math.max(0, now - record.startedAtEpochMs),
+    };
+  });
   return [...active, ...requestLogRingBuffer.recent()]
     .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     .slice(offset, offset + limit);
@@ -424,6 +446,11 @@ function persistCompletion(
     msSinceLastMatch: number | undefined;
   },
 ): void {
+  const privacy = getPrivacyContext(record.requestId);
+  const redact =
+    privacy !== undefined &&
+    privacy.policy.storage.redactCompletions &&
+    !privacy.policy.storage.storeRaw;
   const envelope: CompletionEnvelope = {
     version: 1,
     requestId: record.requestId,
@@ -433,7 +460,9 @@ function persistCompletion(
       completedAt: record.completedAt,
       endpoint: record.endpoint,
       method: record.method,
-      body: base.requestBody,
+      body: redact
+        ? privacy.sanitizeForStorage(base.requestBody, { recordFindings: false })
+        : base.requestBody,
     },
     route: {
       requestedModel: record.requestedModel,
@@ -445,7 +474,9 @@ function persistCompletion(
     },
     response: {
       status: record.responseStatus,
-      body: entry.responseBody,
+      body: redact
+        ? privacy.sanitizeForStorage(entry.responseBody, { recordFindings: false })
+        : entry.responseBody,
       errorMessage: record.errorMessage,
       errorType: record.errorType,
       elapsedMs: record.elapsedMs,

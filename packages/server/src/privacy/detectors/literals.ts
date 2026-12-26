@@ -24,7 +24,8 @@ function buildAutomaton(patterns: LiteralPattern[]): TrieNode[] {
   const nodes: TrieNode[] = [createNode()];
   for (const pattern of patterns) {
     let state = 0;
-    for (const ch of pattern.value) {
+    for (let i = 0; i < pattern.value.length; i++) {
+      const ch = pattern.value[i]!;
       let next = nodes[state]!.next.get(ch);
       if (next === undefined) {
         next = nodes.length;
@@ -40,8 +41,9 @@ function buildAutomaton(patterns: LiteralPattern[]): TrieNode[] {
     nodes[child]!.fail = 0;
     queue.push(child);
   }
-  while (queue.length > 0) {
-    const state = queue.shift()!;
+  let queueIndex = 0;
+  while (queueIndex < queue.length) {
+    const state = queue[queueIndex++]!;
     for (const [ch, child] of nodes[state]!.next) {
       let fail = nodes[state]!.fail;
       while (fail !== 0 && !nodes[fail]!.next.has(ch)) {
@@ -65,7 +67,8 @@ function scanAutomaton(
   const spans: PrivacySpan[] = [];
   let state = 0;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+    const raw = text[i]!;
+    const ch = caseInsensitive ? (raw.toLowerCase()[0] ?? raw) : raw;
     while (state !== 0 && !nodes[state]!.next.has(ch)) {
       state = nodes[state]!.fail;
     }
@@ -141,7 +144,7 @@ export class LiteralMatcher {
       spans.push(...scanAutomaton(this.sensitive, text, text, false));
     }
     if (this.insensitive.length > 1) {
-      spans.push(...scanAutomaton(this.insensitive, text.toLowerCase(), text, true));
+      spans.push(...scanAutomaton(this.insensitive, text, text, true));
     }
     return spans;
   }

@@ -280,6 +280,7 @@ export function createAnthropicRoutes(): Hono {
                     ? createPrivacyStreamProcessor(privacy, "anthropic", requestTools, {
                         rehydrate: false,
                         recordFindings: false,
+                        direction: "storage",
                       })
                     : undefined;
                 const generator = enforceConfig.enabled

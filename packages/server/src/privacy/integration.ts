@@ -22,10 +22,13 @@ import {
   createVaultBackend,
   deriveConversationSeed,
   derivePrivacySession,
+  MemoryVaultBackend,
   PrivacyVault,
 } from "./vault.ts";
 
-const VAULT_BLOB_AAD = "privacy-vault-blob-v1";
+function vaultBlobAad(principalId: string | undefined): string {
+  return `privacy-vault-blob-v2|${principalId ?? "anonymous"}`;
+}
 
 export interface VaultBlobPayload {
   version: 1;
@@ -42,13 +45,16 @@ export function sealVaultBlob(ctx: PrivacyContext): string | undefined {
     sessionSeed: ctx.sessionSeed ?? ctx.requestId,
     snapshot,
   };
-  return sealCredentialWithAad(JSON.stringify(payload), VAULT_BLOB_AAD);
+  return sealCredentialWithAad(JSON.stringify(payload), vaultBlobAad(ctx.principalId));
 }
 
-export function openVaultBlob(blob: string | undefined): VaultBlobPayload | undefined {
+export function openVaultBlob(
+  blob: string | undefined,
+  principalId?: string,
+): VaultBlobPayload | undefined {
   if (blob === undefined || blob.length === 0) return undefined;
   try {
-    const raw = openCredentialWithAad(blob, VAULT_BLOB_AAD);
+    const raw = openCredentialWithAad(blob, vaultBlobAad(principalId));
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "object" || parsed === null) return undefined;
     const obj = parsed as Record<string, unknown>;
@@ -57,6 +63,20 @@ export function openVaultBlob(blob: string | undefined): VaultBlobPayload | unde
     if (typeof snapshot !== "object" || snapshot === null) return undefined;
     const snap = snapshot as Record<string, unknown>;
     if (snap["version"] !== 1 || !Array.isArray(snap["entries"])) return undefined;
+    for (const entry of snap["entries"]) {
+      if (typeof entry !== "object" || entry === null) return undefined;
+      const e = entry as Record<string, unknown>;
+      if (
+        typeof e["tokenId"] !== "string" ||
+        typeof e["kind"] !== "string" ||
+        typeof e["action"] !== "string" ||
+        typeof e["value"] !== "string" ||
+        typeof e["createdAt"] !== "number" ||
+        typeof e["expiresAt"] !== "number"
+      ) {
+        return undefined;
+      }
+    }
     return {
       version: 1,
       sessionSeed: obj["sessionSeed"],
@@ -68,7 +88,15 @@ export function openVaultBlob(blob: string | undefined): VaultBlobPayload | unde
 }
 
 export function privacyHeaderMode(c: Context): string | undefined {
-  return c.req.header("x-privacy-mode") ?? c.req.header("x-model-proxy-privacy-mode");
+  const raw = c.req.header("x-privacy-mode") ?? c.req.header("x-model-proxy-privacy-mode");
+  if (raw === undefined) return undefined;
+  const values = raw
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => value.length > 0);
+  if (values.length === 0) return undefined;
+  const rank: Record<string, number> = { off: 0, audit: 1, enforce: 2 };
+  return values.sort((a, b) => (rank[b] ?? -1) - (rank[a] ?? -1))[0];
 }
 
 export function privacySessionSeedFromRequest(c: Context): string | undefined {
@@ -86,15 +114,35 @@ export function privacySessionSeedFromRequest(c: Context): string | undefined {
   return undefined;
 }
 
+let sharedMemoryVaultBackend: MemoryVaultBackend | undefined;
+
+function vaultBackendForPolicy(backend: "memory" | "shared-sqlite"): MemoryVaultBackend | ReturnType<typeof createVaultBackend> {
+  if (backend === "shared-sqlite") return createVaultBackend("shared-sqlite");
+  if (sharedMemoryVaultBackend === undefined) sharedMemoryVaultBackend = new MemoryVaultBackend();
+  return sharedMemoryVaultBackend;
+}
+
+const classifierBackends = new Map<string, TransformersClassifierBackend>();
+
+function classifierBackendForModel(model: string): TransformersClassifierBackend {
+  let backend = classifierBackends.get(model);
+  if (backend === undefined) {
+    backend = new TransformersClassifierBackend(model);
+    classifierBackends.set(model, backend);
+  }
+  return backend;
+}
+
 export interface CreatePrivacyContextOptions {
   requestId: string;
   model: string;
-  modelConfig: ModelRoutingConfig;
+  modelConfig?: ModelRoutingConfig;
   requestDict: Record<string, unknown>;
   headerMode?: string;
   principalId?: string;
   previousVaultBlob?: string;
   sessionSeed?: string;
+  register?: boolean;
 }
 
 export function createPrivacyContext(
@@ -102,31 +150,32 @@ export function createPrivacyContext(
 ): PrivacyContext | undefined {
   const snapshot = privacyConfigLoader.getSnapshot();
   const policy = privacyConfigLoader.resolveForModel(
-    options.modelConfig.privacy,
+    options.modelConfig?.privacy,
     options.headerMode,
   );
   if (policy.mode === "off") return undefined;
 
-  const previous = openVaultBlob(options.previousVaultBlob);
+  const previous = openVaultBlob(options.previousVaultBlob, options.principalId);
   const sessionSeed =
-    options.sessionSeed ??
     previous?.sessionSeed ??
+    options.sessionSeed ??
     deriveConversationSeed(options.model, options.requestDict) ??
     options.requestId;
   const session = derivePrivacySession(options.principalId, sessionSeed, options.requestId);
-  const backend = createVaultBackend(policy.vault.backend);
+  const backend = vaultBackendForPolicy(policy.vault.backend);
   const vault = new PrivacyVault({
     sessionKey: session.sessionKey,
     sessionHash: session.sessionHash,
     backend,
     ttlSeconds: policy.vault.ttlSeconds,
     maxEntriesPerSession: policy.vault.maxEntriesPerSession,
+    maxSessions: policy.vault.maxSessions,
   });
   vault.cleanup();
   if (previous !== undefined) vault.restore(previous.snapshot);
 
   const classifierBackend = policy.detectors.classifier.enabled
-    ? new TransformersClassifierBackend(policy.detectors.classifier.model)
+    ? classifierBackendForModel(policy.detectors.classifier.model)
     : new NoopClassifierBackend();
   const classifier = new ClassifierService(
     classifierBackend,
@@ -143,7 +192,7 @@ export function createPrivacyContext(
     ...(options.principalId !== undefined ? { principalId: options.principalId } : {}),
     sessionSeed,
   });
-  registerPrivacyContext(ctx);
+  if (options.register !== false) registerPrivacyContext(ctx);
   return ctx;
 }
 
@@ -178,13 +227,18 @@ export function createPrivacyStreamProcessor(
   ctx: PrivacyContext,
   protocol: PrivacyProtocol,
   requestTools?: unknown[],
-  options: { rehydrate?: boolean; recordFindings?: boolean } = {},
+  options: {
+    rehydrate?: boolean;
+    recordFindings?: boolean;
+    direction?: "outbound" | "storage";
+  } = {},
 ): PrivacyStreamProcessor {
   return new PrivacyStreamProcessor(ctx, {
     protocol,
     ...(requestTools !== undefined ? { requestTools } : {}),
     ...(options.rehydrate !== undefined ? { rehydrate: options.rehydrate } : {}),
     ...(options.recordFindings !== undefined ? { recordFindings: options.recordFindings } : {}),
+    ...(options.direction !== undefined ? { direction: options.direction } : {}),
   });
 }
 
@@ -193,7 +247,7 @@ export function privacyContextForRequest(
   options: {
     requestId: string;
     model: string;
-    modelConfig: ModelRoutingConfig;
+    modelConfig?: ModelRoutingConfig;
     requestDict: Record<string, unknown>;
     principalId?: string;
     previousVaultBlob?: string;

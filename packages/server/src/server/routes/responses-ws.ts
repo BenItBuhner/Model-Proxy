@@ -42,7 +42,10 @@ import {
   requestToolsFromRequest,
   sealVaultBlob,
 } from "../../privacy/integration.ts";
-import { unregisterPrivacyContext } from "../../privacy/request-registry.ts";
+import {
+  getPrivacyContext,
+  unregisterPrivacyContext,
+} from "../../privacy/request-registry.ts";
 
 export type WsData = { request: Request; principal?: Principal };
 
@@ -61,6 +64,7 @@ interface WsConnectionState {
   timeout: ReturnType<typeof setTimeout> | undefined;
   principal: Principal | undefined;
   closeInflight: (() => void) | undefined;
+  activeRequestId: string | undefined;
 }
 
 const connections = new WeakMap<ServerWebSocket<WsData>, WsConnectionState>();
@@ -76,6 +80,7 @@ function getState(ws: ServerWebSocket<WsData>): WsConnectionState {
       timeout: undefined,
       principal: undefined,
       closeInflight: undefined,
+      activeRequestId: undefined,
     };
     connections.set(ws, state);
   }
@@ -182,7 +187,12 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
     handleWsResponseCreateNative(ws, state, msg)
       .catch((err) => {
         try {
-          const message = err instanceof Error ? err.message : String(err);
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const privacy =
+            state.activeRequestId !== undefined
+              ? getPrivacyContext(state.activeRequestId)
+              : undefined;
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           ws.send(JSON.stringify({ type: "error", error: { message } }));
         } catch {
           // socket already closed
@@ -190,6 +200,7 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
       })
       .finally(() => {
         state.inflight = false;
+        state.activeRequestId = undefined;
       });
     return;
   }
@@ -240,6 +251,7 @@ async function handleWsResponseCreateNative(
   msg: Record<string, unknown>,
 ): Promise<void> {
   const requestId = `ws_${randomUUID()}`;
+  state.activeRequestId = requestId;
   const parsed = OpenAIResponsesRequest.safeParse(msg);
   if (!parsed.success) {
     ws.send(
@@ -329,7 +341,8 @@ async function handleWsResponseCreateNative(
     wsHeader("x-privacy-session") ??
     wsHeader("x-opencode-session") ??
     wsHeader("x-session-id") ??
-    wsHeader("x-conversation-id");
+    wsHeader("x-conversation-id") ??
+    wsHeader("x-claude-code-session-id");
   const privacy = createPrivacyContext({
     requestId,
     model,
@@ -459,6 +472,7 @@ async function handleWsResponseCreateNative(
           ? createPrivacyStreamProcessor(privacy, "responses", requestTools, {
               rehydrate: false,
               recordFindings: false,
+              direction: "storage",
             })
           : undefined;
       const captureCompleted = (chunk: string): void => {

@@ -8,6 +8,7 @@ import { ModelRoutingConfigSchema } from "@model-proxy/contracts/schemas/routing
 import { getPackageConfigDir, setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { modelConfigLoader } from "../src/config/model-loader.ts";
 import { providerConfigLoader } from "../src/config/provider-loader.ts";
+import { privacyConfigLoader } from "../src/privacy/config.ts";
 import { handleProxyFetch, proxyWebSocket, type ServeWsData } from "../src/cli/serve.ts";
 import { createApp } from "../src/server/app.ts";
 import {
@@ -601,6 +602,34 @@ describe("live interactions and bidi websockets", () => {
     expect(JSON.parse(await ready)).toEqual({ setupComplete: {} });
     expect(socketHits.map((hit) => hit.key)).toEqual(["gemini-key-1", "gemini-key-2"]);
     ws.close();
+  });
+
+  test("privacy audio block denies live interactions and websockets", async () => {
+    const privacyDir = join(root, "privacy");
+    mkdirSync(privacyDir, { recursive: true });
+    const policyPath = join(privacyDir, "policy.json");
+    writeFileSync(policyPath, JSON.stringify({ mode: "enforce", audio: "block" }));
+    privacyConfigLoader.reload();
+    try {
+      const res = await fetch(`${base}/v1beta/interactions`, {
+        method: "POST",
+        headers: { ...auth(), "content-type": "application/json" },
+        body: JSON.stringify({ model: "gemini-live-1" }),
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("Privacy Shield blocked live media input");
+
+      const ws = await openSocket("/v1beta/interactions/live", {
+        Authorization: "Bearer mp-admin-key",
+      });
+      const message = waitMessage(ws);
+      ws.send(JSON.stringify({ event_type: "interaction.create", model: "gemini-live-1" }));
+      expect(JSON.parse(await message).error.status).toBe("PERMISSION_DENIED");
+      ws.close();
+    } finally {
+      writeFileSync(policyPath, JSON.stringify({ mode: "off" }));
+      privacyConfigLoader.reload();
+    }
   });
 
   test("leaves /health and /v1/responses websocket dispatch alone", async () => {

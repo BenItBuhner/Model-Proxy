@@ -16,6 +16,20 @@ import {
 import { providerConfigLoader } from "./provider-loader.ts";
 import { getConfigSearchPaths, getWritableConfigDir } from "./paths.ts";
 
+function assertSafeConfigName(name: string): void {
+  if (
+    name.length === 0 ||
+    name === "." ||
+    name === ".." ||
+    name.includes("/") ||
+    name.includes("\\") ||
+    name.includes("\0") ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+  ) {
+    throw new Error(`Invalid provider config name '${name}'`);
+  }
+}
+
 function providersRoot(): string {
   const root = getWritableConfigDir();
   const dir = join(root, "providers");
@@ -87,6 +101,7 @@ export function readProviderConfig(name: string): ProviderConfig {
 }
 
 export function getRawProviderConfig(name: string): Record<string, unknown> {
+  assertSafeConfigName(name);
   const path = findExistingProviderPath(name);
   if (path === undefined) {
     throw new Error(`Provider config '${name}' not found`);
@@ -99,6 +114,7 @@ export function writeProviderConfig(
   raw: unknown,
   options: { overwrite?: boolean } = {},
 ): ProviderConfig {
+  assertSafeConfigName(name);
   const parsed = ProviderConfigSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`Invalid provider config: ${parsed.error.message}`);
@@ -122,6 +138,7 @@ export function patchProviderConfig(name: string, patch: Record<string, unknown>
 }
 
 export function deleteProviderConfig(name: string): boolean {
+  assertSafeConfigName(name);
   const path = findExistingProviderPath(name);
   if (path === undefined) return false;
   unlinkSync(path);

@@ -25,6 +25,19 @@ export function createApp(): Hono {
   const app = new Hono();
 
   app.use("*", requestContextMiddleware());
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.status >= 400) {
+      const requestId = c.get("requestId");
+      if (requestId !== undefined) {
+        const privacy = getPrivacyContext(requestId);
+        if (privacy !== undefined) {
+          privacy.finish();
+          unregisterPrivacyContext(requestId);
+        }
+      }
+    }
+  });
   app.use("*", corsMiddleware());
   app.use("*", async (c, next) => {
     if (!isDraining() || c.req.path.startsWith("/health")) {
@@ -80,7 +93,10 @@ export function createApp(): Hono {
     const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
     log.error("unhandled error", {
       requestId,
-      err,
+      err:
+        privacy !== undefined
+          ? privacy.sanitizeError(err.stack ?? err.message ?? String(err))
+          : err,
       path: c.req.path,
       method: c.req.method,
     });

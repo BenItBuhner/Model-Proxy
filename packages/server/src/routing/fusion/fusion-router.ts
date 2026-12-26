@@ -15,6 +15,7 @@ import type {
   FusionResult,
   FusionStep,
   GoalpostEvent,
+  SubTask,
   SubagentResult,
 } from "./types.ts";
 import { FallbackRouter } from "../fallback.ts";
@@ -647,14 +648,15 @@ export class FusionRouter {
     // subagent should get another chance on the next equivalent turn instead
     // of being replayed from cache as degraded reasoning.
     if (cacheKey !== undefined && this.shouldCacheSubagentResults(subagentResults)) {
+      const cache = this.fusionCachePayload(ctx, subagentResults, subTasks, fusionResult.content ?? undefined);
       this.reasoningCache.set(
         cacheKey,
-        subagentResults,
-        subTasks,
+        cache.subagentResults,
+        cache.subTasks,
         score,
-        fusionResult.content ?? undefined,
+        cache.fusedContent,
         requestCacheKey,
-        { conversationId: ctx.conversationId, messages: ctx.messages },
+        { conversationId: ctx.conversationId, messages: cache.messages },
       );
       fusionResult.cacheKey = cacheKey;
     }
@@ -986,16 +988,17 @@ export class FusionRouter {
       cacheKey !== undefined &&
       this.shouldCacheSubagentResults(subagentResults)
     ) {
+      const cache = this.fusionCachePayload(ctx, subagentResults, subTasks, undefined);
       this.reasoningCache.set(
         cacheKey,
-        subagentResults,
-        subTasks,
+        cache.subagentResults,
+        cache.subTasks,
         score,
-        undefined,
+        cache.fusedContent,
         requestCacheKey,
         {
           conversationId: ctx.conversationId,
-          messages: ctx.messages,
+          messages: cache.messages,
         },
       );
     }
@@ -1598,6 +1601,47 @@ export class FusionRouter {
       type: event.type,
       subagentId: event.subagentId,
     });
+  }
+
+  private fusionCachePayload(
+    ctx: FusionRequestContext,
+    subagentResults: SubagentResult[],
+    subTasks: SubTask[],
+    fusedContent: string | undefined,
+  ): {
+    subagentResults: SubagentResult[];
+    subTasks: SubTask[];
+    fusedContent: string | undefined;
+    messages: unknown[];
+  } {
+    if (
+      ctx.privacy === undefined ||
+      ctx.privacy.policy?.storage.redactFusionCache === false
+    ) {
+      return {
+        subagentResults,
+        subTasks,
+        fusedContent,
+        messages: ctx.messages,
+      };
+    }
+    const sanitize = (value: unknown): unknown =>
+      ctx.privacy!.sanitizeForStorage !== undefined
+        ? ctx.privacy!.sanitizeForStorage(value, { recordFindings: false })
+        : ctx.privacy!.sanitizeJson(value, {
+            direction: "storage",
+            fieldPath: "fusion.cache",
+            recordFindings: false,
+          });
+    return {
+      subagentResults: sanitize(subagentResults) as SubagentResult[],
+      subTasks: sanitize(subTasks) as SubTask[],
+      fusedContent:
+        fusedContent !== undefined
+          ? (sanitize(fusedContent) as string)
+          : undefined,
+      messages: sanitize(ctx.messages) as unknown[],
+    };
   }
 
   private sanitizeSubagentResults(

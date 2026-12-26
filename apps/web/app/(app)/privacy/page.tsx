@@ -68,6 +68,7 @@ function PrivacyBody(): React.ReactElement {
   const [policy, setPolicy] = useState<Record<string, unknown>>({});
   const [mode, setMode] = useState<"off" | "audit" | "enforce">("off");
   const [profile, setProfile] = useState<"fast" | "balanced" | "strict">("balanced");
+  const [policyDirty, setPolicyDirty] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -94,8 +95,10 @@ function PrivacyBody(): React.ReactElement {
       ]);
       setStatus(nextStatus);
       setPolicy(nextPolicy.policy);
-      setMode(nextStatus.mode);
-      setProfile(nextStatus.profile);
+      if (!policyDirty) {
+        setMode(nextStatus.mode);
+        setProfile(nextStatus.profile);
+      }
       if (!toolPolicyDirty) {
         const toolPolicy = (nextPolicy.policy as Record<string, unknown>)["tool_policy"];
         setToolPolicyText(JSON.stringify(toolPolicy ?? {}, null, 2));
@@ -112,7 +115,7 @@ function PrivacyBody(): React.ReactElement {
     } catch (err) {
       setError((err as Error).message);
     }
-  }, [toolPolicyDirty, selectedModel, modelPrivacyDirty]);
+  }, [toolPolicyDirty, selectedModel, modelPrivacyDirty, policyDirty]);
 
   useEffect(() => {
     void reload();
@@ -127,6 +130,7 @@ function PrivacyBody(): React.ReactElement {
     try {
       const next = { ...policy, mode, profile };
       await updatePrivacyPolicy(next);
+      setPolicyDirty(false);
       setNotice("Privacy policy saved.");
       await reload();
     } catch (err) {
@@ -183,7 +187,7 @@ function PrivacyBody(): React.ReactElement {
     setNotice(undefined);
     try {
       const values = ruleValues
-        .split(/\r?\n|,/)
+        .split(/\r?\n/)
         .map((value) => value.trim())
         .filter((value) => value.length > 0);
       if (ruleId.trim().length === 0 || values.length === 0) {
@@ -242,7 +246,10 @@ function PrivacyBody(): React.ReactElement {
     setError(undefined);
     setNotice(undefined);
     try {
-      const result = await testPrivacy({ text: testText, mode });
+      const result = await testPrivacy({
+        text: testText,
+        ...(mode !== "off" ? { mode } : {}),
+      });
       setTestResult(result);
     } catch (err) {
       setError((err as Error).message);
@@ -332,7 +339,10 @@ function PrivacyBody(): React.ReactElement {
                 id="privacy-mode"
                 className="mt-1 w-full border border-bone-700 bg-ink-900 px-3 py-2 font-mono text-[12px]"
                 value={mode}
-                onChange={(event) => setMode(event.target.value as "off" | "audit" | "enforce")}
+                onChange={(event) => {
+                  setMode(event.target.value as "off" | "audit" | "enforce");
+                  setPolicyDirty(true);
+                }}
               >
                 <option value="off">off</option>
                 <option value="audit">audit</option>
@@ -345,9 +355,10 @@ function PrivacyBody(): React.ReactElement {
                 id="privacy-profile"
                 className="mt-1 w-full border border-bone-700 bg-ink-900 px-3 py-2 font-mono text-[12px]"
                 value={profile}
-                onChange={(event) =>
-                  setProfile(event.target.value as "fast" | "balanced" | "strict")
-                }
+                onChange={(event) => {
+                  setProfile(event.target.value as "fast" | "balanced" | "strict");
+                  setPolicyDirty(true);
+                }}
               >
                 <option value="fast">fast</option>
                 <option value="balanced">balanced</option>

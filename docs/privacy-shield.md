@@ -31,7 +31,7 @@ Profiles:
 
 - `fast` — deterministic only, smaller holdback, classifier off.
 - `balanced` — deterministic core, optional classifier, 96-char holdback.
-- `strict` — larger holdback, full-response buffering flag, blocks image/audio inputs, schema validation blocks invalid tool calls.
+- `strict` — larger holdback, full-response buffering flag, blocks image/audio inputs, schema validation blocks invalid tool calls. `strict` does not enable or require the optional classifier; enable `detectors.classifier` explicitly if you want it.
 
 Per-model overrides use the optional `privacy` block in a model routing config. Request headers can tighten the mode (`x-privacy-mode: audit|enforce`) but cannot loosen it unless `allow_client_disable: true`.
 
@@ -48,11 +48,22 @@ Per-model overrides use the optional `privacy` block in a model routing config. 
 | Kind                                                                        | Action      |
 | --------------------------------------------------------------------------- | ----------- |
 | `secret.credential`, `secret.api_key`, cloud keys, JWTs, connection strings | `vault`     |
-| `secret.private_key`, `secret.crypto_seed`                                  | `redact`    |
+| `secret.private_key`                                                        | `redact`    |
+| `secret.crypto_seed` (reserved; emitted by custom/classifier rules)         | `redact`    |
 | `pii.email`, `pii.phone`, `pii.person`, `pii.address`, `net.ip`, `net.mac`  | `surrogate` |
 | `pii.government_id`, `fin.account`, `fin.card`, `fin.iban`, `net.url`       | `vault`     |
 
 Tokens look like `mpv1_cred_<16 hex>_<4 hex checksum>`; surrogates use reserved ranges (`user_...@example.invalid`, `+1 555 01xx`, TEST-NET IPs, `02:00:00:xx:xx:xx`). Private keys and seeds are redacted and never rehydrated.
+
+## Detection packs
+
+The deterministic regex matcher ships with four built-in packs: `default-secrets`, `default-pii`, `default-crypto`, and `default-network`. These are the pack names to use in `detectors.regex.packs`. The design document's `gitleaks@8.30.1` pack is not bundled; selecting an unknown pack name silently contributes no rules, so keep the default pack list unless you add your own rules.
+
+The deterministic detectors cover the common secret/PII shapes listed above. Classifier-only labels (for example `pii.date`, `pii.username`, `net.hostname`, or `secret.crypto_seed`) are only emitted when the optional classifier or a custom rule produces them.
+
+## Routes covered
+
+Privacy Shield runs on OpenAI Chat, Anthropic Messages, Responses HTTP and WebSocket, Fusion, Decisions (`/v1/decisions` and `/v1/systemone`), and audio transcription (`/v1/audio/transcriptions`). Audio transcription blocks when `audio: "block"` is enforced and otherwise sanitizes text metadata and textual/JSON responses. Gemini Live HTTP and WebSocket interactions are blocked when `audio: "block"` or `images: "block"` is enforced; live media frames themselves are not scanned.
 
 ## Custom rules
 
@@ -119,7 +130,7 @@ Install `@huggingface/transformers` and the model pack locally to use it. In v1 
 ## Verification
 
 ```bash
-bun run --cwd packages/server test tests/privacy-core.test.ts tests/privacy-wire-leak.test.ts tests/privacy-edge-cases.test.ts
+bun run --cwd packages/server test tests/privacy-core.test.ts tests/privacy-wire-leak.test.ts tests/privacy-edge-cases.test.ts tests/privacy-swarm-regressions.test.ts
 bun run --cwd packages/server bench:privacy
 bun run --cwd packages/contracts typecheck
 bun run --cwd packages/server typecheck
@@ -130,11 +141,14 @@ The wire-leak harness asserts zero canaries in upstream request bodies, request 
 
 ## Limitations (v1)
 
-- Detection is layered but not perfect; unknown secrets and context-dependent PII can be missed.
+- Detection is layered but not perfect; unknown secrets and context-dependent PII can be missed. `secret.crypto_seed` has no deterministic detector, and classifier-only kinds require the optional classifier or a custom rule.
 - The shell parser is a conservative in-repo tokenizer/parser, not tree-sitter-bash WASM yet; parse errors fail closed.
-- Streaming classifier windows and strict full-response buffering for classifier streams are not implemented.
-- The `stateless` vault backend is not implemented; use `memory` for local/dev and `shared-sqlite` for shared/blue-green deployments.
-- Images/audio are blocked in strict mode; OCR/STT inspection is not implemented.
+- Streaming classifier windows are not implemented; streaming text uses the deterministic core. `streaming.holdback_ms` and `streaming.tool_call_buffer` are accepted policy fields but are currently reserved (tool calls are always buffered for the firewall).
+- Blocked tool calls are returned in-band by default with an error payload in `arguments` and `finish_reason: "tool_calls"`; use `tool_policy.block_response: "http_403"` for a hard HTTP block. Clients must treat the error payload as a block and not execute the call.
+- The `stateless` vault backend is not implemented. `memory` is shared across requests within one process; use `shared-sqlite` for shared/blue-green deployments. `vault.max_sessions` evicts the least-recently-used sessions.
+- Sealed Responses vault blobs use principal-bound AAD (`privacy-vault-blob-v2`); blobs sealed by older builds are not migrated and will be treated as absent.
+- Images/audio are blocked in strict mode; OCR/STT inspection is not implemented. Audio transcription blocks when `audio: "block"` is enforced; live media frames are not scanned.
 - Tool execution is client-side; the proxy can block/rewrite tool calls but cannot sandbox the client.
-- Fusion cache is disabled while Privacy Shield is active.
+- Fusion cache is disabled while Privacy Shield is active in the OpenAI route; cache writes from other callers are storage-sanitized when `storage.redact_fusion_cache` is enabled.
+- `audit.log_preview` and `storage.redact_response_store` are accepted policy fields but currently reserved; findings remain metadata-only and response storage is always sanitized when storage direction is enabled.
 - Privacy metrics are process-local and reset on restart; there is no external metrics exporter yet.

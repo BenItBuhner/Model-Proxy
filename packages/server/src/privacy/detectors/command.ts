@@ -83,6 +83,13 @@ function findMatchingParen(input: string, openIndex: number): number {
       i++;
       continue;
     }
+    if (ch === "#") {
+      const prev = i === 0 ? " " : input[i - 1]!;
+      if (/\s/.test(prev) || prev === "(" || prev === ";") {
+        while (i < input.length && input[i] !== "\n") i++;
+        continue;
+      }
+    }
     if (ch === "(") depth++;
     else if (ch === ")") {
       depth--;
@@ -99,6 +106,7 @@ function tokenizeShell(input: string): TokenizeResult {
   let word = "";
   let hasWord = false;
   let quote: "'" | '"' | undefined;
+  let ansiC = false;
 
   const flushWord = (): void => {
     if (!hasWord) return;
@@ -111,8 +119,31 @@ function tokenizeShell(input: string): TokenizeResult {
     const ch = input[i]!;
 
     if (quote === "'") {
-      if (ch === "'") quote = undefined;
-      else {
+      if (ansiC && ch === "\\") {
+        const next = input[i + 1];
+        if (next !== undefined) {
+          if (next === "x" && /^[0-9a-fA-F]{2}$/.test(input.slice(i + 2, i + 4))) {
+            word += String.fromCharCode(Number.parseInt(input.slice(i + 2, i + 4), 16));
+            hasWord = true;
+            i += 3;
+            continue;
+          }
+          if (next === "n") { word += "\n"; hasWord = true; i++; continue; }
+          if (next === "r") { word += "\r"; hasWord = true; i++; continue; }
+          if (next === "t") { word += "\t"; hasWord = true; i++; continue; }
+          if (next === "\\") { word += "\\"; hasWord = true; i++; continue; }
+          if (next === "'") { word += "'"; hasWord = true; i++; continue; }
+          if (next === '"') { word += '"'; hasWord = true; i++; continue; }
+          word += next;
+          hasWord = true;
+          i++;
+          continue;
+        }
+      }
+      if (ch === "'") {
+        quote = undefined;
+        ansiC = false;
+      } else {
         word += ch;
         hasWord = true;
       }
@@ -126,6 +157,10 @@ function tokenizeShell(input: string): TokenizeResult {
       }
       if (ch === "\\") {
         const next = input[i + 1];
+        if (next === "\n") {
+          i++;
+          continue;
+        }
         if (next !== undefined) {
           word += next;
           hasWord = true;
@@ -162,6 +197,7 @@ function tokenizeShell(input: string): TokenizeResult {
 
     if (ch === "$" && (input[i + 1] === "'" || input[i + 1] === '"')) {
       quote = input[i + 1] as "'" | '"';
+      ansiC = input[i + 1] === "'";
       hasWord = true;
       i++;
       continue;
@@ -181,6 +217,10 @@ function tokenizeShell(input: string): TokenizeResult {
 
     if (ch === "\\") {
       const next = input[i + 1];
+      if (next === "\n") {
+        i++;
+        continue;
+      }
       if (next !== undefined) {
         word += next;
         hasWord = true;
@@ -284,6 +324,45 @@ function isEnvAssignment(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(value);
 }
 
+const SHELL_KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "for",
+  "in",
+  "do",
+  "done",
+  "while",
+  "until",
+  "case",
+  "esac",
+  "select",
+  "function",
+  "{",
+  "}",
+  "!",
+]);
+
+const KNOWN_ENV = new Set(["HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "IFS"]);
+
+function expandShellWord(word: string, vars: Record<string, string>): string {
+  return word.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+    (match, braced: string | undefined, bare: string | undefined) => {
+      const name = braced ?? bare ?? "";
+      if (Object.prototype.hasOwnProperty.call(vars, name)) return vars[name]!;
+      if (KNOWN_ENV.has(name)) return match;
+      return "";
+    },
+  );
+}
+
+function normalizeGlobWord(word: string): string {
+  return word.replace(/\[([^\]]+)\]/g, (_match, chars: string) => chars[0] ?? "");
+}
+
 function parseTokens(
   tokens: Token[],
   raw: string,
@@ -300,12 +379,30 @@ function parseTokens(
   let env: Record<string, string> = {};
   let redirects: string[] = [];
   let pendingRedirect = false;
+  let pendingHereString = false;
+  const shellVars: Record<string, string> = {};
 
   const finishCommand = (): void => {
+    if (argv.length === 0 && redirects.length > 0) {
+      commands.push({
+        argv: ["redirect"],
+        env,
+        redirects,
+        pipelineIndex,
+        raw: "redirect " + redirects.join(" "),
+      });
+      currentPipeline.push("redirect");
+      env = {};
+      redirects = [];
+      pendingRedirect = false;
+      pendingHereString = false;
+      return;
+    }
     if (argv.length === 0) {
       env = {};
       redirects = [];
       pendingRedirect = false;
+      pendingHereString = false;
       return;
     }
     const command: ParsedSimpleCommand = {
@@ -321,6 +418,7 @@ function parseTokens(
     env = {};
     redirects = [];
     pendingRedirect = false;
+    pendingHereString = false;
   };
 
   const finishPipeline = (): void => {
@@ -337,20 +435,35 @@ function parseTokens(
     if (token.type === "word") {
       if (pendingRedirect) {
         redirects.push(token.value);
+        if (pendingHereString) {
+          substitutions.push(token.value);
+          pendingHereString = false;
+        }
         pendingRedirect = false;
+        continue;
+      }
+      if (argv.length === 0 && SHELL_KEYWORDS.has(token.value)) {
         continue;
       }
       if (argv.length === 0 && isEnvAssignment(token.value)) {
         const eq = token.value.indexOf("=");
-        env[token.value.slice(0, eq)] = token.value.slice(eq + 1);
+        const name = token.value.slice(0, eq);
+        const value = expandShellWord(token.value.slice(eq + 1), shellVars);
+        env[name] = value;
+        shellVars[name] = value;
         continue;
       }
-      argv.push(token.value);
+      const expanded = expandShellWord(token.value, shellVars);
+      if (argv.length === 0) {
+        argv.push(normalizeGlobWord(expanded));
+      } else {
+        argv.push(expanded);
+      }
       continue;
     }
 
     const op = token.value;
-    if (op === "|") {
+    if (op === "|" || op === "|&") {
       finishCommand();
       continue;
     }
@@ -377,33 +490,75 @@ function parseTokens(
         argv.pop();
       }
       pendingRedirect = true;
+      pendingHereString = op === "<<<";
       continue;
     }
     finishPipeline();
   }
   finishPipeline();
 
-  // Expand wrappers and substitutions into additional commands.
   const expanded: ParsedSimpleCommand[] = [];
   const expandedPipelines: string[][] = pipelines.map((pipeline) => [...pipeline]);
+  const pending: ParsedSimpleCommand[] = [...commands];
   let nestedError: string | undefined;
+  let iterations = 0;
+
+  const appendPipelineName = (command: ParsedSimpleCommand): void => {
+    const pipeline = expandedPipelines[command.pipelineIndex];
+    if (pipeline === undefined) return;
+    const name = basename(command.argv[0] ?? "");
+    if (name.length > 0 && pipeline[pipeline.length - 1] !== name) pipeline.push(name);
+  };
+
+  const addExpanded = (command: ParsedSimpleCommand, appendPipeline: boolean): void => {
+    expanded.push(command);
+    if (appendPipeline) appendPipelineName(command);
+  };
+
   const addNested = (nestedRaw: string, parentPipeline: number): void => {
     const nested = parseShellCommandInternal(nestedRaw, depth + 1);
     if (!nested.ok) {
-      complex.push(`nested parse failed: ${nested.reason}`);
+      complex.push("nested parse failed: " + nested.reason);
       nestedError = nested.reason;
       return;
     }
     for (const command of nested.commands) {
-      expanded.push({ ...command, pipelineIndex: parentPipeline });
+      pending.push({ ...command, pipelineIndex: parentPipeline });
     }
     for (const pipeline of nested.pipelines) {
       expandedPipelines.push(pipeline);
     }
   };
 
-  for (const command of commands) {
-    expanded.push(command);
+  const skipOptions = (
+    args: string[],
+    optionsWithValue: Set<string>,
+  ): number => {
+    let index = 0;
+    while (index < args.length) {
+      const arg = args[index]!;
+      if (arg === "--") {
+        index++;
+        break;
+      }
+      if (!arg.startsWith("-")) break;
+      if (optionsWithValue.has(arg)) {
+        index += 2;
+        continue;
+      }
+      index++;
+    }
+    return index;
+  };
+
+  for (const substitution of substitutions) {
+    addNested(substitution, pipelineIndex);
+  }
+
+  while (pending.length > 0 && iterations < 400) {
+    iterations++;
+    const command = pending.shift()!;
+    addExpanded(command, false);
     const argv0 = basename(command.argv[0] ?? "");
     const args = command.argv.slice(1);
 
@@ -424,18 +579,29 @@ function parseTokens(
     if (argv0 === "eval" && args.length > 0) {
       addNested(args.join(" "), command.pipelineIndex);
     }
+    if (argv0 === "su") {
+      const cIndex = args.findIndex((arg) => arg === "-c" || arg === "--command");
+      if (cIndex >= 0 && args[cIndex + 1] !== undefined) {
+        addNested(args[cIndex + 1]!, command.pipelineIndex);
+      }
+    }
     if (argv0 === "env") {
-      let index = 0;
-      while (index < args.length && (args[index]!.startsWith("-") || isEnvAssignment(args[index]!)))
-        index++;
-      if (index < args.length) {
-        expanded.push({
-          argv: args.slice(index),
+      const index = skipOptions(
+        args,
+        new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"]),
+      );
+      let start = index;
+      while (start < args.length && isEnvAssignment(args[start]!)) start++;
+      if (start < args.length) {
+        const generated: ParsedSimpleCommand = {
+          argv: args.slice(start),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
-          raw: args.slice(index).join(" "),
-        });
+          raw: args.slice(start).join(" "),
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
     if (
@@ -448,119 +614,157 @@ function parseTokens(
       }
       if (argv0 === "busybox" || argv0 === "toybox") index = 0;
       if (index < args.length) {
-        expanded.push({
+        const generated: ParsedSimpleCommand = {
           argv: args.slice(index),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
           raw: args.slice(index).join(" "),
-        });
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
     if (argv0 === "nice" || argv0 === "ionice" || argv0 === "stdbuf") {
-      let index = 0;
-      while (index < args.length && args[index]!.startsWith("-")) {
-        if (
-          ["-n", "-c", "-p", "-i", "-o", "-e"].includes(args[index]!) &&
-          args[index + 1] !== undefined
-        )
-          index += 2;
-        else index++;
-      }
+      const index = skipOptions(args, new Set(["-n", "-c", "-p", "-i", "-o", "-e"]));
       if (index < args.length) {
-        expanded.push({
+        const generated: ParsedSimpleCommand = {
           argv: args.slice(index),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
           raw: args.slice(index).join(" "),
-        });
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
     if (argv0 === "timeout") {
-      let index = 0;
-      while (index < args.length && args[index]!.startsWith("-")) {
-        if (
-          ["-s", "-k", "--signal", "--kill-after"].includes(args[index]!) &&
-          args[index + 1] !== undefined
-        )
-          index += 2;
-        else index++;
-      }
-      index++;
-      if (index < args.length) {
-        expanded.push({
-          argv: args.slice(index),
+      const index = skipOptions(
+        args,
+        new Set(["-s", "-k", "--signal", "--kill-after"]),
+      );
+      const commandIndex = index + 1;
+      if (commandIndex < args.length) {
+        const generated: ParsedSimpleCommand = {
+          argv: args.slice(commandIndex),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
-          raw: args.slice(index).join(" "),
-        });
+          raw: args.slice(commandIndex).join(" "),
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
     if (argv0 === "sudo" || argv0 === "doas") {
-      let index = 0;
-      while (index < args.length && args[index]!.startsWith("-")) {
-        if (args[index] === "-u" || args[index] === "-g") index += 2;
-        else index++;
-      }
+      const index = skipOptions(
+        args,
+        new Set([
+          "-u",
+          "-g",
+          "-p",
+          "-C",
+          "-h",
+          "-U",
+          "-r",
+          "-t",
+          "-T",
+          "--user",
+          "--group",
+          "--prompt",
+          "--chdir",
+          "--host",
+          "--other-user",
+          "--role",
+          "--type",
+          "--command-timeout",
+        ]),
+      );
       if (index < args.length) {
-        expanded.push({
+        const generated: ParsedSimpleCommand = {
           argv: args.slice(index),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
           raw: args.slice(index).join(" "),
-        });
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
     if (argv0 === "xargs") {
-      let index = 0;
-      while (index < args.length && args[index]!.startsWith("-")) {
-        if (
-          args[index] === "-I" ||
-          args[index] === "-n" ||
-          args[index] === "-P" ||
-          args[index] === "-d"
-        )
-          index += 2;
-        else index++;
-      }
+      const index = skipOptions(
+        args,
+        new Set([
+          "-I",
+          "-n",
+          "-P",
+          "-d",
+          "-L",
+          "-s",
+          "-E",
+          "-a",
+          "--max-args",
+          "--max-procs",
+          "--delimiter",
+          "--max-lines",
+          "--max-chars",
+          "--eof",
+          "--arg-file",
+          "--replace",
+        ]),
+      );
       if (index < args.length) {
-        expanded.push({
+        const generated: ParsedSimpleCommand = {
           argv: args.slice(index),
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
           raw: args.slice(index).join(" "),
-        });
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
       }
     }
-    const execIndex = args.indexOf("-exec");
-    if (argv0 === "find" && execIndex >= 0) {
-      const nestedArgs: string[] = [];
-      for (let i = execIndex + 1; i < args.length; i++) {
-        if (args[i] === ";" || args[i] === "+") break;
-        nestedArgs.push(args[i]!);
-      }
-      if (nestedArgs.length > 0) {
-        expanded.push({
-          argv: nestedArgs,
+    if (argv0 === "-exec" || argv0 === "-execdir") {
+      if (args.length > 0) {
+        const generated: ParsedSimpleCommand = {
+          argv: args,
           env: command.env,
           redirects: command.redirects,
           pipelineIndex: command.pipelineIndex,
-          raw: nestedArgs.join(" "),
-        });
+          raw: args.join(" "),
+        };
+        addExpanded(generated, true);
+        pending.push(generated);
+      }
+    }
+    if (argv0 === "find") {
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] !== "-exec" && args[i] !== "-execdir") continue;
+        const nestedArgs: string[] = [];
+        for (let j = i + 1; j < args.length; j++) {
+          if (args[j] === ";" || args[j] === "+") break;
+          nestedArgs.push(args[j]!);
+        }
+        if (nestedArgs.length > 0) {
+          const generated: ParsedSimpleCommand = {
+            argv: nestedArgs,
+            env: command.env,
+            redirects: command.redirects,
+            pipelineIndex: command.pipelineIndex,
+            raw: nestedArgs.join(" "),
+          };
+          addExpanded(generated, true);
+          pending.push(generated);
+        }
       }
     }
   }
 
-  for (const substitution of substitutions) {
-    addNested(substitution, pipelineIndex);
-  }
-
   if (nestedError !== undefined) {
-    return { ok: false, raw, reason: `nested command parse failed: ${nestedError}` };
+    return { ok: false, raw, reason: "nested command parse failed: " + nestedError };
   }
 
   return {
@@ -585,7 +789,9 @@ export function parseShellCommand(input: string): ParsedShell {
 }
 
 function hasFlag(args: string[], flag: string): boolean {
-  if (flag.startsWith("--")) return args.includes(flag);
+  if (flag.startsWith("--")) {
+    return args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  }
   if (flag.startsWith("-") && flag.length === 2) {
     const letter = flag[1]!;
     return args.some(
@@ -663,7 +869,9 @@ function pathMatches(arg: string, pattern: string): boolean {
     return (
       normalizedArg === pattern ||
       normalizedArg.endsWith(`/${pattern}`) ||
-      normalizedArg.includes(`${pattern}/`)
+      normalizedArg.includes(`${pattern}/`) ||
+      normalizedArg.startsWith(`${pattern}.`) ||
+      normalizedArg.includes(`/${pattern}.`)
     );
   }
   return normalizedArg === pattern || normalizedArg.startsWith(`${pattern}/`);
@@ -707,7 +915,7 @@ function ruleMatches(
     !rule.raw_contains.some((needle) => parsed.raw.includes(needle))
   )
     return false;
-  if (rule.no_args === true && args.length > 0) return false;
+  if (rule.no_args === true && args.some((arg) => arg !== "--")) return false;
   if (rule.remote_target === true && !args.some(isRemoteTarget)) return false;
   if (rule.pipeline_any !== undefined) {
     const passthrough = new Set(["sudo", "env", "xargs", "tee", "cat", "busybox", "toybox"]);
@@ -733,7 +941,7 @@ export const DEFAULT_COMMAND_POLICY_RULES: PrivacyCommandPolicyRule[] = [
     id: "shell.rm-recursive-root",
     argv0: ["rm"],
     flags_any: ["-r", "-R", "--recursive"],
-    paths_any: ["/", "/*", "~", "$HOME", "/etc", "/usr", "/var", "/home", "/root", "."],
+    paths_any: ["/", "/*", "~", "$HOME", "/etc", "/usr", "/var", "/home", "/root", ".", ".."],
     reason: "recursive deletion of a root/home/system path",
   },
   {
@@ -744,7 +952,7 @@ export const DEFAULT_COMMAND_POLICY_RULES: PrivacyCommandPolicyRule[] = [
   {
     id: "shell.dd-device",
     argv0: ["dd"],
-    paths_any: ["of=/dev/"],
+    paths_any: ["of=/dev/", "/dev/"],
     reason: "raw write to a device",
   },
   {
@@ -840,6 +1048,12 @@ export const DEFAULT_COMMAND_POLICY_RULES: PrivacyCommandPolicyRule[] = [
     reason: "dumping environment variables",
   },
   {
+    id: "shell.env-assignment-dump",
+    argv0: ["env"],
+    args_any: ["="],
+    reason: "dumping environment variables",
+  },
+  {
     id: "shell.security-keychain",
     argv0: ["security"],
     args_any: ["find-generic-password", "find-internet-password", "dump-keychain"],
@@ -906,6 +1120,43 @@ export const DEFAULT_COMMAND_POLICY_RULES: PrivacyCommandPolicyRule[] = [
       "--form=@",
     ],
     reason: "uploading file contents over the network",
+  },
+  {
+    id: "shell.curl-form-file",
+    argv0: ["curl"],
+    args_any: ["=@"],
+    reason: "uploading file contents over the network",
+  },
+  {
+    id: "shell.find-delete",
+    argv0: ["find"],
+    args_any: ["-delete"],
+    reason: "recursive deletion through find",
+  },
+  {
+    id: "shell.source-process-substitution",
+    argv0: ["source", "."],
+    raw_contains: ["<(", ">("],
+    reason: "sourcing a process substitution",
+  },
+  {
+    id: "shell.redirect-credential-file",
+    argv0: ["redirect"],
+    paths_any: [
+      ".env",
+      "id_rsa",
+      "id_ed25519",
+      "id_dsa",
+      "id_ecdsa",
+      ".aws/credentials",
+      ".ssh/",
+      ".npmrc",
+      ".netrc",
+      ".git-credentials",
+      "credentials.json",
+      "secrets.json",
+    ],
+    reason: "reading a credential-bearing file through a redirect",
   },
   {
     id: "shell.crontab",

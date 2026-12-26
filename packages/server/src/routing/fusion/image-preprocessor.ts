@@ -70,7 +70,21 @@ export class ImagePreprocessor {
     // Describe each message's images in sequence (or parallel for multiple images)
     const allDescriptions: string[] = [];
     for (const entry of imageMessages) {
-      const descriptions = await this.describeImages(ctx, entry.images, entry.assistantContext);
+      const rawDescriptions = await this.describeImages(
+        ctx,
+        entry.images,
+        entry.assistantContext,
+      );
+      const descriptions =
+        ctx.privacy !== undefined
+          ? rawDescriptions.map(
+              (description) =>
+                ctx.privacy!.sanitizeText(description, {
+                  direction: "inbound",
+                  fieldPath: "fusion.image.description",
+                }).text,
+            )
+          : rawDescriptions;
       this.replaceImagesWithDescriptions(entry.msg, entry.images, descriptions);
       allDescriptions.push(...descriptions);
     }
@@ -266,11 +280,19 @@ Be thorough and specific — these descriptions will be used by other AI models 
 
       return description;
     } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const message =
+        ctx.privacy !== undefined
+          ? ctx.privacy.sanitizeText(rawMessage, {
+              direction: "inbound",
+              fieldPath: "fusion.image.error",
+            }).text
+          : rawMessage;
       log.error("image description failed", {
         model: ImagePreprocessor.IMAGE_DESCRIPTION_MODEL,
-        error: String(err),
+        error: message,
       });
-      return `[Image description unavailable — vision model call failed: ${err instanceof Error ? err.message : String(err)}]`;
+      return `[Image description unavailable — vision model call failed: ${message}]`;
     }
   }
 

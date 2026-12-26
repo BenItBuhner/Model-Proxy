@@ -15,6 +15,11 @@ export type RequestedReasoningEffort = "low" | "medium" | "high" | "auto";
  * and the target wire protocol for the response.
  */
 export interface FusionPrivacySanitizer {
+  policy?: {
+    storage: {
+      redactFusionCache: boolean;
+    };
+  };
   sanitizeText(
     text: string,
     options: {
@@ -31,6 +36,7 @@ export interface FusionPrivacySanitizer {
       recordFindings?: boolean;
     },
   ): unknown;
+  sanitizeForStorage?(value: unknown, options?: { recordFindings?: boolean }): unknown;
 }
 
 export interface FusionRequestContext {

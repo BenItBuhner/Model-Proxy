@@ -4,6 +4,7 @@ import type { ServerWebSocket } from "bun";
 
 import { createLogger } from "../../observability/logger.ts";
 import { ConfigNotFoundError, modelConfigLoader } from "../../config/model-loader.ts";
+import { privacyConfigLoader } from "../../privacy/config.ts";
 import { boundInteractionId, principalFromLiveRequest } from "../../live/gemini-live-auth.ts";
 import {
   classifyQuotaEvent,
@@ -134,6 +135,18 @@ function assertModelAccess(model: LiveModelId, principal: Principal): string | u
     throw err;
   }
   return undefined;
+}
+
+function liveMediaBlocked(model: LiveModelId): boolean {
+  try {
+    const modelConfig = modelConfigLoader.loadConfig(model);
+    const policy = privacyConfigLoader.resolveForModel(modelConfig.privacy);
+    return (
+      policy.mode === "enforce" && (policy.audio === "block" || policy.images === "block")
+    );
+  } catch {
+    return false;
+  }
 }
 
 function eventRecord(text: string): Record<string, unknown> | undefined {
@@ -325,6 +338,10 @@ async function begin(state: RelayState, text: string): Promise<void> {
       failClient(state, 403, denied, "PERMISSION_DENIED");
       return;
     }
+    if (liveMediaBlocked(model)) {
+      failClient(state, 403, "Privacy Shield blocked live media input", "PERMISSION_DENIED");
+      return;
+    }
     state.model = model;
     state.allowRotate = true;
     state.initialText = text;
@@ -347,6 +364,10 @@ async function begin(state: RelayState, text: string): Promise<void> {
     const denied = assertModelAccess(model, state.principal);
     if (denied !== undefined) {
       failClient(state, 403, denied, "PERMISSION_DENIED");
+      return;
+    }
+    if (liveMediaBlocked(model)) {
+      failClient(state, 403, "Privacy Shield blocked live media input", "PERMISSION_DENIED");
       return;
     }
     state.model = model;
@@ -379,6 +400,10 @@ async function begin(state: RelayState, text: string): Promise<void> {
     }
     if (!sessionOwnedBy(session, state.principal)) {
       failClient(state, 403, "Interaction belongs to another account", "PERMISSION_DENIED");
+      return;
+    }
+    if (liveMediaBlocked(session.model)) {
+      failClient(state, 403, "Privacy Shield blocked live media input", "PERMISSION_DENIED");
       return;
     }
     state.model = session.model;

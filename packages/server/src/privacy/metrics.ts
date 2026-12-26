@@ -78,11 +78,15 @@ function roundMs(value: number): number {
 }
 
 function increment(map: Record<string, number>, key: string): void {
-  map[key] = (map[key] ?? 0) + 1;
+  const current = Object.prototype.hasOwnProperty.call(map, key) ? map[key]! : 0;
+  map[key] = current + 1;
 }
 
 function incrementCapped(map: Record<string, number>, key: string): void {
-  if (map[key] === undefined && Object.keys(map).length >= MAX_LABEL_KEYS) {
+  if (
+    !Object.prototype.hasOwnProperty.call(map, key) &&
+    Object.keys(map).length >= MAX_LABEL_KEYS
+  ) {
     increment(map, "other");
     return;
   }

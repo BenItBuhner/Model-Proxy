@@ -20,7 +20,11 @@ import {
   type PrivacyRegexRule,
   type PrivacyRule,
 } from "@model-proxy/contracts/schemas/privacy.ts";
-import { openCredential, sealCredential } from "../accounts/secret-box.ts";
+import {
+  openCredential,
+  openCredentialWithAad,
+  sealCredentialWithAad,
+} from "../accounts/secret-box.ts";
 import { getConfigSearchPaths, getWritableConfigDir } from "../config/paths.ts";
 import { createLogger } from "../observability/logger.ts";
 import { DEFAULT_REGEX_RULES } from "./rules/default-rules.ts";
@@ -69,13 +73,36 @@ function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8")) as unknown;
 }
 
+const LITERAL_AAD = "privacy-literal-v1";
+const sealedLiteralRules = new WeakSet<PrivacyLiteralRule>();
+
+function openLiteralValue(value: string): string {
+  try {
+    return openCredentialWithAad(value, LITERAL_AAD);
+  } catch {
+    return openCredential(value) ?? value;
+  }
+}
+
+function isSealedLiteralValue(value: string): boolean {
+  if (!value.startsWith("enc:v1:")) return false;
+  try {
+    openLiteralValue(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function decryptLiteralValues(rule: PrivacyLiteralRule, errors: string[]): PrivacyLiteralRule {
   const values: string[] = [];
+  let sealed = false;
   for (const value of rule.values) {
     if (value.startsWith("enc:v1:")) {
       try {
-        const opened = openCredential(value);
-        if (opened !== undefined && opened.length > 0) values.push(opened);
+        const opened = openLiteralValue(value);
+        if (opened.length > 0) values.push(opened);
+        sealed = true;
       } catch (err) {
         errors.push(
           `literal rule '${rule.id}': failed to decrypt a sealed value (${err instanceof Error ? err.message : String(err)})`,
@@ -85,7 +112,9 @@ function decryptLiteralValues(rule: PrivacyLiteralRule, errors: string[]): Priva
       values.push(value);
     }
   }
-  return { ...rule, values };
+  const decrypted = { ...rule, values };
+  if (sealed) sealedLiteralRules.add(decrypted);
+  return decrypted;
 }
 
 function loadRuleFiles(errors: string[]): PrivacyRule[] {
@@ -164,11 +193,15 @@ function loadSnapshot(): PrivacySnapshot {
     try {
       const parsed = PrivacyConfigSchema.safeParse(readJson(policyPath));
       if (parsed.success) globalConfig = parsed.data;
-      else errors.push(`invalid privacy policy ${policyPath}: ${parsed.error.message}`);
+      else {
+        errors.push(`invalid privacy policy ${policyPath}: ${parsed.error.message}`);
+        globalConfig = { mode: "enforce" };
+      }
     } catch (err) {
       errors.push(
         `failed to read privacy policy ${policyPath}: ${err instanceof Error ? err.message : String(err)}`,
       );
+      globalConfig = { mode: "enforce" };
     }
   }
   const rules = loadRuleFiles(errors);
@@ -260,7 +293,10 @@ export function writePrivacyPolicyFile(config: PrivacyConfig): PrivacyConfig {
   const dir = privacyConfigDir();
   const path = join(dir, "policy.json");
   const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, JSON.stringify(parsed.data, null, 2) + "\n", "utf8");
+  writeFileSync(tmp, JSON.stringify(parsed.data, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
   renameSync(tmp, path);
   privacyConfigLoader.reload();
   return parsed.data;
@@ -270,9 +306,28 @@ export function sealLiteralRule(rule: PrivacyLiteralRule): PrivacyLiteralRule {
   return {
     ...rule,
     values: rule.values.map((value) =>
-      value.startsWith("enc:v1:") ? value : (sealCredential(value) ?? value),
+      isSealedLiteralValue(value) ? value : sealCredentialWithAad(value, LITERAL_AAD),
     ),
   };
+}
+
+function validateRuleForWrite(rule: PrivacyRule): void {
+  if (rule.type === "literal") {
+    for (const value of rule.values) {
+      if (value.length < 4) {
+        throw new Error(
+          `Invalid privacy rule '${rule.id}': literal values must be at least 4 characters`,
+        );
+      }
+    }
+    return;
+  }
+  if (rule.type === "regex") {
+    const matcher = new RegexMatcher([rule]);
+    if (matcher.errors.length > 0) {
+      throw new Error(`Invalid privacy rule '${rule.id}': ${matcher.errors.join("; ")}`);
+    }
+  }
 }
 
 export function writeCustomRulesFile(rules: PrivacyRule[]): PrivacyRule[] {
@@ -280,6 +335,7 @@ export function writeCustomRulesFile(rules: PrivacyRule[]): PrivacyRule[] {
   for (const rule of rules) {
     const parsed = PrivacyRuleSchema.safeParse(rule);
     if (!parsed.success) throw new Error(`Invalid privacy rule: ${parsed.error.message}`);
+    validateRuleForWrite(parsed.data);
     sealed.push(parsed.data.type === "literal" ? sealLiteralRule(parsed.data) : parsed.data);
   }
   const dir = privacyConfigDir();
@@ -287,7 +343,7 @@ export function writeCustomRulesFile(rules: PrivacyRule[]): PrivacyRule[] {
   if (!existsSync(rulesDir)) mkdirSync(rulesDir, { recursive: true });
   const path = join(rulesDir, "custom.json");
   const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, JSON.stringify(sealed, null, 2) + "\n", "utf8");
+  writeFileSync(tmp, JSON.stringify(sealed, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
   renameSync(tmp, path);
   privacyConfigLoader.reload();
   return sealed;
@@ -310,6 +366,49 @@ export function readCustomRulesFile(): PrivacyRule[] {
   }
 }
 
+export function readAllCustomRulesFiles(): PrivacyRule[] {
+  const byId = new Map<string, PrivacyRule>();
+  const seenDirs = new Set<string>();
+  for (const root of [...getConfigSearchPaths()].reverse()) {
+    const dir = join(root, "privacy", "rules");
+    if (seenDirs.has(dir) || !existsSync(dir)) continue;
+    seenDirs.add(dir);
+    let files: string[] = [];
+    try {
+      files = readdirSync(dir)
+        .filter((file) => file.endsWith(".json"))
+        .sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const raw = readJson(join(dir, file));
+        const entries = Array.isArray(raw) ? raw : [raw];
+        for (const entry of entries) {
+          const parsed = PrivacyRuleSchema.safeParse(entry);
+          if (parsed.success) byId.set(parsed.data.id, parsed.data);
+        }
+      } catch {
+        // skip unreadable rule files
+      }
+    }
+  }
+  return [...byId.values()];
+}
+
+export function mergeCustomRulesFile(rules: PrivacyRule[]): PrivacyRule[] {
+  const byId = new Map<string, PrivacyRule>();
+  for (const existing of readCustomRulesFile()) byId.set(existing.id, existing);
+  for (const rule of rules) {
+    const parsed = PrivacyRuleSchema.safeParse(rule);
+    if (!parsed.success) throw new Error(`Invalid privacy rule: ${parsed.error.message}`);
+    validateRuleForWrite(parsed.data);
+    byId.set(parsed.data.id, parsed.data);
+  }
+  return writeCustomRulesFile([...byId.values()]);
+}
+
 export function ruleMetadata(rule: PrivacyRule): Record<string, unknown> {
   if (rule.type === "literal") {
     return {
@@ -319,7 +418,8 @@ export function ruleMetadata(rule: PrivacyRule): Record<string, unknown> {
       action: rule.action,
       enabled: rule.enabled !== false,
       value_count: rule.values.length,
-      values_sealed: rule.values.every((value) => value.startsWith("enc:v1:")),
+      values_sealed:
+        sealedLiteralRules.has(rule) || rule.values.every((value) => value.startsWith("enc:v1:")),
     };
   }
   if (rule.type === "regex") {

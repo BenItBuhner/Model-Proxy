@@ -428,14 +428,26 @@ export class ReasoningSummarizer {
     previousSummary?: string,
   ): AsyncGenerator<string, void, unknown> {
     const cfg = this.configFor(ctx);
-    const trimmed = stripToolCallArtifacts(segment.text).trim();
+    const rawTrimmed = stripToolCallArtifacts(segment.text).trim();
+    const trimmed =
+      ctx.privacy !== undefined
+        ? ctx.privacy.sanitizeText(rawTrimmed, {
+            direction: "inbound",
+            fieldPath: "fusion.reasoning",
+          }).text
+        : rawTrimmed;
     if (trimmed.length === 0) return;
 
     const userParts: string[] = [];
     if (previousSummary !== undefined && previousSummary.trim().length > 0) {
-      userParts.push(
-        `Previous summary (continue from here, do not repeat): ${previousSummary.trim()}`,
-      );
+      const previous =
+        ctx.privacy !== undefined
+          ? ctx.privacy.sanitizeText(previousSummary.trim(), {
+              direction: "inbound",
+              fieldPath: "fusion.reasoning.previous",
+            }).text
+          : previousSummary.trim();
+      userParts.push(`Previous summary (continue from here, do not repeat): ${previous}`);
     }
     userParts.push(`Raw working notes segment:\n\n${trimmed.slice(0, 24000)}`);
 
@@ -496,7 +508,13 @@ export class ReasoningSummarizer {
           const boundary = lastSentenceBoundary(pending);
           if (boundary > 0) {
             emitted = true;
-            yield pending.slice(0, boundary);
+            const chunk = pending.slice(0, boundary);
+            yield ctx.privacy !== undefined
+              ? ctx.privacy.sanitizeText(chunk, {
+                  direction: "outbound",
+                  fieldPath: "fusion.summary",
+                }).text
+              : chunk;
             pending = pending.slice(boundary);
           }
         }
@@ -509,11 +527,22 @@ export class ReasoningSummarizer {
           });
         } else {
           emitted = true;
-          yield pending;
+          yield ctx.privacy !== undefined
+            ? ctx.privacy.sanitizeText(pending, {
+                direction: "outbound",
+                fieldPath: "fusion.summary",
+              }).text
+            : pending;
         }
       }
       if (!emitted) {
-        yield compactFallbackSummary(trimmed);
+        const fallback = compactFallbackSummary(trimmed);
+        yield ctx.privacy !== undefined
+          ? ctx.privacy.sanitizeText(fallback, {
+              direction: "outbound",
+              fieldPath: "fusion.summary",
+            }).text
+          : fallback;
       }
     } catch (err) {
       log.warn("summarizer call failed; using compact fallback", {

@@ -258,9 +258,12 @@ const MODE_RANK: Record<PrivacyMode, number> = { off: 0, audit: 1, enforce: 2 };
 
 function parseHeaderMode(raw: string | undefined): PrivacyMode | undefined {
   if (raw === undefined) return undefined;
-  const value = raw.trim().toLowerCase();
-  if (value === "off" || value === "audit" || value === "enforce") return value;
-  return undefined;
+  const values = raw
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => value === "off" || value === "audit" || value === "enforce");
+  if (values.length === 0) return undefined;
+  return values.sort((a, b) => MODE_RANK[b as PrivacyMode] - MODE_RANK[a as PrivacyMode])[0] as PrivacyMode;
 }
 
 function normalizeActions(
@@ -286,16 +289,16 @@ export function resolvePrivacyPolicy(
   options: { headerMode?: string; allowClientDisable?: boolean } = {},
 ): ResolvedPrivacyPolicy {
   const profile = modelConfig?.profile ?? globalConfig?.profile ?? DEFAULT_PRIVACY_POLICY.profile;
-  const merged = deepMerge(
-    deepMerge(
-      deepMerge(
-        DEFAULT_PRIVACY_POLICY as unknown as PlainObject,
-        profileDefaults(profile) as PlainObject,
-      ),
-      (globalConfig ?? {}) as PlainObject,
-    ),
-    (modelConfig ?? {}) as PlainObject,
-  ) as unknown as {
+  const globalProfile = globalConfig?.profile ?? DEFAULT_PRIVACY_POLICY.profile;
+  let mergedRaw = deepMerge(
+    DEFAULT_PRIVACY_POLICY as unknown as PlainObject,
+    profileDefaults(globalProfile) as PlainObject,
+  );
+  mergedRaw = deepMerge(mergedRaw, (globalConfig ?? {}) as PlainObject);
+  if (modelConfig?.profile !== undefined) {
+    mergedRaw = deepMerge(mergedRaw, profileDefaults(modelConfig.profile) as PlainObject);
+  }
+  const merged = deepMerge(mergedRaw, (modelConfig ?? {}) as PlainObject) as unknown as {
     version: number;
     mode: PrivacyMode;
     profile: PrivacyProfile;
@@ -313,7 +316,7 @@ export function resolvePrivacyPolicy(
     audio: "allow" | "block" | "scan_output";
   };
 
-  const allowClientDisable = merged.allow_client_disable ?? false;
+  const allowClientDisable = options.allowClientDisable ?? merged.allow_client_disable ?? false;
   let mode = merged.mode ?? "off";
   const headerMode = parseHeaderMode(options.headerMode);
   if (headerMode !== undefined) {

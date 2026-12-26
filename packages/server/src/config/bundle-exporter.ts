@@ -3,7 +3,7 @@ import { matchEnvKeys } from "../providers/env-matcher.ts";
 import { readConfigValues } from "./config-store.ts";
 import { getRawProviderConfig, listProviderConfigs } from "./provider-writer.ts";
 import { getRawModelConfig, listModelConfigs } from "./model-writer.ts";
-import { privacyConfigLoader, readCustomRulesFile } from "../privacy/config.ts";
+import { privacyConfigLoader, readAllCustomRulesFiles } from "../privacy/config.ts";
 
 /**
  * Compose a configuration bundle from the current on-disk state so another
@@ -58,7 +58,7 @@ export function exportBundle(): ConfigBundle {
   }
 
   const privacySnapshot = privacyConfigLoader.getSnapshot();
-  const customPrivacyRules = readCustomRulesFile()
+  const customPrivacyRules = readAllCustomRulesFiles()
     .filter((rule) => rule.type !== "literal")
     .map((rule) => rule as unknown as Record<string, unknown>);
 

@@ -109,18 +109,46 @@ export class RegexMatcher {
       const matcher = regex.matcher(text);
       let searchFrom = 0;
       while (searchFrom <= text.length && matcher.find(searchFrom)) {
-        const start = matcher.start(secretGroup);
-        const end = matcher.end(secretGroup);
+        let start: number;
+        let end: number;
+        try {
+          start = matcher.start(secretGroup);
+          end = matcher.end(secretGroup);
+        } catch (err) {
+          this.errors.push(
+            `${rule.id}: invalid secret_group ${secretGroup} (${err instanceof Error ? err.message : String(err)})`,
+          );
+          break;
+        }
         if (start < 0 || end <= start) {
+          const fullEnd = matcher.end(0);
+          searchFrom = Math.max(searchFrom + 1, fullEnd > searchFrom ? fullEnd : searchFrom + 1);
+          continue;
+        }
+        let value = text.slice(start, end);
+        if (rule.id === "credit-card") {
+          const trimmed = value.replace(/[\s-]+$/g, "");
+          end = start + trimmed.length;
+          value = trimmed;
+        }
+        if (end <= start) {
           searchFrom = Math.max(searchFrom + 1, end + 1);
           continue;
         }
-        searchFrom = end;
-        const value = text.slice(start, end);
-        if (rule.entropy !== undefined && shannonEntropy(value) < rule.entropy) continue;
+        if (rule.entropy !== undefined && shannonEntropy(value) < rule.entropy) {
+          searchFrom = start + 1;
+          continue;
+        }
         const validated = rule.validator !== undefined && validatorsEnabled;
-        if (validated && !runValidator(rule.validator!, value)) continue;
-        if (allowlist.some((pattern) => pattern.test(value))) continue;
+        if (validated && !runValidator(rule.validator!, value)) {
+          searchFrom = start + 1;
+          continue;
+        }
+        if (allowlist.some((pattern) => pattern.test(value))) {
+          searchFrom = start + 1;
+          continue;
+        }
+        searchFrom = Math.max(searchFrom + 1, end);
         spans.push({
           start,
           end,
