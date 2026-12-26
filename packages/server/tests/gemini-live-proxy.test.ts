@@ -8,6 +8,7 @@ import { ModelRoutingConfigSchema } from "@model-proxy/contracts/schemas/routing
 import { getPackageConfigDir, setPrimaryConfigDirForTests } from "../src/config/paths.ts";
 import { modelConfigLoader } from "../src/config/model-loader.ts";
 import { providerConfigLoader } from "../src/config/provider-loader.ts";
+import { privacyConfigLoader } from "../src/privacy/config.ts";
 import { handleProxyFetch, proxyWebSocket, type ServeWsData } from "../src/cli/serve.ts";
 import { createApp } from "../src/server/app.ts";
 import {
@@ -197,6 +198,31 @@ beforeAll(async () => {
         if (msg["event_type"] === "input.audio.append") {
           ws.send(JSON.stringify({ event_type: "output.audio.append", data: "AAAA" }));
           return;
+        }
+        const realtimeInput = msg["realtimeInput"];
+        if (realtimeInput !== null && typeof realtimeInput === "object") {
+          const text = (realtimeInput as Record<string, unknown>)["text"];
+          if (typeof text === "string") {
+            if (text === "trigger-upstream-secret") {
+              const fakeKey = ["sk", "proj", "abcdefghijklmnopqrstuvwxyz123456"].join("-");
+              ws.send(
+                JSON.stringify({
+                  serverContent: {
+                    modelTurn: {
+                      parts: [{ text: `upstream leaked ${fakeKey}` }],
+                    },
+                  },
+                }),
+              );
+              return;
+            }
+            ws.send(
+              JSON.stringify({
+                serverContent: { modelTurn: { parts: [{ text }] } },
+              }),
+            );
+            return;
+          }
         }
         if (msg["setup"] !== undefined) {
           ws.send(JSON.stringify({ setupComplete: {} }));
@@ -601,6 +627,74 @@ describe("live interactions and bidi websockets", () => {
     expect(JSON.parse(await ready)).toEqual({ setupComplete: {} });
     expect(socketHits.map((hit) => hit.key)).toEqual(["gemini-key-1", "gemini-key-2"]);
     ws.close();
+  });
+
+  test("privacy audio block denies live interactions and websockets", async () => {
+    const privacyDir = join(root, "privacy");
+    mkdirSync(privacyDir, { recursive: true });
+    const policyPath = join(privacyDir, "policy.json");
+    writeFileSync(policyPath, JSON.stringify({ mode: "enforce", audio: "block" }));
+    privacyConfigLoader.reload();
+    try {
+      const res = await fetch(`${base}/v1beta/interactions`, {
+        method: "POST",
+        headers: { ...auth(), "content-type": "application/json" },
+        body: JSON.stringify({ model: "gemini-live-1" }),
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("Privacy Shield blocked live media input");
+
+      const ws = await openSocket("/v1beta/interactions/live", {
+        Authorization: "Bearer mp-admin-key",
+      });
+      const message = waitMessage(ws);
+      ws.send(JSON.stringify({ event_type: "interaction.create", model: "gemini-live-1" }));
+      expect(JSON.parse(await message).error.status).toBe("PERMISSION_DENIED");
+      ws.close();
+    } finally {
+      writeFileSync(policyPath, JSON.stringify({ mode: "off" }));
+      privacyConfigLoader.reload();
+    }
+  });
+
+  test("privacy sanitizes live text frames in both directions", async () => {
+    const privacyDir = join(root, "privacy");
+    mkdirSync(privacyDir, { recursive: true });
+    const policyPath = join(privacyDir, "policy.json");
+    writeFileSync(policyPath, JSON.stringify({ mode: "enforce" }));
+    privacyConfigLoader.reload();
+    try {
+      const ws = await openSocket(
+        "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?api_key=mp-admin-key",
+      );
+      const ready = waitMessage(ws);
+      ws.send(JSON.stringify({ setup: { model: "models/gemini-live-1" } }));
+      expect(JSON.parse(await ready)).toEqual({ setupComplete: {} });
+
+      const echoed = waitMessage(ws);
+      ws.send(
+        JSON.stringify({ realtimeInput: { text: "contact alice@corp.example about the launch" } }),
+      );
+      const upstreamText = socketHits[socketHits.length - 1]?.text ?? "";
+      expect(upstreamText).not.toContain("alice@corp.example");
+      const clientEcho = JSON.parse(await echoed) as {
+        serverContent: { modelTurn: { parts: Array<{ text: string }> } };
+      };
+      expect(clientEcho.serverContent.modelTurn.parts[0]?.text).toContain("alice@corp.example");
+
+      const leaked = waitMessage(ws);
+      ws.send(JSON.stringify({ realtimeInput: { text: "trigger-upstream-secret" } }));
+      const clientLeak = JSON.parse(await leaked) as {
+        serverContent: { modelTurn: { parts: Array<{ text: string }> } };
+      };
+      expect(clientLeak.serverContent.modelTurn.parts[0]?.text).not.toContain(
+        ["sk", "proj", "abcdefghijklmnopqrstuvwxyz123456"].join("-"),
+      );
+      ws.close();
+    } finally {
+      writeFileSync(policyPath, JSON.stringify({ mode: "off" }));
+      privacyConfigLoader.reload();
+    }
   });
 
   test("leaves /health and /v1/responses websocket dispatch alone", async () => {

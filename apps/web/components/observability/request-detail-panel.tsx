@@ -203,6 +203,18 @@ export function RequestDetailPanel({
                   record.isCacheHit,
                 )}
               />
+              {record.privacyMode !== undefined ? (
+                <>
+                  <KV
+                    label="Privacy"
+                    value={`${record.privacyMode} · ${record.privacyProfile ?? "-"}`}
+                  />
+                  <KV
+                    label="Privacy findings"
+                    value={`${record.privacyFindings ?? 0}${record.privacyBlocked === true ? " · blocked" : ""} · ${record.privacyLatencyMs ?? 0} ms`}
+                  />
+                </>
+              ) : null}
               {record.errorMessage !== undefined ? (
                 <div className="rounded-sm bg-alert-500/8 p-3 font-mono text-[11px] leading-5 text-alert-500 shadow-[inset_0_0_0_1px_rgba(255,59,48,0.18)]">
                   {record.errorType ?? "Error"}: {record.errorMessage}

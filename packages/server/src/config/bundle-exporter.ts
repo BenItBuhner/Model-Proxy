@@ -3,6 +3,7 @@ import { matchEnvKeys } from "../providers/env-matcher.ts";
 import { readConfigValues } from "./config-store.ts";
 import { getRawProviderConfig, listProviderConfigs } from "./provider-writer.ts";
 import { getRawModelConfig, listModelConfigs } from "./model-writer.ts";
+import { privacyConfigLoader, readAllCustomRulesFiles } from "../privacy/config.ts";
 
 /**
  * Compose a configuration bundle from the current on-disk state so another
@@ -56,6 +57,11 @@ export function exportBundle(): ConfigBundle {
     if (group.length > 0) apiKeys[providerName] = group;
   }
 
+  const privacySnapshot = privacyConfigLoader.getSnapshot();
+  const customPrivacyRules = readAllCustomRulesFiles()
+    .filter((rule) => rule.type !== "literal")
+    .map((rule) => rule as unknown as Record<string, unknown>);
+
   const bundle: ConfigBundle = {
     version: "1.0.0",
     exported_at: new Date().toISOString(),
@@ -70,6 +76,10 @@ export function exportBundle(): ConfigBundle {
       models,
       environment,
       api_keys: apiKeys,
+    },
+    privacy: {
+      policy: privacySnapshot.globalConfig as Record<string, unknown>,
+      rules: customPrivacyRules,
     },
   };
 

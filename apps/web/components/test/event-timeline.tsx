@@ -178,6 +178,16 @@ function classify(type: RequestEventType): {
       return { label: "agent", tone: "bone" };
     case "fusion.summary":
       return { label: "summary", tone: "muted" };
+    case "privacy.started":
+      return { label: "privacy", tone: "phosphor" };
+    case "privacy.finding":
+      return { label: "privacy", tone: "warning" };
+    case "privacy.classifier":
+      return { label: "classifier", tone: "bone" };
+    case "privacy.blocked":
+      return { label: "blocked", tone: "danger" };
+    case "privacy.finished":
+      return { label: "privacy", tone: "bone" };
     default:
       return { label: "event", tone: "muted" };
   }
@@ -248,6 +258,16 @@ function summarize(event: RequestEvent): string {
       return `${event.id} (${event.model}) ${event.status}${event.chars !== undefined ? ` · ${event.chars} chars` : ""}${event.durationMs !== undefined ? ` · ${event.durationMs}ms` : ""}${event.error !== undefined ? ` · ${event.error.slice(0, 60)}` : ""}`;
     case "fusion.summary":
       return `[${event.label}] ${event.text.slice(0, 100)}`;
+    case "privacy.started":
+      return `${event.mode} · ${event.profile}${event.model !== undefined ? " · " + event.model : ""}`;
+    case "privacy.finding":
+      return `${event.kind} · ${event.action} · ${event.source}${event.fieldPath !== undefined ? " · " + event.fieldPath : ""}`;
+    case "privacy.classifier":
+      return `${event.model} · ${event.latencyMs}ms${event.timeout ? " · timeout" : ""}${event.degraded ? " · degraded" : ""}`;
+    case "privacy.blocked":
+      return `${event.reason.slice(0, 100)}${event.tool !== undefined ? " · tool " + event.tool : ""}`;
+    case "privacy.finished":
+      return `${event.findings} finding(s) · ${event.rehydrations} rehydration(s) · ${event.latencyMs}ms${event.blocked ? " · blocked" : ""}`;
     default:
       return "-";
   }

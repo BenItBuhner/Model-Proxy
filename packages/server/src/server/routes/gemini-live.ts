@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { createLogger } from "../../observability/logger.ts";
 import { ConfigNotFoundError, modelConfigLoader } from "../../config/model-loader.ts";
+import { privacyConfigLoader } from "../../privacy/config.ts";
 import { AccessDeniedError, assertCanUseLogicalModel } from "../../policy/access-control.ts";
 import type { Principal } from "../../storage/identity-store.ts";
 import { authenticateLiveContext, boundInteractionId } from "../../live/gemini-live-auth.ts";
@@ -108,6 +109,16 @@ async function requireModel(
   return undefined;
 }
 
+export function liveMediaBlockedForModel(model: LiveModelId): boolean {
+  try {
+    const modelConfig = modelConfigLoader.loadConfig(model);
+    const policy = privacyConfigLoader.resolveForModel(modelConfig.privacy);
+    return policy.mode === "enforce" && (policy.audio === "block" || policy.images === "block");
+  } catch {
+    return false;
+  }
+}
+
 function passthrough(result: UpstreamResult): Response {
   const headers: Record<string, string> = {};
   if (result.contentType !== null) headers["Content-Type"] = result.contentType;
@@ -170,6 +181,12 @@ async function createInteraction(principal: Principal, rawBody: string): Promise
   }
   const denied = await requireModel(principal, model);
   if (denied !== undefined) return denied;
+  if (liveMediaBlockedForModel(model)) {
+    return Response.json(
+      googleError(403, "Privacy Shield blocked live media input", "PERMISSION_DENIED"),
+      { status: 403 },
+    );
+  }
 
   const upstreamBody = JSON.stringify(forceStoreFalse(record));
   const slot = reserveLiveSlot(model);
@@ -336,6 +353,16 @@ async function handle(req: Request, principal: Principal | undefined): Promise<R
       }
       return result;
     });
+  }
+
+  if (matched.op === "webrtc") {
+    const session = getLiveSession(matched.id);
+    if (session !== undefined && liveMediaBlockedForModel(session.model)) {
+      return Response.json(
+        googleError(403, "Privacy Shield blocked live media input", "PERMISSION_DENIED"),
+        { status: 403 },
+      );
+    }
   }
 
   return pinnedRequest(principal, matched.id, (session) =>

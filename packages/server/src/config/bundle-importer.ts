@@ -17,6 +17,12 @@ import {
   type ImportOptions,
   type ImportReport,
 } from "@model-proxy/contracts/schemas/config-bundle.ts";
+import {
+  PrivacyConfigSchema,
+  PrivacyRuleSchema,
+  type PrivacyRule,
+} from "@model-proxy/contracts/schemas/privacy.ts";
+import { mergeCustomRulesFile, writePrivacyPolicyFile } from "../privacy/config.ts";
 import { createLogger } from "../observability/logger.ts";
 import {
   getRawProviderConfig,
@@ -46,17 +52,31 @@ function defaultSections(opts: ImportOptions | undefined): {
   providers: boolean;
   models: boolean;
   env: boolean;
+  privacy: boolean;
 } {
   const s = opts?.sections ?? {};
   return {
     providers: s.providers !== false,
     models: s.models !== false,
     env: s.env !== false,
+    privacy: s.privacy !== false,
   };
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function isSafeBundleName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name !== "." &&
+    name !== ".." &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("\0") &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+  );
 }
 
 interface StagedProvider {
@@ -155,6 +175,14 @@ function stageBundle(bundle: ConfigBundle, opts: ImportOptions | undefined): Sta
         }
         continue;
       }
+      if (!isSafeBundleName(name)) {
+        providerDiff.errors.push({ name, error: "Provider name is not a safe config file name" });
+        if (strict) {
+          abortedDueToStrict = true;
+          break;
+        }
+        continue;
+      }
 
       const { normalized, changes } = normalizeProvider(rawProvider);
       for (const change of changes) normalizations.push(change);
@@ -207,6 +235,14 @@ function stageBundle(bundle: ConfigBundle, opts: ImportOptions | undefined): Sta
           name: "<missing-logical_name>",
           error: "Model entry is missing a 'logical_name' field",
         });
+        if (strict) {
+          abortedDueToStrict = true;
+          break;
+        }
+        continue;
+      }
+      if (!isSafeBundleName(name)) {
+        modelDiff.errors.push({ name, error: "Model name is not a safe config file name" });
         if (strict) {
           abortedDueToStrict = true;
           break;
@@ -327,6 +363,36 @@ export function applyBundle(bundle: ConfigBundle, opts?: ImportOptions): ImportR
     };
   }
 
+  if (opts?.strict === true && sections.privacy && bundle.privacy !== undefined) {
+    const errors: string[] = [];
+    if (bundle.privacy.policy !== undefined) {
+      const parsedPolicy = PrivacyConfigSchema.safeParse(bundle.privacy.policy);
+      if (!parsedPolicy.success) errors.push(`privacy policy: ${parsedPolicy.error.message}`);
+    }
+    if (Array.isArray(bundle.privacy.rules)) {
+      for (const rawRule of bundle.privacy.rules) {
+        const parsedRule = PrivacyRuleSchema.safeParse(rawRule);
+        if (!parsedRule.success) errors.push(`privacy rule: ${parsedRule.error.message}`);
+        else if (parsedRule.data.type === "literal") {
+          errors.push("privacy rules: literal rules are not imported from bundles");
+        }
+      }
+    }
+    if (errors.length > 0) {
+      return {
+        providers: staged.providerDiff,
+        models: staged.modelDiff,
+        env: computeEnvDiff(bundle, sections.env),
+        normalizations: staged.normalizations,
+        bundle_version: bundle.version,
+        applied: { providers: 0, models: 0, env: 0 },
+        paths,
+        aborted: true,
+        privacy: { policy_applied: false, rules_applied: 0, errors },
+      };
+    }
+  }
+
   let appliedProviders = 0;
   let appliedModels = 0;
   let appliedEnv = 0;
@@ -382,6 +448,54 @@ export function applyBundle(bundle: ConfigBundle, opts?: ImportOptions): ImportR
     envDiff = computeEnvDiff(bundle, false);
   }
 
+  let privacyReport: ImportReport["privacy"];
+  let appliedPrivacy = 0;
+  if (sections.privacy && bundle.privacy !== undefined) {
+    const errors: string[] = [];
+    let policyApplied = false;
+    let rulesApplied = 0;
+    if (bundle.privacy.policy !== undefined) {
+      const parsedPolicy = PrivacyConfigSchema.safeParse(bundle.privacy.policy);
+      if (parsedPolicy.success) {
+        try {
+          writePrivacyPolicyFile(parsedPolicy.data);
+          policyApplied = true;
+          appliedPrivacy += 1;
+        } catch (err) {
+          errors.push(`privacy policy: ${(err as Error).message}`);
+        }
+      } else {
+        errors.push(`privacy policy: ${parsedPolicy.error.message}`);
+      }
+    }
+    if (Array.isArray(bundle.privacy.rules)) {
+      const rules: PrivacyRule[] = [];
+      for (const rawRule of bundle.privacy.rules) {
+        if (
+          typeof rawRule === "object" &&
+          rawRule !== null &&
+          (rawRule as Record<string, unknown>)["type"] === "literal"
+        ) {
+          errors.push("privacy rules: literal rules are not imported from bundles");
+          continue;
+        }
+        const parsedRule = PrivacyRuleSchema.safeParse(rawRule);
+        if (parsedRule.success) rules.push(parsedRule.data);
+        else errors.push(`privacy rule: ${parsedRule.error.message}`);
+      }
+      if (rules.length > 0) {
+        try {
+          mergeCustomRulesFile(rules);
+          rulesApplied = rules.length;
+          appliedPrivacy += rules.length;
+        } catch (err) {
+          errors.push(`privacy rules: ${(err as Error).message}`);
+        }
+      }
+    }
+    privacyReport = { policy_applied: policyApplied, rules_applied: rulesApplied, errors };
+  }
+
   return {
     providers: staged.providerDiff,
     models: staged.modelDiff,
@@ -392,9 +506,11 @@ export function applyBundle(bundle: ConfigBundle, opts?: ImportOptions): ImportR
       providers: appliedProviders,
       models: appliedModels,
       env: appliedEnv,
+      ...(privacyReport !== undefined ? { privacy: appliedPrivacy } : {}),
     },
     paths,
     aborted: false,
+    ...(privacyReport !== undefined ? { privacy: privacyReport } : {}),
   };
 }
 

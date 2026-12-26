@@ -189,6 +189,7 @@ function extractResponseText(response: Record<string, unknown>): string {
 export interface DescribeRequestImagesOptions {
   requestData: Record<string, unknown>;
   visionModel: string;
+  cacheScope?: string;
   callModel: (requestData: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }
 export interface DescribeRequestImagesResult {
@@ -255,7 +256,11 @@ export async function describeRequestImages(
   let cacheHits = 0;
   for (const target of targets) {
     for (const occurrence of target.occurrences) {
-      const key = createHash("sha256").update(occurrence.source).digest("hex");
+      const key = createHash("sha256")
+        .update(options.cacheScope ?? "global")
+        .update("\0")
+        .update(occurrence.source)
+        .digest("hex");
       const cached = cacheGet(key);
       let text: string;
       if (cached !== undefined) {

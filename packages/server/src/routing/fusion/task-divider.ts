@@ -292,7 +292,16 @@ export class TaskDividerAgent {
         const assistantMessage = (
           response["choices"] as Array<Record<string, unknown>> | undefined
         )?.[0]?.["message"];
-        if (assistantMessage !== undefined) workingMessages.push(assistantMessage);
+        if (assistantMessage !== undefined) {
+          workingMessages.push(
+            ctx.privacy !== undefined
+              ? (ctx.privacy.sanitizeJson(assistantMessage, {
+                  direction: "inbound",
+                  fieldPath: "fusion.task_divider.assistant",
+                }) as Record<string, unknown>)
+              : assistantMessage,
+          );
+        }
         for (const call of searchCalls) {
           workingMessages.push({
             role: "tool",

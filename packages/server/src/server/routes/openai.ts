@@ -76,6 +76,14 @@ import {
   recordRequestProgress,
   reserveAndRecordRequestStart,
 } from "../request-log.ts";
+import type { PrivacyContext } from "../../privacy/context.ts";
+import {
+  createPrivacyStreamProcessor,
+  privacyBlockedResponse,
+  privacyContextForRequest,
+  requestToolsFromRequest,
+  sealVaultBlob,
+} from "../../privacy/integration.ts";
 
 const log = createLogger("routes.openai");
 const MAX_CAPTURED_STREAM_CHARS = parsePositiveInt(process.env.STREAM_CAPTURE_MAX_CHARS) ?? 250_000;
@@ -103,6 +111,7 @@ export async function respondNonStreamWithKeepalive(
   enabled: boolean,
   extraHeaders: Record<string, string>,
   intervalMs: number = NONSTREAM_KEEPALIVE_MS,
+  sanitize?: (text: string) => string,
 ): Promise<Response> {
   const pending = work();
   if (!enabled) return pending;
@@ -155,7 +164,9 @@ export async function respondNonStreamWithKeepalive(
               JSON.stringify(
                 formatOpenAIError(
                   res.status || 502,
-                  text.slice(0, 500) || "upstream error",
+                  sanitize !== undefined
+                    ? sanitize(text.slice(0, 500)) || "upstream error"
+                    : text.slice(0, 500) || "upstream error",
                   "api_error",
                 ),
               ),
@@ -163,7 +174,8 @@ export async function respondNonStreamWithKeepalive(
           }
         })
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : String(err);
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const message = sanitize !== undefined ? sanitize(rawMessage) : rawMessage;
           put(
             JSON.stringify(
               formatOpenAIError(
@@ -613,6 +625,7 @@ async function handleResponsesNative(
   const inputRequest = parsed.data as Record<string, unknown>;
   const storeEnabled = inputRequest["store"] !== false;
   const effectiveRequest = { ...inputRequest };
+  let previousVaultBlob: string | undefined;
   const previousId =
     typeof inputRequest["previous_response_id"] === "string"
       ? inputRequest["previous_response_id"]
@@ -622,6 +635,7 @@ async function handleResponsesNative(
     if (previous === undefined) {
       return c.json(previousResponseNotFoundError(previousId), 400);
     }
+    previousVaultBlob = previous.vaultBlob;
     // Rehydrate locally so the same semantics work for native Responses,
     // OpenAI-compatible, and Anthropic upstreams alike.
     effectiveRequest["input"] = previous.inputItems ?? previous.messages;
@@ -640,7 +654,7 @@ async function handleResponsesNative(
   if (typeof model !== "string" || model.length === 0) {
     return c.json(formatOpenAIError(400, "model is required", "invalid_request_error"), 400);
   }
-  const requestDict = { ...effectiveRequest };
+  let requestDict = { ...effectiveRequest };
   let compactSource: Record<string, unknown> | undefined;
   if (options.compact === true) {
     compactSource = { ...requestDict };
@@ -701,6 +715,30 @@ async function handleResponsesNative(
     throw err;
   }
 
+  const privacy = privacyContextForRequest(c, {
+    requestId,
+    model,
+    modelConfig,
+    requestDict,
+    ...(p !== undefined ? { principalId: p.userId ?? p.id } : {}),
+    ...(previousVaultBlob !== undefined ? { previousVaultBlob } : {}),
+  });
+  let requestTools: unknown[] | undefined;
+  if (privacy !== undefined) {
+    await privacy.prepareRequest(requestDict);
+    const sanitizedRequest = privacy.sanitizeRequest(requestDict, "responses");
+    if (sanitizedRequest.blocked !== undefined) {
+      return privacyBlockedResponse(c, "responses", sanitizedRequest.blocked);
+    }
+    requestDict = sanitizedRequest.request;
+    requestTools = requestToolsFromRequest(requestDict);
+    if (compactSource !== undefined) {
+      compactSource = privacy.sanitizeForStorage(compactSource, {
+        recordFindings: false,
+      }) as Record<string, unknown>;
+    }
+  }
+
   const hasNativeResponsesRoute = modelConfig.model_routings.some((routing) => {
     if (routing.wire_protocol === "responses") return true;
     if (routing.wire_protocol !== undefined) return false;
@@ -732,7 +770,15 @@ async function handleResponsesNative(
   }
 
   if (modelConfig.fusion?.enabled === true) {
-    return handleResponsesFusion(c, requestDict, model, modelConfig, isStream, endpointPath);
+    return handleResponsesFusion(
+      c,
+      requestDict,
+      model,
+      modelConfig,
+      isStream,
+      endpointPath,
+      privacy,
+    );
   }
 
   const limitDecision = reserveAndRecordRequestStart(p, {
@@ -744,7 +790,7 @@ async function handleResponsesNative(
     wireProtocol: "responses",
     isStreaming: isStream,
     enforceMode: false,
-    requestBody: inputRequest,
+    requestBody: requestDict,
     persistCompletions: completionPersistenceForRequest(p, undefined),
     userId: p?.userId,
     apiKeyId: p?.apiKeyId,
@@ -800,6 +846,18 @@ async function handleResponsesNative(
           if (!safeEnqueue(`: keep-alive ${Date.now()}\n\n`)) clearInterval(heartbeat);
         }, STREAM_HEARTBEAT_MS);
         try {
+          const privacyStream =
+            privacy !== undefined
+              ? createPrivacyStreamProcessor(privacy, "responses", requestTools)
+              : undefined;
+          const privacyStorageStream =
+            privacy !== undefined && privacy.policy.storage.redactResponseStore
+              ? createPrivacyStreamProcessor(privacy, "responses", requestTools, {
+                  rehydrate: false,
+                  recordFindings: false,
+                  direction: "storage",
+                })
+              : undefined;
           const generator = fallback.streamWithFallback({
             logicalModel: model,
             requestData: requestDict,
@@ -809,36 +867,94 @@ async function handleResponsesNative(
             ...(p !== undefined ? { principal: p } : {}),
           });
           for await (const chunk of generator) {
-            foldResponsesSseChunk(aggregate, chunk);
-            if (!safeEnqueue(chunk)) break;
-            recordRequestProgress({
-              requestId,
-              streamBytes: Buffer.byteLength(chunk, "utf8"),
-              streamChunkCount: 1,
-            });
+            if (privacyStorageStream !== undefined) {
+              for (const storageChunk of privacyStorageStream.push(chunk))
+                foldResponsesSseChunk(aggregate, storageChunk);
+            } else {
+              foldResponsesSseChunk(aggregate, chunk);
+            }
+            const outChunks = privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
+            for (const outChunk of outChunks) {
+              if (!safeEnqueue(outChunk)) break;
+              recordRequestProgress({
+                requestId,
+                streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                streamChunkCount: 1,
+              });
+            }
+            if (privacy?.blocked !== undefined) break;
+          }
+          if (privacyStorageStream !== undefined) {
+            for (const storageChunk of await privacyStorageStream.finishAsync())
+              foldResponsesSseChunk(aggregate, storageChunk);
+          }
+          if (privacyStream !== undefined) {
+            for (const outChunk of await privacyStream.finishAsync()) {
+              if (!safeEnqueue(outChunk)) break;
+              recordRequestProgress({
+                requestId,
+                streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                streamChunkCount: 1,
+              });
+            }
           }
           clearInterval(heartbeat);
+          if (privacy?.blocked !== undefined) {
+            try {
+              controller.close();
+            } catch {
+              // stream already errored/cancelled
+            }
+            const totalMs = Math.round(performance.now() - started);
+            recordRequestFinish({
+              requestId,
+              responseStatus: privacy.blocked.status,
+              responseTimeMs: totalMs,
+              errorMessage: privacy.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            emit({
+              type: "request.finished",
+              at: nowIso(),
+              status: privacy.blocked.status,
+              totalMs,
+              errorMessage: privacy.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            return;
+          }
           if (aggregate.terminal !== undefined) {
             completed = finalizeAggregatedResponses(aggregate);
           }
           if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
+            const responseStoreResponse =
+              privacy !== undefined
+                ? (privacy.sanitizeForResponseStore(completed, {
+                    recordFindings: false,
+                  }) as Record<string, unknown>)
+                : completed;
             const chatRequest = responsesRequestToChat(requestDict);
-            const chatResponse = responsesResponseToChatResponse(completed);
+            const chatResponse = responsesResponseToChatResponse(responseStoreResponse);
+            const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
             getGlobalResponseStore().set({
-              id: completed["id"] as string,
+              id: responseStoreResponse["id"] as string,
               ownerId: responseOwnerId(p),
               model,
               createdAt:
-                typeof completed["created_at"] === "number"
-                  ? completed["created_at"]
+                typeof responseStoreResponse["created_at"] === "number"
+                  ? responseStoreResponse["created_at"]
                   : Math.floor(Date.now() / 1000),
-              status: typeof completed["status"] === "string" ? completed["status"] : "completed",
+              status:
+                typeof responseStoreResponse["status"] === "string"
+                  ? responseStoreResponse["status"]
+                  : "completed",
               messages: buildStoredMessages(
                 (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
                 chatResponse,
               ),
-              inputItems: responsesInputItemsForStorage(requestDict, completed),
-              response: completed,
+              inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+              response: responseStoreResponse,
+              ...(vaultBlob !== undefined ? { vaultBlob } : {}),
               store: true,
             });
           }
@@ -854,7 +970,14 @@ async function handleResponsesNative(
             requestId,
             responseStatus: 200,
             responseTimeMs: totalMs,
-            ...(completed !== undefined ? { responseBody: completed } : {}),
+            ...(completed !== undefined
+              ? {
+                  responseBody:
+                    privacy !== undefined
+                      ? privacy.sanitizeForStorage(completed, { recordFindings: false })
+                      : completed,
+                }
+              : {}),
           });
           emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
         } catch (err) {
@@ -864,7 +987,9 @@ async function handleResponsesNative(
           const status =
             resolved?.status ??
             (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
-          const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
+          const rawMessage =
+            resolved?.message ?? (err instanceof Error ? err.message : String(err));
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           safeEnqueue(
             `event: error\ndata: ${JSON.stringify({ type: "error", error: { message, ...(resolved?.type !== undefined ? { type: resolved.type } : {}), ...(resolved?.code !== undefined ? { code: resolved.code } : {}) } })}\n\n`,
           );
@@ -912,46 +1037,89 @@ async function handleResponsesNative(
       ...(signal !== undefined ? { signal } : {}),
       ...(p !== undefined ? { principal: p } : {}),
     });
+    let clientResponse: Record<string, unknown> = response;
+    if (privacy !== undefined) {
+      await privacy.prepareResponse(response);
+      const sanitizedResponse = privacy.sanitizeResponse(response, "responses", { requestTools });
+      if (sanitizedResponse.blocked !== undefined) {
+        const totalMs = Math.round(performance.now() - started);
+        recordRequestFinish({
+          requestId,
+          responseStatus: sanitizedResponse.blocked.status,
+          responseTimeMs: totalMs,
+          errorMessage: sanitizedResponse.blocked.message,
+          errorType: "PrivacyBlocked",
+        });
+        emit({
+          type: "request.finished",
+          at: nowIso(),
+          status: sanitizedResponse.blocked.status,
+          totalMs,
+          errorType: "PrivacyBlocked",
+          errorMessage: sanitizedResponse.blocked.message,
+        });
+        return privacyBlockedResponse(c, "responses", sanitizedResponse.blocked);
+      }
+      clientResponse = sanitizedResponse.response as Record<string, unknown>;
+    }
+    const storageResponse =
+      privacy !== undefined
+        ? (privacy.sanitizeForStorage(response, { recordFindings: false }) as Record<
+            string,
+            unknown
+          >)
+        : response;
     const compactBody =
       compactSource !== undefined
-        ? compactEndpointResponse(compactSource, normalizeResponsesResponse(response))
+        ? compactEndpointResponse(compactSource, normalizeResponsesResponse(clientResponse))
         : undefined;
-    if (storeEnabled && compactBody === undefined && typeof response["id"] === "string") {
+    if (storeEnabled && compactBody === undefined && typeof storageResponse["id"] === "string") {
+      const responseStoreResponse =
+        privacy !== undefined
+          ? (privacy.sanitizeForResponseStore(response, {
+              recordFindings: false,
+            }) as Record<string, unknown>)
+          : response;
       const chatRequest = responsesRequestToChat(requestDict);
-      const chatResponse = responsesResponseToChatResponse(response);
+      const chatResponse = responsesResponseToChatResponse(responseStoreResponse);
+      const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
       getGlobalResponseStore().set({
-        id: response["id"] as string,
+        id: responseStoreResponse["id"] as string,
         ownerId: responseOwnerId(p),
         model,
         createdAt:
-          typeof response["created_at"] === "number"
-            ? response["created_at"]
+          typeof responseStoreResponse["created_at"] === "number"
+            ? responseStoreResponse["created_at"]
             : Math.floor(Date.now() / 1000),
-        status: typeof response["status"] === "string" ? response["status"] : "completed",
+        status:
+          typeof responseStoreResponse["status"] === "string"
+            ? responseStoreResponse["status"]
+            : "completed",
         messages: buildStoredMessages(
           (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
           chatResponse,
         ),
-        inputItems: responsesInputItemsForStorage(requestDict, response),
-        response,
+        inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+        response: responseStoreResponse,
+        ...(vaultBlob !== undefined ? { vaultBlob } : {}),
         store: true,
       });
     }
     const usage =
-      typeof response["usage"] === "object" && response["usage"] !== null
-        ? (response["usage"] as Record<string, unknown>)
+      typeof clientResponse["usage"] === "object" && clientResponse["usage"] !== null
+        ? (clientResponse["usage"] as Record<string, unknown>)
         : {};
     recordRequestFinish({
       requestId,
       responseStatus: 200,
       responseTimeMs: Math.round(performance.now() - started),
-      responseBody: response,
+      responseBody: storageResponse,
       promptTokens: typeof usage["input_tokens"] === "number" ? usage["input_tokens"] : undefined,
       completionTokens:
         typeof usage["output_tokens"] === "number" ? usage["output_tokens"] : undefined,
       totalTokens: typeof usage["total_tokens"] === "number" ? usage["total_tokens"] : undefined,
     });
-    const normalized = normalizeResponsesResponse(response);
+    const normalized = normalizeResponsesResponse(clientResponse);
     emit({
       type: "request.finished",
       at: nowIso(),
@@ -964,7 +1132,8 @@ async function handleResponsesNative(
       err instanceof RoutingError ? resolveRoutingErrorResponse(err, model) : undefined;
     const status =
       resolved?.status ?? (err instanceof RouteExecutionError ? (err.statusCode ?? 502) : 500);
-    const message = resolved?.message ?? (err instanceof Error ? err.message : String(err));
+    const rawMessage = resolved?.message ?? (err instanceof Error ? err.message : String(err));
+    const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
     const type = resolved?.type ?? (status >= 500 ? "api_error" : "invalid_request_error");
     const raHeaders: Record<string, string> =
       resolved?.retryAfterSeconds !== undefined
@@ -1032,6 +1201,7 @@ async function handleResponsesFusion(
   modelConfig: ModelRoutingConfig,
   isStream: boolean,
   endpointPath: string,
+  privacy?: PrivacyContext,
 ): Promise<Response> {
   const chatRequest = responsesRequestToChat(requestData);
   const fusionResponse = await handleFusionRequest(
@@ -1041,6 +1211,7 @@ async function handleResponsesFusion(
     modelConfig,
     isStream,
     endpointPath,
+    privacy,
   );
   if (!isStream || fusionResponse.body === null) {
     if (isStream) return fusionResponse;
@@ -1059,22 +1230,48 @@ async function handleResponsesFusion(
           : undefined,
       requestTools: Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
     });
-    if (requestData["store"] !== false && typeof response["id"] === "string") {
+    const responseStoreResponse =
+      privacy !== undefined
+        ? (privacy.sanitizeForResponseStore(response, {
+            recordFindings: false,
+          }) as Record<string, unknown>)
+        : response;
+    if (requestData["store"] !== false && typeof responseStoreResponse["id"] === "string") {
+      const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
       getGlobalResponseStore().set({
-        id: response["id"] as string,
+        id: responseStoreResponse["id"] as string,
         ownerId: responseOwnerId(principal(c)),
         model,
         createdAt:
-          typeof response["created_at"] === "number"
-            ? response["created_at"]
+          typeof responseStoreResponse["created_at"] === "number"
+            ? responseStoreResponse["created_at"]
             : Math.floor(Date.now() / 1000),
-        status: typeof response["status"] === "string" ? response["status"] : "completed",
-        messages: buildStoredMessages(
-          (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
-          body,
-        ),
-        inputItems: responsesInputItemsForStorage(requestData, response),
-        response,
+        status:
+          typeof responseStoreResponse["status"] === "string"
+            ? responseStoreResponse["status"]
+            : "completed",
+        messages:
+          privacy !== undefined
+            ? (privacy.sanitizeForResponseStore(
+                buildStoredMessages(
+                  (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+                  body,
+                ),
+                { recordFindings: false },
+              ) as Array<Record<string, unknown>>)
+            : buildStoredMessages(
+                (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+                body,
+              ),
+        inputItems:
+          privacy !== undefined
+            ? (privacy.sanitizeForResponseStore(
+                responsesInputItemsForStorage(requestData, responseStoreResponse),
+                { recordFindings: false },
+              ) as unknown[])
+            : responsesInputItemsForStorage(requestData, responseStoreResponse),
+        response: responseStoreResponse,
+        ...(vaultBlob !== undefined ? { vaultBlob } : {}),
         store: true,
       });
     }
@@ -1131,22 +1328,48 @@ async function handleResponsesFusion(
           model,
           requestTools: Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
         });
-        if (requestData["store"] !== false && typeof response["id"] === "string") {
+        const responseStoreResponse =
+          privacy !== undefined
+            ? (privacy.sanitizeForResponseStore(response, {
+                recordFindings: false,
+              }) as Record<string, unknown>)
+            : response;
+        if (requestData["store"] !== false && typeof responseStoreResponse["id"] === "string") {
+          const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
           getGlobalResponseStore().set({
-            id: response["id"] as string,
+            id: responseStoreResponse["id"] as string,
             ownerId: responseOwnerId(principal(c)),
             model,
             createdAt:
-              typeof response["created_at"] === "number"
-                ? response["created_at"]
+              typeof responseStoreResponse["created_at"] === "number"
+                ? responseStoreResponse["created_at"]
                 : Math.floor(Date.now() / 1000),
-            status: typeof response["status"] === "string" ? response["status"] : "completed",
-            messages: buildStoredMessages(
-              (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
-              responsesStreamStateToChatResponse(state),
-            ),
-            inputItems: responsesInputItemsForStorage(requestData, response),
-            response,
+            status:
+              typeof responseStoreResponse["status"] === "string"
+                ? responseStoreResponse["status"]
+                : "completed",
+            messages:
+              privacy !== undefined
+                ? (privacy.sanitizeForResponseStore(
+                    buildStoredMessages(
+                      (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+                      responsesStreamStateToChatResponse(state),
+                    ),
+                    { recordFindings: false },
+                  ) as Array<Record<string, unknown>>)
+                : buildStoredMessages(
+                    (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
+                    responsesStreamStateToChatResponse(state),
+                  ),
+            inputItems:
+              privacy !== undefined
+                ? (privacy.sanitizeForResponseStore(
+                    responsesInputItemsForStorage(requestData, responseStoreResponse),
+                    { recordFindings: false },
+                  ) as unknown[])
+                : responsesInputItemsForStorage(requestData, responseStoreResponse),
+            response: responseStoreResponse,
+            ...(vaultBlob !== undefined ? { vaultBlob } : {}),
             store: true,
           });
         }
@@ -1156,7 +1379,8 @@ async function handleResponsesFusion(
           // stream already errored/cancelled
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
         safeEnqueue(
           `event: error\ndata: ${JSON.stringify({ type: "error", error: { message } })}\n\n`,
         );
@@ -1261,7 +1485,7 @@ async function handleChatCompletions(
   }
 
   const request = parsed.data;
-  const requestDict: Record<string, unknown> = { ...request };
+  let requestDict: Record<string, unknown> = { ...request };
   if (options.forceStream) requestDict["stream"] = true;
   const isStream = Boolean(requestDict["stream"]);
   const p = principal(c);
@@ -1313,10 +1537,36 @@ async function handleChatCompletions(
     throw err;
   }
 
+  const privacy = privacyContextForRequest(c, {
+    requestId,
+    model: request.model,
+    modelConfig,
+    requestDict,
+    ...(p !== undefined ? { principalId: p.userId ?? p.id } : {}),
+  });
+  let requestTools: unknown[] | undefined;
+  if (privacy !== undefined) {
+    await privacy.prepareRequest(requestDict);
+    const sanitizedRequest = privacy.sanitizeRequest(requestDict, "openai");
+    if (sanitizedRequest.blocked !== undefined) {
+      return privacyBlockedResponse(c, "openai", sanitizedRequest.blocked);
+    }
+    requestDict = sanitizedRequest.request;
+    requestTools = requestToolsFromRequest(requestDict);
+  }
+
   // ── Fusion dispatch ───────────────────────────────────────────────
   if (modelConfig.fusion?.enabled === true) {
     return runWithRequestContext(requestId, () =>
-      handleFusionRequest(c, requestDict, request.model, modelConfig, isStream, endpointPath),
+      handleFusionRequest(
+        c,
+        requestDict,
+        request.model,
+        modelConfig,
+        isStream,
+        endpointPath,
+        privacy,
+      ),
     );
   }
 
@@ -1444,6 +1694,18 @@ async function handleChatCompletions(
                 captureText: captureStreamPayload,
                 maxCapturedChars: MAX_CAPTURED_STREAM_CHARS,
               });
+              const privacyStream =
+                privacy !== undefined
+                  ? createPrivacyStreamProcessor(privacy, "openai", requestTools)
+                  : undefined;
+              const privacyStorageStream =
+                privacy !== undefined
+                  ? createPrivacyStreamProcessor(privacy, "openai", requestTools, {
+                      rehydrate: false,
+                      recordFindings: false,
+                      direction: "storage",
+                    })
+                  : undefined;
               const generator = enforceConfig.enabled
                 ? enforce.stream({
                     logicalModel: request.model,
@@ -1474,14 +1736,38 @@ async function handleChatCompletions(
                     safeEnqueue(`: model-proxy-route ${formatServedRoute(servedRoute)}\n\n`);
                   }
                 }
-                streamUsage.ingest(chunk);
-                if (!clientWantsUsageChunks && isUsageOnlySseChunk(chunk)) continue;
-                if (!safeEnqueue(chunk)) break;
-                recordRequestProgress({
-                  requestId,
-                  streamBytes: Buffer.byteLength(chunk, "utf8"),
-                  streamChunkCount: 1,
-                });
+                if (privacyStorageStream !== undefined) {
+                  for (const storageChunk of privacyStorageStream.push(chunk))
+                    streamUsage.ingest(storageChunk);
+                } else {
+                  streamUsage.ingest(chunk);
+                }
+                const outChunks = privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
+                for (const outChunk of outChunks) {
+                  if (!clientWantsUsageChunks && isUsageOnlySseChunk(outChunk)) continue;
+                  if (!safeEnqueue(outChunk)) break;
+                  recordRequestProgress({
+                    requestId,
+                    streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                    streamChunkCount: 1,
+                  });
+                }
+                if (privacy?.blocked !== undefined) break;
+              }
+              if (privacyStorageStream !== undefined) {
+                for (const storageChunk of await privacyStorageStream.finishAsync())
+                  streamUsage.ingest(storageChunk);
+              }
+              if (privacyStream !== undefined) {
+                for (const outChunk of await privacyStream.finishAsync()) {
+                  if (!clientWantsUsageChunks && isUsageOnlySseChunk(outChunk)) continue;
+                  if (!safeEnqueue(outChunk)) break;
+                  recordRequestProgress({
+                    requestId,
+                    streamBytes: Buffer.byteLength(outChunk, "utf8"),
+                    streamChunkCount: 1,
+                  });
+                }
               }
               try {
                 controller.close();
@@ -1489,6 +1775,24 @@ async function handleChatCompletions(
                 // stream already errored/cancelled
               }
               const totalMs = Math.round(performance.now() - startedAt);
+              if (privacy?.blocked !== undefined) {
+                emit({
+                  type: "request.finished",
+                  at: nowIso(),
+                  status: privacy.blocked.status,
+                  totalMs,
+                  errorMessage: privacy.blocked.message,
+                  errorType: "PrivacyBlocked",
+                });
+                recordRequestFinish({
+                  requestId,
+                  responseStatus: privacy.blocked.status,
+                  responseTimeMs: totalMs,
+                  errorMessage: privacy.blocked.message,
+                  errorType: "PrivacyBlocked",
+                });
+                return;
+              }
               emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
               const usageResult = streamUsage.finish();
               recordRequestFinish({
@@ -1507,9 +1811,11 @@ async function handleChatCompletions(
                   : undefined;
               const status = resolved?.status ?? 500;
               const type = resolved?.type ?? "internal_server_error";
-              const message =
+              const rawMessage =
                 resolved?.message ??
                 (err instanceof Error ? err.message : `Streaming error: ${String(err)}`);
+              const message =
+                privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
               const errorPayload = formatOpenAIError(status, message, type, resolved?.code);
               if (resolved !== undefined && !upstreamChunkSeen) {
                 earlyRoutingFailure = {
@@ -1631,17 +1937,50 @@ async function handleChatCompletions(
           for (const [hk, hv] of Object.entries(servedRouteHeaders(servedRoute))) c.header(hk, hv);
         }
         // Preserve the client-visible model name.
-        const responseObj: Record<string, unknown> = { ...response, model: request.model };
+        let responseObj: Record<string, unknown> = { ...response, model: request.model };
+        if (privacy !== undefined) {
+          await privacy.prepareResponse(responseObj);
+          const sanitizedResponse = privacy.sanitizeResponse(responseObj, "openai", {
+            requestTools,
+          });
+          if (sanitizedResponse.blocked !== undefined) {
+            const totalMs = Math.round(performance.now() - startedAt);
+            recordRequestFinish({
+              requestId,
+              responseStatus: sanitizedResponse.blocked.status,
+              responseTimeMs: totalMs,
+              errorMessage: sanitizedResponse.blocked.message,
+              errorType: "PrivacyBlocked",
+            });
+            emit({
+              type: "request.finished",
+              at: nowIso(),
+              status: sanitizedResponse.blocked.status,
+              totalMs,
+              errorType: "PrivacyBlocked",
+              errorMessage: sanitizedResponse.blocked.message,
+            });
+            return privacyBlockedResponse(c, "openai", sanitizedResponse.blocked);
+          }
+          responseObj = sanitizedResponse.response as Record<string, unknown>;
+        }
 
         const usage = responseObj["usage"];
         const usageObj =
           typeof usage === "object" && usage !== null ? (usage as Record<string, unknown>) : {};
         const totalMs = Math.round(performance.now() - startedAt);
+        const storageResponseObj =
+          privacy !== undefined
+            ? privacy.sanitizeForStorage(
+                { ...response, model: request.model },
+                { recordFindings: false },
+              )
+            : responseObj;
         const finish: Parameters<typeof recordRequestFinish>[0] = {
           requestId,
           responseStatus: 200,
           responseTimeMs: totalMs,
-          responseBody: responseObj,
+          responseBody: storageResponseObj,
         };
         const prompt = usageObj["prompt_tokens"];
         const completion = usageObj["completion_tokens"];
@@ -1656,10 +1995,14 @@ async function handleChatCompletions(
       } catch (err) {
         const totalMs = Math.round(performance.now() - startedAt);
         if (err instanceof RoutingError) {
-          const { status, type, message, code, retryAfterSeconds } = resolveRoutingErrorResponse(
-            err,
-            request.model,
-          );
+          const {
+            status,
+            type,
+            message: rawMessage,
+            code,
+            retryAfterSeconds,
+          } = resolveRoutingErrorResponse(err, request.model);
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           recordRequestFinish({
             requestId,
             responseStatus: status,
@@ -1684,13 +2027,14 @@ async function handleChatCompletions(
         }
         if (err instanceof RouteExecutionError) {
           const status = (err.statusCode ?? 502) as ContentfulStatusCode;
+          const message = privacy !== undefined ? privacy.sanitizeError(err.message) : err.message;
           recordRequestFinish({
             requestId,
             responseStatus: status,
             responseTimeMs: totalMs,
-            errorMessage: err.message,
+            errorMessage: message,
             errorType: err.name,
-            responseBody: formatOpenAIError(status, err.message),
+            responseBody: formatOpenAIError(status, message),
           });
           emit({
             type: "request.finished",
@@ -1698,12 +2042,13 @@ async function handleChatCompletions(
             status,
             totalMs,
             errorType: err.name,
-            errorMessage: err.message,
+            errorMessage: message,
           });
-          return c.json(formatOpenAIError(status, err.message), status);
+          return c.json(formatOpenAIError(status, message), status);
         }
         if (err instanceof EnforceValidationError) {
-          const message = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
+          const rawMessage = `Enforce tool-call validation failed after ${err.attempts} attempts: ${err.lastReason}`;
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           recordRequestFinish({
             requestId,
             responseStatus: 502,
@@ -1722,8 +2067,20 @@ async function handleChatCompletions(
           });
           return c.json(formatOpenAIError(502, message, "api_error"), 502);
         }
-        log.error("unexpected error in chat_completions", { err });
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+        log.error("unexpected error in chat_completions", {
+          err:
+            privacy !== undefined
+              ? {
+                  name: err instanceof Error ? err.name : "Unknown",
+                  message,
+                  stack: privacy.sanitizeError(
+                    err instanceof Error ? (err.stack ?? err.message) : String(err),
+                  ),
+                }
+              : err,
+        });
         const errType = err instanceof Error ? err.name : "Unknown";
         recordRequestFinish({
           requestId,
@@ -1755,6 +2112,8 @@ async function handleChatCompletions(
     nonStreamWork,
     wantsNonStreamKeepalive(modelConfig),
     ctxHeaders,
+    NONSTREAM_KEEPALIVE_MS,
+    privacy !== undefined ? (text) => privacy.sanitizeError(text) : undefined,
   );
 }
 
@@ -1772,11 +2131,13 @@ async function handleFusionRequest(
   modelConfig: ModelRoutingConfig,
   isStream: boolean,
   _endpointPath: string,
+  privacy?: PrivacyContext,
 ): Promise<Response> {
   const requestId: string = c.get("requestId");
   const fusionConfig = modelConfig.fusion;
   const p = principal(c);
   const persistCompletions = completionPersistenceForRequest(p, modelConfig.persist_completions);
+  const requestTools = requestToolsFromRequest(requestDict);
   if (!fusionConfig?.enabled) {
     return c.json(
       formatOpenAIError(400, "Fusion not enabled for this model", "invalid_request_error"),
@@ -1789,9 +2150,14 @@ async function handleFusionRequest(
   const messages = (requestDict["messages"] as unknown[]) ?? [];
   const extraHeaders = buildUpstreamExtraHeaders(c);
 
+  const effectiveFusionConfig =
+    privacy !== undefined && fusionConfig.cache?.enabled === true
+      ? { ...fusionConfig, cache: { ...fusionConfig.cache, enabled: false } }
+      : fusionConfig;
   const fusionCtx: FusionRequestContext = {
+    ...(privacy !== undefined ? { privacy } : {}),
     logicalModel,
-    fusionConfig,
+    fusionConfig: effectiveFusionConfig,
     requestData: requestDict,
     clientProtocol: "openai",
     messages,
@@ -1840,7 +2206,7 @@ async function handleFusionRequest(
   }
 
   if (isStream) {
-    return handleFusionStream(c, fusionRouter, fusionCtx, requestId);
+    return handleFusionStream(c, fusionRouter, fusionCtx, requestId, privacy, requestTools);
   }
 
   // Non-streaming path
@@ -1908,10 +2274,46 @@ async function handleFusionRequest(
       openaiResponse["fusion_trace"] = result.fusionTrace;
     }
 
+    const preRehydrateOpenAiResponse =
+      privacy !== undefined
+        ? (JSON.parse(JSON.stringify(openaiResponse)) as Record<string, unknown>)
+        : openaiResponse;
+    if (privacy !== undefined) {
+      await privacy.prepareResponse(openaiResponse);
+      const sanitized = privacy.sanitizeResponse(openaiResponse, "openai", { requestTools });
+      if (sanitized.blocked !== undefined) {
+        recordRequestFinish({
+          requestId,
+          responseStatus: sanitized.blocked.status,
+          responseTimeMs,
+          errorMessage: sanitized.blocked.message,
+          errorType: "PrivacyBlocked",
+          resolvedModel: result.fusedByModelRouting || logicalModel,
+          resolvedProvider: "fusion",
+        });
+        emit({
+          type: "request.finished",
+          at: nowIso(),
+          status: sanitized.blocked.status,
+          totalMs: responseTimeMs,
+          errorType: "PrivacyBlocked",
+          errorMessage: sanitized.blocked.message,
+        });
+        return privacyBlockedResponse(c, "openai", sanitized.blocked);
+      }
+      const sanitizedResponse = sanitized.response as Record<string, unknown>;
+      openaiResponse.choices = sanitizedResponse["choices"];
+      openaiResponse["fusion_trace"] = sanitizedResponse["fusion_trace"];
+    }
+
     // Pass real usage data to recordRequestFinish for proper cost tracking
     const usage = result.usage;
     const responseUsage = openaiResponse["usage"] as
       { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+    const storageOpenAiResponse =
+      privacy !== undefined
+        ? privacy.sanitizeForStorage(preRehydrateOpenAiResponse, { recordFindings: false })
+        : openaiResponse;
     recordRequestFinish({
       requestId,
       responseStatus: 200,
@@ -1929,7 +2331,7 @@ async function handleFusionRequest(
           : undefined,
       resolvedModel: result.fusedByModelRouting || logicalModel,
       resolvedProvider: "fusion",
-      responseBody: openaiResponse,
+      responseBody: storageOpenAiResponse,
     });
 
     // Emit request.finished with fusionTrace for observability page
@@ -1938,14 +2340,48 @@ async function handleFusionRequest(
       at: nowIso(),
       status: 200,
       totalMs: responseTimeMs,
-      fusionTrace: result.fusionTrace as Record<string, unknown> | undefined,
+      fusionTrace: (privacy !== undefined
+        ? privacy.sanitizeForStorage(result.fusionTrace, { recordFindings: false })
+        : result.fusionTrace) as Record<string, unknown> | undefined,
     });
 
     return c.json(openaiResponse);
   } catch (err) {
     const startedAt = c.get("startedAt") as number;
     const responseTimeMs = Math.round(performance.now() - startedAt);
-    const message = err instanceof Error ? err.message : String(err);
+    if (privacy?.blocked !== undefined) {
+      const blocked = privacy.blocked;
+      emit({
+        type: "route.failed",
+        at: nowIso(),
+        attempt: 1,
+        provider: "fusion",
+        model: logicalModel,
+        errorType: "PrivacyBlocked",
+        message: blocked.message,
+        willFallback: false,
+      });
+      recordRequestFinish({
+        requestId,
+        responseStatus: blocked.status,
+        responseTimeMs,
+        errorMessage: blocked.message,
+        errorType: "PrivacyBlocked",
+        resolvedModel: logicalModel,
+        resolvedProvider: "fusion",
+      });
+      emit({
+        type: "request.finished",
+        at: nowIso(),
+        status: blocked.status,
+        totalMs: responseTimeMs,
+        errorType: "PrivacyBlocked",
+        errorMessage: blocked.message,
+      });
+      return privacyBlockedResponse(c, "openai", blocked);
+    }
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
 
     emit({
       type: "route.failed",
@@ -1990,6 +2426,8 @@ async function handleFusionStream(
   fusionRouter: FusionRouter,
   fusionCtx: FusionRequestContext,
   requestId: string,
+  privacy?: PrivacyContext,
+  requestTools?: unknown[],
 ): Promise<Response> {
   const startedAt: number = c.get("startedAt");
 
@@ -2027,18 +2465,35 @@ async function handleFusionStream(
         }
       }, 2_500);
 
+      const privacyStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "openai", requestTools)
+          : undefined;
       try {
         const generator = fusionRouter.stream(fusionCtx);
         for await (const event of generator) {
           if (event.trim() === "data: [DONE]") {
             continue;
           }
-          if (!safeEnqueue(event)) break;
-          lastWrite = Date.now();
+          const outEvents = privacyStream !== undefined ? privacyStream.push(event) : [event];
+          for (const outEvent of outEvents) {
+            if (!safeEnqueue(outEvent)) break;
+            lastWrite = Date.now();
+          }
+          if (privacy?.blocked !== undefined) break;
+        }
+        if (privacyStream !== undefined) {
+          for (const outEvent of await privacyStream.finishAsync()) {
+            if (!safeEnqueue(outEvent)) break;
+            lastWrite = Date.now();
+          }
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        safeEnqueue(`data: ${JSON.stringify({ error: message })}\n\n`);
+        if (privacy?.blocked === undefined) {
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
+          safeEnqueue(`data: ${JSON.stringify({ error: message })}\n\n`);
+        }
       } finally {
         clearInterval(heartbeat);
         safeEnqueue("data: [DONE]\n\n");
@@ -2050,6 +2505,8 @@ async function handleFusionStream(
       }
 
       const responseTimeMs = Math.round(performance.now() - startedAt);
+      const blocked = privacy?.blocked;
+      const responseStatus = blocked?.status ?? 200;
 
       // Stream started event
       emit({
@@ -2063,23 +2520,40 @@ async function handleFusionStream(
         keyHint: "fusion",
       });
 
-      // Emit stream finished as route.succeeded — must use latencyMs not durationMs
-      emit({
-        type: "route.succeeded",
-        at: nowIso(),
-        attempt: 1,
-        provider: "fusion",
-        model: "fusion-stream",
-        latencyMs: responseTimeMs,
-      });
+      if (blocked !== undefined) {
+        emit({
+          type: "route.failed",
+          at: nowIso(),
+          attempt: 1,
+          provider: "fusion",
+          model: "fusion-stream",
+          errorType: "PrivacyBlocked",
+          message: blocked.message,
+          willFallback: false,
+        });
+      } else {
+        // Emit stream finished as route.succeeded — must use latencyMs not durationMs
+        emit({
+          type: "route.succeeded",
+          at: nowIso(),
+          attempt: 1,
+          provider: "fusion",
+          model: "fusion-stream",
+          latencyMs: responseTimeMs,
+        });
+      }
 
-      const fusionUsage = fusionUsageFromTrace(fusionCtx.streamFusionTrace);
+      const fusionUsage =
+        blocked === undefined ? fusionUsageFromTrace(fusionCtx.streamFusionTrace) : undefined;
       recordRequestFinish({
         requestId,
-        responseStatus: 200,
+        responseStatus,
         responseTimeMs,
         resolvedModel: "fusion-stream",
         resolvedProvider: "fusion",
+        ...(blocked !== undefined
+          ? { errorMessage: blocked.message, errorType: "PrivacyBlocked" }
+          : {}),
         ...(fusionUsage !== undefined
           ? {
               promptTokens: fusionUsage.promptTokens,
@@ -2094,11 +2568,17 @@ async function handleFusionStream(
       const streamFinishEvent: Record<string, unknown> = {
         type: "request.finished",
         at: nowIso(),
-        status: 200,
+        status: responseStatus,
         totalMs: responseTimeMs,
+        ...(blocked !== undefined
+          ? { errorMessage: blocked.message, errorType: "PrivacyBlocked" }
+          : {}),
       };
       if (fusionCtx.streamFusionTrace !== undefined) {
-        streamFinishEvent["fusionTrace"] = fusionCtx.streamFusionTrace;
+        streamFinishEvent["fusionTrace"] =
+          privacy !== undefined
+            ? privacy.sanitizeForStorage(fusionCtx.streamFusionTrace, { recordFindings: false })
+            : fusionCtx.streamFusionTrace;
       }
       emit(streamFinishEvent as never);
     },

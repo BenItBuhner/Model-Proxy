@@ -33,7 +33,7 @@ describe("bundle import option transitions", () => {
 
     expect(next).toEqual({
       conflict_policy: "skip",
-      sections: { providers: true, models: true, env: true },
+      sections: { providers: true, models: true, env: true, privacy: true },
       strict: true,
     });
     expect(current.conflict_policy).toBe("overwrite");
@@ -45,13 +45,18 @@ describe("bundle import option transitions", () => {
     const withoutModels = withSection(current, "models", false);
     const withoutEnv = withSection(withoutModels, "env", false);
 
-    expect(withoutModels.sections).toEqual({ providers: true, models: false, env: true });
+    expect(withoutModels.sections).toEqual({
+      providers: true,
+      models: false,
+      env: true,
+      privacy: true,
+    });
     expect(withoutEnv).toEqual({
       conflict_policy: "skip",
-      sections: { providers: true, models: false, env: false },
+      sections: { providers: true, models: false, env: false, privacy: true },
       strict: true,
     });
-    expect(current.sections).toEqual({ providers: true, models: true, env: true });
+    expect(current.sections).toEqual({ providers: true, models: true, env: true, privacy: true });
   });
 
   it("computes strict transitions without retaining stale sections", () => {
@@ -160,7 +165,7 @@ describe("bundle apply confirmation", () => {
     const text = bundleApplyConfirmation(diff, {
       conflict_policy: "overwrite",
       strict: false,
-      sections: { providers: true, models: false, env: true },
+      sections: { providers: true, models: false, env: true, privacy: false },
     });
     expect(text).toContain("conflicts: overwrite");
     expect(text).toContain("providers: 1 added, 2 overwritten");

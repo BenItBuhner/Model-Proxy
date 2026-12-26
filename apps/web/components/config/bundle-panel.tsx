@@ -313,8 +313,8 @@ export function BundlePanel({ onApplied }: { onApplied?: () => void }): React.Re
             </fieldset>
             <fieldset disabled={busy}>
               <legend className="mb-1.5 text-xs text-bone-500">Sections</legend>
-              <div className="grid grid-cols-3 gap-1">
-                {(["providers", "models", "env"] as const).map((section) => {
+              <div className="grid grid-cols-4 gap-1">
+                {(["providers", "models", "env", "privacy"] as const).map((section) => {
                   const active = options.sections[section];
                   return (
                     <button

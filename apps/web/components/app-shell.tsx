@@ -25,6 +25,7 @@ import {
   Moon,
   Network,
   Server,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Users,
@@ -69,6 +70,7 @@ const NAV: NavItem[] = [
     icon: SlidersHorizontal,
     group: "admin",
   },
+  { label: "Privacy", href: "/privacy", audience: "admin", icon: ShieldCheck, group: "admin" },
   {
     label: "Test environment",
     href: "/test-environment",
