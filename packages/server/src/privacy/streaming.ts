@@ -242,7 +242,7 @@ export class PrivacyStreamProcessor {
       if (span.start < safeLen && span.end > safeLen) safeLen = span.start;
     }
     const partialSecret =
-      /(?:^|[^A-Za-z0-9_])((?:sk-(?:proj-|svcacct-|admin-)?|sk-ant-|AKIA|ASIA|gh[pousr]_|xox[baprs]-|AIza|eyJ|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+)[A-Za-z0-9._~+\/-]*)$/i.exec(
+      /(?:^|[^A-Za-z0-9_])((?:sk-(?:proj-|svcacct-|admin-)?|sk-ant-|AKIA|ASIA|gh[pousr]_|xox[baprs]-|AIza|eyJ|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+)[A-Za-z0-9._~+/-]*)$/i.exec(
         buffer.text,
       );
     if (partialSecret !== null) {

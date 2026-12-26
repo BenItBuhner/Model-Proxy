@@ -257,6 +257,7 @@ class FailingFakeProvider implements BaseProvider {
 
   async *streamOpenAI(args: OpenAICallArgs): AsyncGenerator<string, void, unknown> {
     LeakFakeProvider.captured.push({ provider: this.providerName, method: "streamOpenAI", args });
+    yield* [];
     throw new ProviderTimeoutError("intentional upstream failure", 1);
   }
 }
