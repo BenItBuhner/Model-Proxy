@@ -17,8 +17,7 @@ export const CODEX_OAUTH_DEFAULT_ISSUER = "https://auth.openai.com";
 export const CODEX_OAUTH_SCOPE = "openid profile email offline_access";
 export const CODEX_OAUTH_REDIRECT_PORT = 1455;
 export const CODEX_OAUTH_REDIRECT_PATH = "/auth/callback";
-export const CODEX_OAUTH_REDIRECT_URI =
-  `http://localhost:${CODEX_OAUTH_REDIRECT_PORT}${CODEX_OAUTH_REDIRECT_PATH}`;
+export const CODEX_OAUTH_REDIRECT_URI = `http://localhost:${CODEX_OAUTH_REDIRECT_PORT}${CODEX_OAUTH_REDIRECT_PATH}`;
 
 const CODEX_AUTH_CLAIM = "https://api.openai.com/auth";
 const FLOW_TTL_MS = 15 * 60 * 1000;
@@ -55,7 +54,6 @@ export interface PendingCodexFlow {
   state: string;
   authorizeUrl: string;
   ownerUserId: string | undefined;
-  shared: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -72,7 +70,6 @@ export interface CodexDeviceFlow {
   verificationUrl: string;
   intervalMs: number;
   ownerUserId: string | undefined;
-  shared: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -117,9 +114,7 @@ export function identityFromTokens(tokens: CodexTokenResponse): CodexAccountIden
   return {
     email: claims?.email,
     accountId:
-      claims?.chatgpt_account_id ??
-      auth?.chatgpt_account_id ??
-      claims?.organizations?.[0]?.id,
+      claims?.chatgpt_account_id ?? auth?.chatgpt_account_id ?? claims?.organizations?.[0]?.id,
     plan: claims?.chatgpt_plan_type ?? auth?.chatgpt_plan_type,
     subject: claims?.sub,
   };
@@ -149,11 +144,12 @@ export function buildAuthorizeUrl(options: {
  * Starts one browser PKCE flow. Multiple flows may remain pending at once:
  * every state has an independent verifier and account owner.
  */
-export function beginCodexBrowserFlow(input: {
-  ownerUserId?: string;
-  shared?: boolean;
-  startCallbackServer?: boolean;
-} = {}): PendingCodexFlow {
+export function beginCodexBrowserFlow(
+  input: {
+    ownerUserId?: string;
+    startCallbackServer?: boolean;
+  } = {},
+): PendingCodexFlow {
   pruneExpiredFlows();
   const pkce = generatePkce();
   const state = randomBytes(32).toString("base64url");
@@ -166,7 +162,6 @@ export function beginCodexBrowserFlow(input: {
     verifier: pkce.verifier,
     authorizeUrl: buildAuthorizeUrl({ challenge: pkce.challenge, state, issuer }),
     ownerUserId: input.ownerUserId,
-    shared: input.shared === true,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + FLOW_TTL_MS).toISOString(),
     issuer,
@@ -212,7 +207,6 @@ export async function completeCodexBrowserFlow(input: {
   });
   return createCodexAccountFromTokens(tokens, {
     ownerUserId: flow.ownerUserId,
-    shared: flow.shared,
   });
 }
 
@@ -254,7 +248,7 @@ export async function refreshCodexAccount(account: ProviderAccount): Promise<Pro
 
 export function createCodexAccountFromTokens(
   tokens: CodexTokenResponse,
-  input: { ownerUserId?: string; shared?: boolean; label?: string } = {},
+  input: { ownerUserId?: string; label?: string } = {},
 ): ProviderAccount {
   const identity = identityFromTokens(tokens);
   return createAccount({
@@ -269,7 +263,6 @@ export function createCodexAccountFromTokens(
     idToken: tokens.id_token,
     expiresAt: tokenUpdate(tokens).expiresAt,
     ownerUserId: input.ownerUserId,
-    shared: input.shared,
     metadata: {
       subject: identity.subject,
       issuer: codexOAuthIssuer(),
@@ -280,10 +273,11 @@ export function createCodexAccountFromTokens(
 
 // -- Device authorization (recommended for hosted/headless deployments) ------
 
-export async function beginCodexDeviceFlow(input: {
-  ownerUserId?: string;
-  shared?: boolean;
-} = {}): Promise<CodexDeviceFlow> {
+export async function beginCodexDeviceFlow(
+  input: {
+    ownerUserId?: string;
+  } = {},
+): Promise<CodexDeviceFlow> {
   const issuer = codexOAuthIssuer();
   const response = await fetch(`${issuer}/api/accounts/deviceauth/usercode`, {
     method: "POST",
@@ -318,7 +312,6 @@ export async function beginCodexDeviceFlow(input: {
     verificationUrl: `${issuer}/codex/device`,
     intervalMs: Math.max(Number.isFinite(intervalSeconds) ? intervalSeconds : 5, 1) * 1_000,
     ownerUserId: input.ownerUserId,
-    shared: input.shared === true,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + FLOW_TTL_MS).toISOString(),
   };
@@ -329,7 +322,8 @@ export async function pollCodexDeviceFlow(
   signal?: AbortSignal,
 ): Promise<ProviderAccount> {
   while (Date.parse(flow.expiresAt) > Date.now()) {
-    if (signal?.aborted === true) throw new DOMException("Device authorization aborted", "AbortError");
+    if (signal?.aborted === true)
+      throw new DOMException("Device authorization aborted", "AbortError");
     const response = await fetch(`${codexOAuthIssuer()}/api/accounts/deviceauth/token`, {
       method: "POST",
       headers: {
@@ -347,10 +341,7 @@ export async function pollCodexDeviceFlow(
         authorization_code?: unknown;
         code_verifier?: unknown;
       };
-      if (
-        typeof data.authorization_code !== "string" ||
-        typeof data.code_verifier !== "string"
-      ) {
+      if (typeof data.authorization_code !== "string" || typeof data.code_verifier !== "string") {
         throw new Error("Codex device authorization returned an invalid token response");
       }
       const tokens = await exchangeCodexCode({
@@ -360,7 +351,6 @@ export async function pollCodexDeviceFlow(
       });
       return createCodexAccountFromTokens(tokens, {
         ownerUserId: flow.ownerUserId,
-        shared: flow.shared,
       });
     }
     if (response.status !== 403 && response.status !== 404) {
@@ -391,12 +381,13 @@ export function defaultCodexAuthPath(): string {
     : join(homedir(), ".codex", "auth.json");
 }
 
-export function importCodexAuthFile(input: {
-  path?: string;
-  ownerUserId?: string;
-  shared?: boolean;
-  label?: string;
-} = {}): ProviderAccount {
+export function importCodexAuthFile(
+  input: {
+    path?: string;
+    ownerUserId?: string;
+    label?: string;
+  } = {},
+): ProviderAccount {
   const path = input.path ?? defaultCodexAuthPath();
   const file = JSON.parse(readFileSync(path, "utf8")) as CodexAuthFile;
   const nested = file.tokens ?? {};
@@ -427,7 +418,6 @@ export function importCodexAuthFile(input: {
     },
     {
       ownerUserId: input.ownerUserId,
-      shared: input.shared,
       label: input.label,
     },
   );
@@ -485,7 +475,6 @@ function publicFlow(flow: InternalPendingFlow): PendingCodexFlow {
     state: flow.state,
     authorizeUrl: flow.authorizeUrl,
     ownerUserId: flow.ownerUserId,
-    shared: flow.shared,
     createdAt: flow.createdAt,
     expiresAt: flow.expiresAt,
   };
@@ -556,9 +545,11 @@ function callbackPage(success: boolean, message: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
+  return (
+    `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
     `<body style="font-family:system-ui;padding:3rem;background:#111;color:#eee">` +
-    `<h1>${title}</h1><p>${safe}</p><p>You can close this window.</p></body></html>`;
+    `<h1>${title}</h1><p>${safe}</p><p>You can close this window.</p></body></html>`
+  );
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {

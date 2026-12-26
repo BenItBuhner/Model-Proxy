@@ -6,11 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { listModels, type ModelListItem } from "@/lib/endpoints";
 import type { ReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
-import type {
-  EnforceOverride,
-  ParamState,
-  Protocol,
-} from "@/lib/test-session";
+import type { EnforceOverride, ParamState, Protocol } from "@/lib/test-session";
 
 interface ComposerProps {
   protocol: Protocol;
@@ -46,10 +42,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function updateParam<K extends keyof ParamState>(
-    key: K,
-    value: ParamState[K],
-  ): void {
+  function updateParam<K extends keyof ParamState>(key: K, value: ParamState[K]): void {
     props.onParamsChange({ ...props.params, [key]: value });
   }
 
@@ -57,19 +50,21 @@ export function Composer(props: ComposerProps): React.ReactElement {
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-auto p-5 space-y-5">
         {/* Protocol */}
-        <div>
-          <Label>Wire protocol</Label>
+        <fieldset>
+          <legend className="pb-1.5 text-xs text-bone-500">Wire protocol</legend>
           <div className="grid grid-cols-2 gap-2">
             {(["openai", "anthropic"] as const).map((p) => {
               const active = props.protocol === p;
               return (
                 <button
                   key={p}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => props.onProtocolChange(p)}
                   className={
                     active
-                      ? "h-9 font-mono text-[11px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
-                      : "h-9 font-mono text-[11px] uppercase tracking-[0.14em] bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900"
+                      ? "h-9 text-xs bg-ink-700 text-bone-900 shadow-edge"
+                      : "h-9 text-xs bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900 rounded-lg"
                   }
                 >
                   {p === "openai" ? "OpenAI /v1/chat" : "Anthropic /v1/messages"}
@@ -77,17 +72,21 @@ export function Composer(props: ComposerProps): React.ReactElement {
               );
             })}
           </div>
-        </div>
+        </fieldset>
 
         {/* Model */}
         <div>
-          <Label hint={error !== undefined ? error : `${models.length} available`}>
+          <Label
+            htmlFor="test-logical-model"
+            hint={error !== undefined ? error : `${models.length} available`}
+          >
             Logical model
           </Label>
           <select
+            id="test-logical-model"
             value={props.logicalModel}
             onChange={(e) => props.onLogicalModelChange(e.target.value)}
-            className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+            className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
           >
             {props.logicalModel.length === 0 ? <option value="">- pick a model -</option> : null}
             {models.map((m) => (
@@ -102,12 +101,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
 
         {/* Parameters */}
         <div className="space-y-3">
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-            Sampling
-          </div>
+          <div className="text-xs text-bone-300">Sampling</div>
           <div className="grid grid-cols-2 gap-3">
             <ParamInput
-              label="temperature"
+              label="Temperature"
               value={props.params.temperature}
               step={0.05}
               min={0}
@@ -131,7 +128,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               int
             />
             <ParamInput
-              label="presence"
+              label="Presence"
               value={props.params.presence_penalty}
               step={0.1}
               min={-2}
@@ -140,7 +137,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               hideOnAnthropic={props.protocol === "anthropic"}
             />
             <ParamInput
-              label="frequency"
+              label="Frequency"
               value={props.params.frequency_penalty}
               step={0.1}
               min={-2}
@@ -151,6 +148,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
           </div>
           <div>
             <Label
+              htmlFor="test-reasoning-effort"
               hint={
                 props.params.reasoning_effort !== undefined
                   ? props.protocol === "anthropic"
@@ -162,6 +160,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               Reasoning effort
             </Label>
             <select
+              id="test-reasoning-effort"
               value={props.params.reasoning_effort ?? ""}
               onChange={(e) =>
                 updateParam(
@@ -169,20 +168,21 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   e.target.value === "" ? undefined : (e.target.value as ReasoningEffort),
                 )
               }
-              className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+              className="h-9 w-full bg-ink-700 px-3 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
             >
-              <option value="">default (not sent)</option>
-              <option value="minimal">minimal</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
+              <option value="">Default (not sent)</option>
+              <option value="minimal">Minimal</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
             </select>
           </div>
         </div>
 
         <div>
-          <Label>Stop sequences (one per line)</Label>
+          <Label htmlFor="test-stop-sequences">Stop sequences (one per line)</Label>
           <textarea
+            id="test-stop-sequences"
             rows={3}
             value={(props.params.stop ?? []).join("\n")}
             onChange={(e) =>
@@ -194,18 +194,19 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   .filter((s) => s.length > 0),
               )
             }
-            className="max-h-28 min-h-[4.5rem] w-full resize-y bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+            className="max-h-28 min-h-[4.5rem] w-full resize-y bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
           />
         </div>
 
         {props.protocol === "anthropic" ? (
           <div>
-            <Label>System prompt (Anthropic only)</Label>
+            <Label htmlFor="test-system-prompt">System prompt (Anthropic only)</Label>
             <textarea
+              id="test-system-prompt"
               rows={3}
               value={props.params.system ?? ""}
               onChange={(e) => updateParam("system", e.target.value)}
-              className="w-full bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono"
+              className="w-full bg-ink-700 px-3 py-2 text-sm text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none font-mono rounded-lg"
             />
           </div>
         ) : null}
@@ -215,6 +216,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
         {/* Toggles */}
         <div className="space-y-4">
           <Switch
+            id="test-streaming"
             label="Streaming"
             hint={props.params.stream ? "SSE / incremental" : "wait for full response"}
             checked={props.params.stream}
@@ -222,21 +224,26 @@ export function Composer(props: ComposerProps): React.ReactElement {
           />
           {props.protocol === "openai" ? (
             <Switch
+              id="test-response-format-json"
               label="response_format = json_object"
-              hint="some providers require 'json' in prompt"
+              hint="Some providers require 'json' in prompt"
               checked={props.params.response_format_json === true}
               onChange={(v) => updateParam("response_format_json", v)}
             />
           ) : null}
 
           <div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-500 pb-1.5 flex items-center justify-between">
+            <div className="text-xs text-bone-500 pb-1.5 flex items-center justify-between">
               <span>Enforce tool-call (this request)</span>
               {props.params.enforceOverride !== "default" ? (
-                <Badge tone="phosphor">override</Badge>
+                <Badge tone="phosphor">Override</Badge>
               ) : null}
             </div>
-            <div className="grid grid-cols-3 gap-1">
+            <div
+              className="grid grid-cols-3 gap-1"
+              role="group"
+              aria-label="Enforce tool-call override"
+            >
               {(
                 [
                   { key: "default", label: "Default" },
@@ -248,11 +255,13 @@ export function Composer(props: ComposerProps): React.ReactElement {
                 return (
                   <button
                     key={opt.key}
+                    type="button"
+                    aria-pressed={active}
                     onClick={() => updateParam("enforceOverride", opt.key)}
                     className={
                       active
-                        ? "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
-                        : "h-8 font-mono text-[10px] uppercase tracking-[0.14em] bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900"
+                        ? "h-8 text-xs bg-ink-700 text-bone-900 shadow-edge"
+                        : "h-8 text-xs bg-ink-700 text-bone-500 shadow-edge hover:text-bone-900 rounded-lg"
                     }
                   >
                     {opt.label}
@@ -287,10 +296,12 @@ function ParamInput({
   hideOnAnthropic?: boolean;
 }): React.ReactElement | null {
   if (hideOnAnthropic) return null;
+  const inputId = `test-param-${label.replace(/[^a-z0-9]+/gi, "-")}`;
   return (
     <div>
-      <Label>{label}</Label>
+      <Label htmlFor={inputId}>{label}</Label>
       <Input
+        id={inputId}
         type="number"
         step={step}
         min={min}

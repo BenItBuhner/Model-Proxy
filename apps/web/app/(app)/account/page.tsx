@@ -2,21 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  formatCount,
-  formatLimit,
-  formatPercent,
-  formatUsd,
-  formatUsdLimit,
-} from "@/lib/format";
+import { formatCount, formatLimit, formatPercent, formatUsd, formatUsdLimit } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { KV, MetricCard } from "@/components/ui/metric-card";
-import { Badge } from "@/components/ui/badge";
+import { StatusDot } from "@/components/ui/badge";
+import { ConnectionExample, CopyButton } from "@/components/connection-example";
+import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Panel, PanelBody } from "@/components/ui/panel";
-import { Table, Thead, Tr, Th, Td, EmptyRow } from "@/components/ui/table";
-import { ProviderAccountsSection } from "@/components/account/provider-accounts";
+
 import {
   createUserApiKey,
   deleteUserApiKey,
@@ -73,7 +68,9 @@ function AccountBody(): React.ReactElement {
       if (analyticsResult.status === "fulfilled") setAnalytics(analyticsResult.value.summary);
       if (limitsResult.status === "fulfilled") setLimits(limitsResult.value.limits);
       if (modelsResult.status === "fulfilled") {
-        setModels(modelsResult.value.data.map((model) => model.id).sort((a, b) => a.localeCompare(b)));
+        setModels(
+          modelsResult.value.data.map((model) => model.id).sort((a, b) => a.localeCompare(b)),
+        );
       }
       if (me.status === "rejected") {
         setError((me.reason as Error).message);
@@ -81,6 +78,10 @@ function AccountBody(): React.ReactElement {
     });
     reloadKeys();
   }, [reloadKeys]);
+
+  const [section, setSection] = useState("API keys");
+  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     load();
@@ -91,16 +92,26 @@ function AccountBody(): React.ReactElement {
   const generate = async (): Promise<void> => {
     setError(undefined);
     try {
-      const result = await createUserApiKey(label);
+      setSaving(true);
+      const result = await createUserApiKey(label.trim());
+      setCreating(false);
+      setLabel("Default key");
       setFreshKey(result.api_key.key);
       reloadKeys();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
   const removeKey = async (key: UserApiKeySummary): Promise<void> => {
-    if (!window.confirm(`Delete API key "${key.label ?? key.keyPrefix}"? It will stop working immediately.`)) return;
+    if (
+      !window.confirm(
+        `Delete API key "${key.label ?? key.keyPrefix}"? It will stop working immediately.`,
+      )
+    )
+      return;
     setError(undefined);
     setBusyKeyId(key.id);
     try {
@@ -119,169 +130,214 @@ function AccountBody(): React.ReactElement {
       : undefined;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-[920px] space-y-8">
       <PageHeader
-        eyebrow="account"
         title="Account"
-        description="Your usage, API keys, limits, and provider subscription accounts."
+        actions={
+          section === "API keys" && !creating && !freshKey ? (
+            <Button onClick={() => setCreating(true)}>
+              <Plus size={16} />
+              New key
+            </Button>
+          ) : undefined
+        }
       />
-      {error !== undefined ? (
-        <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
-          <span className="text-alert-500">{error}</span>
-        </div>
-      ) : null}
-
-      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          label="Requests"
-          value={analytics !== undefined ? formatCount(analytics.totalRequests) : "…"}
-          sublabel={analytics !== undefined ? `${analytics.activeRequests} running · ${formatCount(analytics.failedRequests)} failed` : undefined}
-        />
-        <MetricCard
-          label="Tokens"
-          value={analytics !== undefined ? formatCount(analytics.totalTokens) : "…"}
-          sublabel={analytics !== undefined ? `in ${formatCount(analytics.promptTokens)} · out ${formatCount(analytics.completionTokens)}` : undefined}
-        />
-        <MetricCard
-          label="Cache hit rate"
-          value={analytics !== undefined ? formatPercent(cacheRate) : "…"}
-          sublabel={analytics !== undefined ? `${formatCount(analytics.cacheHits)} hits · ${formatCount(analytics.matchedTokens)} matched` : undefined}
-        />
-        <MetricCard
-          label="Saved"
-          value={analytics !== undefined ? formatUsd(analytics.savedCostUsd) : "…"}
-          sublabel={analytics !== undefined ? `${formatUsd(analytics.userCostUsd)} spend · ${formatUsd(analytics.typicalCostUsd)} typical` : undefined}
-        />
+      <div className="flex gap-6 border-b border-ink-500">
+        {["API keys", "Models", "Profile & limits"].map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={section === name}
+            onClick={() => setSection(name)}
+            className="border-b-2 border-transparent pb-3 text-sm font-medium text-bone-300 hover:text-bone-900 aria-pressed:border-phosphor-500 aria-pressed:text-bone-900"
+          >
+            {name}
+          </button>
+        ))}
       </div>
-
-      <div className="grid gap-5 xl:grid-cols-3">
-        <Panel
-          title="api keys"
-          subtitle="keys authenticate against /v1 - shown once at creation"
-          accent
-          className="xl:col-span-2"
-        >
-          <PanelBody className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
-              <div>
+      {error && (
+        <p role="alert" className="text-sm text-alert-500">
+          {error}
+        </p>
+      )}
+      {section === "API keys" ? (
+        <>
+          {creating && (
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void generate();
+              }}
+            >
+              <div className="min-w-40 flex-1">
                 <Label htmlFor="key-label">Key label</Label>
-                <Input id="key-label" value={label} onChange={(event) => setLabel(event.target.value)} />
+                <Input
+                  id="key-label"
+                  required
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                />
               </div>
-              <Button onClick={() => void generate()}>generate key</Button>
-            </div>
-            {freshKey !== undefined ? (
-              <div className="space-y-1">
-                <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor-500">
-                  copy now - this key is not shown again
-                </div>
-                <pre className="overflow-auto bg-ink-900 p-3 text-xs text-bone-900">{freshKey}</pre>
+              <Button disabled={saving || !label.trim()}>Generate key</Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => setCreating(false)}
+              >
+                Cancel
+              </Button>
+            </form>
+          )}
+          {freshKey && (
+            <div role="status" className="space-y-3 rounded-xl bg-phosphor-50 p-5">
+              <p className="font-medium">Save this key now. You won’t see it again.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="select-all break-all text-xs">{freshKey}</code>
+                <CopyButton value={freshKey} label="Copy new key" />
+                <Button size="sm" onClick={() => setFreshKey(undefined)}>
+                  Done
+                </Button>
               </div>
-            ) : null}
-            <div className="border-t border-ink-500 pt-3">
-              {keysError !== undefined ? (
-                <div className="font-mono text-[11px] text-alert-500">failed to load keys: {keysError}</div>
-              ) : keys === undefined ? (
-                <div className="font-mono text-[11px] text-bone-300">loading keys…</div>
-              ) : keys.length === 0 ? (
-                <div className="font-mono text-[11px] text-bone-300">no keys yet - generate one above</div>
-              ) : (
-                <Table>
-                  <Thead>
-                    <Tr>
-                      <Th>Label</Th>
-                      <Th>Key</Th>
-                      <Th align="center" width="12ch">Status</Th>
-                      <Th align="right" width="14ch">Last used</Th>
-                      <Th align="right" width="10ch">Actions</Th>
-                    </Tr>
-                  </Thead>
-                  <tbody>
-                    {keys.map((key) => (
-                      <Tr key={key.id}>
-                        <Td className="text-bone-900">{key.label ?? "-"}</Td>
-                        <Td className="text-bone-500">
-                          {key.keyPrefix}…{key.keyLastFour}
-                        </Td>
-                        <Td align="center">
-                          <Badge tone={key.status === "active" ? "phosphor" : "muted"}>{key.status}</Badge>
-                        </Td>
-                        <Td align="right" className="text-bone-300">
-                          {key.lastUsedAt !== undefined ? new Date(key.lastUsedAt).toLocaleString() : "never"}
-                        </Td>
-                        <Td align="right">
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={busyKeyId !== undefined}
-                            onClick={() => void removeKey(key)}
-                          >
-                            delete
-                          </Button>
-                        </Td>
-                      </Tr>
-                    ))}
-                  </tbody>
-                </Table>
-              )}
             </div>
-          </PanelBody>
-        </Panel>
-
-        <Panel title="profile" accent>
-          <PanelBody className="space-y-3">
-            <KV label="Email" value={principal?.email ?? "legacy owner session"} />
-            <KV label="Role" value={principal?.role ?? "unknown"} />
-            <KV label="Completion logging" value={principal?.completionLoggingEnabled ? "enabled" : "disabled"} />
-            <div className="hairline" />
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em]">
-              <Link href="/usage" className="text-phosphor-500 hover:text-phosphor-400">
-                open usage dashboard →
-              </Link>
-            </div>
-          </PanelBody>
-        </Panel>
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-3">
-        <Panel title="allowed models" className="xl:col-span-2">
-          <PanelBody>
-            {models.length === 0 ? (
-              <div className="font-mono text-xs text-bone-300">No models are currently assigned to this account.</div>
+          )}
+          <section aria-label="API keys" className="divide-y divide-ink-500">
+            {keysError ? (
+              <p role="alert">{keysError}</p>
+            ) : keys === undefined ? (
+              <p>Loading keys…</p>
+            ) : keys.length === 0 ? (
+              <p className="py-5 text-bone-500">Create your first key to connect a client.</p>
             ) : (
-              <div className="grid gap-2 md:grid-cols-2">
-                {models.map((model) => (
-                  <div key={model} className="border border-ink-500 bg-ink-800 px-3 py-2 font-mono text-xs text-bone-900">
-                    {model}
+              keys.map((key) => (
+                <div key={key.id} className="flex items-center gap-3 py-4 sm:gap-5">
+                  <div className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-ink-700 sm:grid">
+                    <KeyRound size={18} />
                   </div>
-                ))}
-              </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-medium text-bone-900">
+                      {key.label ?? "Untitled key"}
+                    </div>
+                    <code className="break-all text-xs text-bone-500">
+                      {key.keyPrefix}…{key.keyLastFour}
+                    </code>
+                    <div className="mt-1 text-xs text-bone-300 sm:hidden">
+                      {key.lastUsedAt
+                        ? "Last used " + new Date(key.lastUsedAt).toLocaleDateString()
+                        : "Never used"}
+                    </div>
+                  </div>
+                  <span className="flex items-center gap-2 text-[13px] capitalize">
+                    <StatusDot tone={key.status === "active" ? "phosphor" : "muted"} />
+                    {key.status}
+                  </span>
+                  <span className="hidden min-w-36 text-right text-[13px] text-bone-300 sm:block">
+                    {key.lastUsedAt
+                      ? "Last used " + new Date(key.lastUsedAt).toLocaleDateString()
+                      : "Never used"}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    aria-label={"Delete " + (key.label ?? key.keyPrefix)}
+                    title="Delete key"
+                    className="px-2 hover:text-alert-500"
+                    disabled={busyKeyId !== undefined}
+                    onClick={() => void removeKey(key)}
+                  >
+                    <Trash2 size={16} />
+                  </Button>
+                </div>
+              ))
             )}
-          </PanelBody>
-        </Panel>
-        <Panel title="limits">
-          <PanelBody className="space-y-3">
-            <KV label="Requests / minute" value={formatLimit(limits?.requestsPerMinute)} />
-            <KV label="Requests / day" value={formatLimit(limits?.requestsPerDay)} />
-            <KV label="Tokens / day" value={formatLimit(limits?.tokensPerDay)} />
-            <KV label="Cost / day" value={formatUsdLimit(limits?.costUsdPerDay)} />
-            <KV label="Concurrent" value={formatLimit(limits?.concurrentRequests)} />
-          </PanelBody>
-        </Panel>
-      </div>
-
-      <div className="space-y-4 border-t border-ink-500 pt-6">
-        <div>
-          <h2 className="font-mono text-[12px] uppercase tracking-[0.2em] text-bone-900">
-            Provider accounts
-          </h2>
-          <p className="mt-1 max-w-[72ch] text-sm text-bone-500">
-            Attach personal or shared subscription accounts (ChatGPT/Codex, SuperGrok) and
-            provider tokens. Tokens refresh automatically and rotate through the normal
-            fallback router.
-          </p>
-        </div>
-        <ProviderAccountsSection />
-      </div>
+          </section>
+          <div className="border-t border-ink-500 pt-8">
+            <ConnectionExample />
+          </div>
+        </>
+      ) : section === "Models" ? (
+        <section className="divide-y divide-ink-500">
+          {models.length === 0 ? (
+            <p>No models assigned.</p>
+          ) : (
+            models.map((id) => (
+              <div key={id} className="flex items-center justify-between gap-3 py-3">
+                <code className="break-all text-sm">{id}</code>
+                <CopyButton value={id} label={"Copy " + id} />
+              </div>
+            ))
+          )}
+        </section>
+      ) : (
+        <>
+          <div className="grid gap-5 md:grid-cols-2">
+            <Panel title="Profile" accent>
+              <PanelBody className="space-y-3">
+                <KV label="Email" value={principal?.email ?? "legacy owner session"} />
+                <KV label="Role" value={principal?.role ?? "unknown"} />
+                <KV
+                  label="Completion logging"
+                  value={principal?.completionLoggingEnabled ? "Enabled" : "Disabled"}
+                />
+                <div className="hairline" />
+                <div className="text-xs">
+                  <Link href="/usage" className="text-phosphor-500 hover:text-phosphor-400">
+                    Open usage dashboard →
+                  </Link>
+                </div>
+              </PanelBody>
+            </Panel>
+            <Panel title="Limits">
+              <PanelBody className="space-y-3">
+                <KV label="Requests / minute" value={formatLimit(limits?.requestsPerMinute)} />
+                <KV label="Requests / day" value={formatLimit(limits?.requestsPerDay)} />
+                <KV label="Tokens / day" value={formatLimit(limits?.tokensPerDay)} />
+                <KV label="Cost / day" value={formatUsdLimit(limits?.costUsdPerDay)} />
+                <KV label="Concurrent" value={formatLimit(limits?.concurrentRequests)} />
+              </PanelBody>
+            </Panel>
+          </div>
+          <h2 className="text-lg font-semibold">Lifetime usage</h2>
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-2">
+            <MetricCard
+              label="Requests"
+              value={analytics !== undefined ? formatCount(analytics.totalRequests) : "…"}
+              sublabel={
+                analytics !== undefined
+                  ? `${analytics.activeRequests} running · ${formatCount(analytics.failedRequests)} failed`
+                  : undefined
+              }
+            />
+            <MetricCard
+              label="Tokens"
+              value={analytics !== undefined ? formatCount(analytics.totalTokens) : "…"}
+              sublabel={
+                analytics !== undefined
+                  ? `in ${formatCount(analytics.promptTokens)} · out ${formatCount(analytics.completionTokens)}`
+                  : undefined
+              }
+            />
+            <MetricCard
+              label="Cache hit rate"
+              value={analytics !== undefined ? formatPercent(cacheRate) : "…"}
+              sublabel={
+                analytics !== undefined
+                  ? `${formatCount(analytics.cacheHits)} hits · ${formatCount(analytics.matchedTokens)} matched`
+                  : undefined
+              }
+            />
+            <MetricCard
+              label="Saved"
+              value={analytics !== undefined ? formatUsd(analytics.savedCostUsd) : "…"}
+              sublabel={
+                analytics !== undefined
+                  ? `${formatUsd(analytics.userCostUsd)} spend · ${formatUsd(analytics.typicalCostUsd)} typical`
+                  : undefined
+              }
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -5,20 +5,24 @@ import { mergeAbortSignals } from "../shared/utils.ts";
 
 import { ProviderTimeoutError } from "./errors.ts";
 
-export type UpstreamFetcher = (input: string | URL | Request, init?: RequestInit & { proxy?: string }) => Promise<Response>;
+export type UpstreamFetcher = (
+  input: string | URL | Request,
+  init?: RequestInit & { proxy?: string },
+) => Promise<Response>;
 
 export interface UpstreamFetchOptions extends RequestInit {
   proxy?: string;
   timeoutMs?: number;
   fetcher?: UpstreamFetcher;
+  /** Observes status and headers (not the body) of every upstream response. */
+  onResponse?: ((response: Response) => void) | undefined;
 }
-
 
 export async function upstreamFetch(
   url: string,
   options: UpstreamFetchOptions = {},
 ): Promise<Response> {
-  const { proxy, timeoutMs, signal, fetcher = fetch, ...init } = options;
+  const { proxy, timeoutMs, signal, fetcher = fetch, onResponse, ...init } = options;
 
   let timeoutSignal: AbortSignal | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,10 +36,7 @@ export async function upstreamFetch(
     timeoutSignal = controller.signal;
   }
 
-  const combinedSignal = mergeAbortSignals(
-    signal ?? undefined,
-    timeoutSignal,
-  );
+  const combinedSignal = mergeAbortSignals(signal ?? undefined, timeoutSignal);
 
   try {
     const fetchInit: RequestInit & { proxy?: string } = {
@@ -45,7 +46,15 @@ export async function upstreamFetch(
     if (proxy !== undefined && proxy.length > 0) {
       fetchInit.proxy = proxy;
     }
-    return await fetcher(url, fetchInit);
+    const response = await fetcher(url, fetchInit);
+    if (onResponse !== undefined) {
+      try {
+        onResponse(response);
+      } catch {
+        // observers never break the request path
+      }
+    }
+    return response;
   } catch (err) {
     if (timedOut && signal?.aborted !== true) {
       throw new ProviderTimeoutError(
@@ -93,9 +102,7 @@ export async function readBodyWithDeadline<T>(
   }
 }
 
-export function parseRetryAfterHeader(
-  response: Response,
-): number | undefined {
+export function parseRetryAfterHeader(response: Response): number | undefined {
   const raw = response.headers.get("retry-after");
   if (raw === null || raw.length === 0) return undefined;
   const seconds = Number.parseInt(raw, 10);

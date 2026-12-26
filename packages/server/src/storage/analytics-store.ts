@@ -4,8 +4,14 @@ import { registerStorageRootReset } from "./storage-paths.ts";
 import { listRequestMetricRows, metricsStoreFingerprint } from "./metrics-store.ts";
 import type { AnalyticsSummary, RequestLogFilters, RequestMetricRow } from "./types.ts";
 
-const summaryCache = new Map<string, { fingerprint: string; activeRequests: number; summary: AnalyticsSummary }>();
-const timeseriesCache = new Map<string, { fingerprint: string; points: AnalyticsTimeseriesPoint[] }>();
+const summaryCache = new Map<
+  string,
+  { fingerprint: string; activeRequests: number; summary: AnalyticsSummary }
+>();
+const timeseriesCache = new Map<
+  string,
+  { fingerprint: string; points: AnalyticsTimeseriesPoint[] }
+>();
 
 registerStorageRootReset(() => {
   summaryCache.clear();
@@ -27,11 +33,18 @@ function filterCacheKey(filters: RequestLogFilters): string {
   });
 }
 
-export function getAnalyticsSummary(filters: RequestLogFilters = {}, activeRequests = 0): AnalyticsSummary {
+export function getAnalyticsSummary(
+  filters: RequestLogFilters = {},
+  activeRequests = 0,
+): AnalyticsSummary {
   const fingerprint = metricsStoreFingerprint();
   const cacheKey = filterCacheKey(filters);
   const cached = summaryCache.get(cacheKey);
-  if (cached !== undefined && cached.fingerprint === fingerprint && cached.activeRequests === activeRequests) {
+  if (
+    cached !== undefined &&
+    cached.fingerprint === fingerprint &&
+    cached.activeRequests === activeRequests
+  ) {
     return cached.summary;
   }
   const rows = listRequestMetricRows({ limit: undefined, offset: 0, filters }).records;
@@ -127,7 +140,11 @@ function summarizeRows(rows: RequestMetricRow[], activeRequests: number): Analyt
     typicalCostUsd += costs.typicalCostUsd;
     savedCostUsd += costs.savedCostUsd;
     if (row.responseTimeMs !== undefined) latencies.push(row.responseTimeMs);
-    if ((row.completionTokens ?? 0) > 0 && row.responseTimeMs !== undefined && row.responseTimeMs > 0) {
+    if (
+      (row.completionTokens ?? 0) > 0 &&
+      row.responseTimeMs !== undefined &&
+      row.responseTimeMs > 0
+    ) {
       speeds.push((row.completionTokens ?? 0) / (row.responseTimeMs / 1000));
     }
     const key = `${row.resolvedProvider ?? "-"}|${row.apiKeyEnvVar ?? "-"}|${row.resolvedModel ?? "-"}`;
@@ -180,7 +197,9 @@ function summarizeRows(rows: RequestMetricRow[], activeRequests: number): Analyt
     avgLatencyMs: average(latencies),
     p95LatencyMs:
       sortedLatencies.length > 0
-        ? sortedLatencies[Math.min(sortedLatencies.length - 1, Math.floor(sortedLatencies.length * 0.95))]
+        ? sortedLatencies[
+            Math.min(sortedLatencies.length - 1, Math.floor(sortedLatencies.length * 0.95))
+          ]
         : undefined,
     avgTokensPerSecond: average(speeds),
     byProviderKey: Array.from(byKey.values())
@@ -216,12 +235,15 @@ function costsForRow(row: RequestMetricRow): {
       savedCostUsd: row.savedCostUsd,
     };
   }
-  return calculateCosts(usageFromRow(row), resolvePricing({
-    requestedModel: row.requestedModel,
-    resolvedProvider: row.resolvedProvider,
-    resolvedModel: row.resolvedModel,
-    apiKeyEnvVar: row.apiKeyEnvVar,
-  }));
+  return calculateCosts(
+    usageFromRow(row),
+    resolvePricing({
+      requestedModel: row.requestedModel,
+      resolvedProvider: row.resolvedProvider,
+      resolvedModel: row.resolvedModel,
+      apiKeyEnvVar: row.apiKeyEnvVar,
+    }),
+  );
 }
 
 function usageFromRow(row: RequestMetricRow): UsageSnapshot {

@@ -7,6 +7,7 @@ import { getStorageRoot } from "../../storage/storage-paths.ts";
 import { isAuthConfigured } from "../auth.ts";
 import { deploymentState, isDraining, uptimeSeconds } from "../lifecycle.ts";
 import { activeRequestCount } from "../request-log.ts";
+import { keyConcurrencyStatus } from "../../providers/api-key-manager.ts";
 
 interface ReadinessCheck {
   name: string;
@@ -40,7 +41,9 @@ function readiness() {
       name: "providers",
       ok: providers.length > 0,
       message:
-        providers.length > 0 ? `${providers.length} provider(s) available` : "no provider configs found",
+        providers.length > 0
+          ? `${providers.length} provider(s) available`
+          : "no provider configs found",
     });
   } catch (err) {
     checks.push({
@@ -152,6 +155,14 @@ export function createHealthRoutes(): Hono {
       models,
       providers,
       readiness: ready,
+      // Per-provider in-flight totals (per-key detail: /v1/admin/key-concurrency).
+      key_concurrency: keyConcurrencyStatus().map((p) => ({
+        provider: p.provider,
+        max_concurrent_requests_per_key: p.max_concurrent_requests_per_key,
+        total_active: p.total_active,
+        keys: p.keys.length,
+        keys_at_capacity: p.keys.filter((k) => k.at_capacity).length,
+      })),
       deployment: deploymentState(),
       storage: {
         root: getStorageRoot(),

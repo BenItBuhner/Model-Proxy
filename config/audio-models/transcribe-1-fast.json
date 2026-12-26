@@ -48,6 +48,23 @@
         "timestamps": true,
         "url_input": false
       }
+    },
+    {
+      "provider": "nvidia-riva-asr",
+      "model": "openai/whisper-large-v3",
+      "format": "nvidia_riva_grpc",
+      "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
+      "timeout_seconds": 30,
+      "language_default": "en",
+      "capabilities": {
+        "streaming": false,
+        "text": false,
+        "verbose_json": false,
+        "srt": false,
+        "vtt": false,
+        "timestamps": false,
+        "url_input": false
+      }
     }
   ],
   "fallback_audio_routings": []

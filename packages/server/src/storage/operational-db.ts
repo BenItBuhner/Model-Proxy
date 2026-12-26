@@ -325,23 +325,214 @@ function runMigrations(database: Database): void {
     `);
   }
   if (version < 9) {
+    // Databases first opened by the API-first build skipped provider_accounts
+    // in migration 7. Legacy subscription accounts are kept, so recreate it.
     database.exec(`
-      CREATE TABLE IF NOT EXISTS privacy_vault (
-        token_id TEXT PRIMARY KEY,
-        session_hash TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        action TEXT NOT NULL,
-        value_ciphertext TEXT NOT NULL,
-        surrogate TEXT,
-        created_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL,
-        last_used_at INTEGER NOT NULL
+      CREATE TABLE IF NOT EXISTS provider_accounts (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('oauth', 'token')),
+        label TEXT NOT NULL DEFAULT '',
+        email TEXT,
+        account_id TEXT,
+        plan TEXT,
+        access_token TEXT NOT NULL,
+        refresh_token TEXT,
+        id_token TEXT,
+        expires_at TEXT,
+        owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        shared INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'error', 'disabled')),
+        last_error TEXT,
+        last_used_at TEXT,
+        last_refreshed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}'
       );
-      CREATE INDEX IF NOT EXISTS idx_privacy_vault_session ON privacy_vault(session_hash);
-      CREATE INDEX IF NOT EXISTS idx_privacy_vault_expires ON privacy_vault(expires_at);
-      CREATE INDEX IF NOT EXISTS idx_privacy_vault_surrogate ON privacy_vault(session_hash, surrogate);
-      ALTER TABLE responses ADD COLUMN vault_blob TEXT;
+      CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider
+        ON provider_accounts(provider, status);
+      CREATE INDEX IF NOT EXISTS idx_provider_accounts_owner
+        ON provider_accounts(owner_user_id);
       INSERT INTO schema_migrations (version, applied_at) VALUES (9, datetime('now'));
     `);
   }
+  if (version < 10) {
+    database.transaction(() => migrateAccountPool(database))();
+  }
+  if (version < 11) {
+    database.transaction(() => migrateEmailAuth(database))();
+  }
+  if (version < 12) {
+    database.transaction(() => migrateExternalIdentity(database))();
+  }
+  if (version < 13) {
+    database.transaction(() => migratePrivacyVault(database))();
+  }
+}
+
+/**
+ * v13: Privacy Shield vault entries and sealed Responses vault snapshots.
+ */
+function migratePrivacyVault(database: Database): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS privacy_vault (
+      token_id TEXT PRIMARY KEY,
+      session_hash TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      action TEXT NOT NULL,
+      value_ciphertext TEXT NOT NULL,
+      surrogate TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_session ON privacy_vault(session_hash);
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_expires ON privacy_vault(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_surrogate ON privacy_vault(session_hash, surrogate);
+  `);
+  if (!columnsOf(database, "responses").has("vault_blob")) {
+    database.exec("ALTER TABLE responses ADD COLUMN vault_blob TEXT");
+  }
+  database.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (13, datetime('now'));");
+}
+
+/**
+ * v12: hosted profile. `external_id` links a local user row to its identity
+ * provider (a Clerk user id), so sign-ins map to one stable row even if the
+ * email address changes upstream.
+ */
+function migrateExternalIdentity(database: Database): void {
+  if (!columnsOf(database, "users").has("external_id")) {
+    database.exec("ALTER TABLE users ADD COLUMN external_id TEXT");
+  }
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_id
+      ON users(external_id) WHERE external_id IS NOT NULL;
+    INSERT INTO schema_migrations (version, applied_at) VALUES (12, datetime('now'));
+  `);
+}
+
+/**
+ * v11: email verification, password reset and first-run setup codes.
+ * Accounts that existed before verification was introduced are treated as
+ * verified (they were created by an owner or an invite).
+ */
+function migrateEmailAuth(database: Database): void {
+  const userColumns = columnsOf(database, "users");
+  if (!userColumns.has("email_verified_at")) {
+    database.exec("ALTER TABLE users ADD COLUMN email_verified_at TEXT");
+    database.exec("UPDATE users SET email_verified_at = created_at");
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      purpose TEXT NOT NULL CHECK (purpose IN ('verify_email', 'reset_password', 'owner_setup')),
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
+    CREATE TABLE IF NOT EXISTS mail_outbox (
+      id TEXT PRIMARY KEY,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      delivery TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO schema_migrations (version, applied_at) VALUES (11, datetime('now'));
+  `);
+}
+
+const ACCOUNT_COLUMNS = [
+  "id",
+  "provider",
+  "kind",
+  "label",
+  "access_token",
+  "refresh_token",
+  "expires_at",
+  "owner_user_id",
+  "shared",
+  "status",
+  "created_at",
+  "updated_at",
+  "metadata_json",
+];
+
+function columnsOf(database: Database, table: string): Set<string> {
+  const rows = database.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return new Set(rows.map((row) => row.name));
+}
+
+/**
+ * v10: subscription account pool. provider_accounts comes from an older
+ * build's v7 or from v9; a table with the expected shape keeps its rows and
+ * only gains the routing columns. A table of any other shape is renamed
+ * aside (never dropped) so a fresh one can be created.
+ */
+function migrateAccountPool(database: Database): void {
+  const existing = columnsOf(database, "provider_accounts");
+  if (existing.size > 0 && !ACCOUNT_COLUMNS.every((column) => existing.has(column))) {
+    database.exec("ALTER TABLE provider_accounts RENAME TO provider_accounts_legacy_pre_v10");
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS provider_accounts (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('oauth', 'token')),
+      label TEXT NOT NULL DEFAULT '',
+      email TEXT,
+      account_id TEXT,
+      plan TEXT,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT,
+      id_token TEXT,
+      expires_at TEXT,
+      owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      shared INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'error', 'disabled')),
+      last_error TEXT,
+      last_used_at TEXT,
+      last_refreshed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider
+      ON provider_accounts(provider, status);
+    CREATE INDEX IF NOT EXISTS idx_provider_accounts_owner
+      ON provider_accounts(owner_user_id);
+  `);
+  const columns = columnsOf(database, "provider_accounts");
+  for (const [name, ddl] of [
+    ["email", "email TEXT"],
+    ["account_id", "account_id TEXT"],
+    ["plan", "plan TEXT"],
+    ["id_token", "id_token TEXT"],
+    ["last_error", "last_error TEXT"],
+    ["last_used_at", "last_used_at TEXT"],
+    ["last_refreshed_at", "last_refreshed_at TEXT"],
+    ["priority", "priority INTEGER NOT NULL DEFAULT 0"],
+    ["plan_weight", "plan_weight REAL"],
+  ] as const) {
+    if (!columns.has(name)) database.exec(`ALTER TABLE provider_accounts ADD COLUMN ${ddl}`);
+  }
+  database.exec(`
+    -- Pooled accounts are private to their owner; sharing is no longer supported.
+    UPDATE provider_accounts SET shared = 0;
+    CREATE TABLE IF NOT EXISTS provider_account_quota (
+      account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
+      snapshot_json TEXT,
+      observed_at INTEGER,
+      cooldown_until INTEGER,
+      cooldown_reason TEXT,
+      cooldown_scope TEXT
+    );
+    INSERT INTO schema_migrations (version, applied_at) VALUES (10, datetime('now'));
+  `);
 }

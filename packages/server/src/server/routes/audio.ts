@@ -1,12 +1,8 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 
-import {
-  AudioRoutingError,
-} from "@model-proxy/contracts/schemas/audio-routing.ts";
-import {
-  AudioTranscriptionRequestSchema,
-} from "@model-proxy/contracts/schemas/audio-wire.ts";
+import { AudioRoutingError } from "@model-proxy/contracts/schemas/audio-routing.ts";
+import { AudioTranscriptionRequestSchema } from "@model-proxy/contracts/schemas/audio-wire.ts";
 import {
   AudioConfigNotFoundError,
   AudioConfigParseError,
@@ -14,25 +10,15 @@ import {
   audioModelConfigLoader,
 } from "../../config/audio-model-loader.ts";
 import { AudioFallbackRouter } from "../../audio/fallback.ts";
-import {
-  AudioProviderCapabilityError,
-} from "../../audio/base.ts";
-import {
-  emit,
-  nowIso,
-  runWithRequestContext,
-} from "../../observability/request-context.ts";
+import { AudioProviderCapabilityError } from "../../audio/base.ts";
+import { emit, nowIso, runWithRequestContext } from "../../observability/request-context.ts";
 import {
   AccessDeniedError,
   assertCanUseAudioModel,
   canUseAudioModel,
 } from "../../policy/access-control.ts";
 import { reserveRequest } from "../../storage/limit-store.ts";
-import {
-  recordRequestAbort,
-  recordRequestFinish,
-  recordRequestStart,
-} from "../request-log.ts";
+import { recordRequestAbort, recordRequestFinish, recordRequestStart } from "../request-log.ts";
 import { principal, requireAuth } from "../auth.ts";
 
 export function createAudioRoutes(): Hono {
@@ -41,26 +27,24 @@ export function createAudioRoutes(): Hono {
 
   app.get("/v1/audio/models", (c) => {
     const p = principal(c);
-    const data = audioModelConfigLoader.getAvailableModels().filter((id) => canUseAudioModel(p, id)).map((id) => ({
-      id,
-      object: "model" as const,
-      created: Math.floor(Date.now() / 1000),
-      owned_by: "audio",
-    }));
+    const data = audioModelConfigLoader
+      .getAvailableModels()
+      .filter((id) => canUseAudioModel(p, id))
+      .map((id) => ({
+        id,
+        object: "model" as const,
+        created: Math.floor(Date.now() / 1000),
+        owned_by: "audio",
+      }));
     return c.json({ object: "list", data });
   });
 
-  app.post("/v1/audio/transcriptions", (c) =>
-    handleTranscription(c, "/v1/audio/transcriptions"),
-  );
+  app.post("/v1/audio/transcriptions", (c) => handleTranscription(c, "/v1/audio/transcriptions"));
 
   return app;
 }
 
-async function handleTranscription(
-  c: Context,
-  endpointPath: string,
-): Promise<Response> {
+async function handleTranscription(c: Context, endpointPath: string): Promise<Response> {
   const requestId = c.get("requestId");
   const startedAt = c.get("startedAt");
 
@@ -75,7 +59,10 @@ async function handleTranscription(
   const url = stringValue(formData.get("url"));
   if (!(file instanceof Blob) && url === undefined) {
     return c.json(
-      audioError("Audio transcription requires a multipart file or url field.", "invalid_request_error"),
+      audioError(
+        "Audio transcription requires a multipart file or url field.",
+        "invalid_request_error",
+      ),
       400,
     );
   }
@@ -95,15 +82,13 @@ async function handleTranscription(
     assertCanUseAudioModel(p, request.model);
   } catch (err) {
     if (err instanceof AccessDeniedError) {
-      return c.json(audioError(`Audio model '${request.model}' not found`, "invalid_request_error"), 404);
+      return c.json(
+        audioError(`Audio model '${request.model}' not found`, "invalid_request_error"),
+        404,
+      );
     }
     throw err;
   }
-  const limitDecision = reserveRequest(p);
-  if (!limitDecision.allowed) {
-    return c.json(audioError(limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"), 429);
-  }
-
   try {
     audioModelConfigLoader.loadConfig(request.model);
   } catch (err) {
@@ -124,6 +109,14 @@ async function handleTranscription(
     throw err;
   }
 
+  const limitDecision = reserveRequest(p, 0, requestId);
+  if (!limitDecision.allowed) {
+    return c.json(
+      audioError(limitDecision.reason ?? "Rate limit exceeded", "rate_limit_exceeded"),
+      429,
+    );
+  }
+
   recordRequestStart({
     requestId,
     endpoint: endpointPath,
@@ -137,7 +130,11 @@ async function handleTranscription(
       ...metadata,
       file:
         file instanceof Blob
-          ? { name: "name" in file ? String((file as { name?: unknown }).name) : undefined, size: file.size, type: file.type }
+          ? {
+              name: "name" in file ? String((file as { name?: unknown }).name) : undefined,
+              size: file.size,
+              type: file.type,
+            }
           : undefined,
     },
     userId: p?.userId,
@@ -183,9 +180,10 @@ async function handleTranscription(
         });
         const responseBytes = await responseForStorage.arrayBuffer();
         const contentType = response.headers.get("content-type") ?? "";
-        const responseBody = contentType.includes("json") || contentType.startsWith("text/")
-          ? new TextDecoder().decode(responseBytes)
-          : { binary: true, bytes: responseBytes.byteLength, contentType };
+        const responseBody =
+          contentType.includes("json") || contentType.startsWith("text/")
+            ? new TextDecoder().decode(responseBytes)
+            : { binary: true, bytes: responseBytes.byteLength, contentType };
         const totalMs = Math.round(performance.now() - startedAt);
         emit({ type: "request.finished", at: nowIso(), status: response.status, totalMs });
         recordRequestFinish({
@@ -238,9 +236,7 @@ function formDataToMetadata(formData: FormData): Record<string, unknown> {
     if (key === "timestamp_granularities[]" || key === "timestamp_granularities") {
       const existing = out["timestamp_granularities"];
       const next = typeof value === "string" ? value : String(value);
-      out["timestamp_granularities"] = Array.isArray(existing)
-        ? [...existing, next]
-        : [next];
+      out["timestamp_granularities"] = Array.isArray(existing) ? [...existing, next] : [next];
       continue;
     }
     if (key === "include[]" || key === "include") {
@@ -263,9 +259,7 @@ function formDataToMetadata(formData: FormData): Record<string, unknown> {
 }
 
 function stringValue(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : undefined;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 function statusForAudioError(err: unknown): 400 | 422 | 503 {
@@ -277,4 +271,3 @@ function statusForAudioError(err: unknown): 400 | 422 | 503 {
 function audioError(message: string, type: string): { error: { message: string; type: string } } {
   return { error: { message, type } };
 }
-

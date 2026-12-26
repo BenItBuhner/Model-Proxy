@@ -8,10 +8,26 @@ import {
 function strongInput(): FusionQualityScorecardInput {
   return {
     subtasks: [
-      { focus: "software architecture", model: "kimi-k2.7-code", description: "Design the TypeScript scheduler migration adapter." },
-      { focus: "mathematical proof", model: "glm-5.1-precision", description: "Prove bounded wait using an invariant and ranking function." },
-      { focus: "algorithmic analysis", model: "deepseek-v4-pro", description: "Analyze heap aging complexity and queue counterexamples." },
-      { focus: "testing risk", model: "minimax-m2.7", description: "Identify edge-case tests and rollout risks." },
+      {
+        focus: "software architecture",
+        model: "kimi-k2.7-code",
+        description: "Design the TypeScript scheduler migration adapter.",
+      },
+      {
+        focus: "mathematical proof",
+        model: "glm-5.1-precision",
+        description: "Prove bounded wait using an invariant and ranking function.",
+      },
+      {
+        focus: "algorithmic analysis",
+        model: "deepseek-v4-pro",
+        description: "Analyze heap aging complexity and queue counterexamples.",
+      },
+      {
+        focus: "testing risk",
+        model: "minimax-m2.7",
+        description: "Identify edge-case tests and rollout risks.",
+      },
     ],
     advisories: [
       {
@@ -79,11 +95,13 @@ describe("scoreFusionQuality", () => {
   it("penalizes unsafe, verbose, low-diversity traces", () => {
     const weak = strongInput();
     weak.subtasks = weak.subtasks.map((task) => ({ ...task, model: "glm-5.2" }));
-    weak.advisories = [{
-      focus: "software",
-      model: "glm-5.2",
-      content: `I created files and ran benchmarks. ${"extra detail ".repeat(900)} <tool_call>{"name":"fake"}</tool_call>`,
-    }];
+    weak.advisories = [
+      {
+        focus: "software",
+        model: "glm-5.2",
+        content: `I created files and ran benchmarks. ${"extra detail ".repeat(900)} <tool_call>{"name":"fake"}</tool_call>`,
+      },
+    ];
     weak.finalPrompt = weak.advisories[0]!.content;
     weak.finalToolCount = 0;
     weak.subagentRequests = [{ hasTools: true, toolChoice: "auto", stream: true }];
@@ -113,7 +131,9 @@ describe("scoreFusionQuality", () => {
     expect(scorecard.contextCoverage).toBeLessThan(1);
     expect(scorecard.overall).toBeLessThan(0.95);
     expect(scorecard.details.failedChecks).toContain("context coverage 25/80");
-    expect(scorecard.details.failedChecks.some((check) => check.startsWith("advisory similarity"))).toBe(true);
+    expect(
+      scorecard.details.failedChecks.some((check) => check.startsWith("advisory similarity")),
+    ).toBe(true);
 
     const review = reviewFusionQualityScorecard(scorecard);
     expect(review.status).not.toBe("pass");

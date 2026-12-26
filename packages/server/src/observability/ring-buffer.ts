@@ -65,4 +65,3 @@ export const requestLogRingBuffer = {
     return globalBuffer.length;
   },
 };
-

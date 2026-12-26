@@ -52,9 +52,7 @@ export function normalizeProvider(
   // error_handling: { "<status>": { action: "...", ... } }
   const errorHandling = normalized.error_handling;
   if (errorHandling !== null && typeof errorHandling === "object") {
-    for (const [statusCode, entryRaw] of Object.entries(
-      errorHandling as Record<string, unknown>,
-    )) {
+    for (const [statusCode, entryRaw] of Object.entries(errorHandling as Record<string, unknown>)) {
       if (entryRaw === null || typeof entryRaw !== "object") continue;
       const entry = entryRaw as Record<string, unknown>;
       const action = entry.action;

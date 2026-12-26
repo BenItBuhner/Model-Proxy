@@ -1,7 +1,6 @@
 import { isObject } from "../../shared/utils.ts";
 import type { EnforceProtocol } from "./types.ts";
 
-
 /**
  * Removes the termination flag from textual content in the response. Never
  * touches tool_calls / tool_use objects. Also handles the edge case where
@@ -24,10 +23,7 @@ function stripText(text: string, flag: string): string {
   return stripped.trim();
 }
 
-function stripOpenAI(
-  response: Record<string, unknown>,
-  flag: string,
-): Record<string, unknown> {
+function stripOpenAI(response: Record<string, unknown>, flag: string): Record<string, unknown> {
   const choices = response["choices"];
   if (!Array.isArray(choices)) return response;
 
@@ -86,10 +82,7 @@ function sanitizeEmptyOpenAIContent(content: unknown, hasTools: boolean): unknow
   return content;
 }
 
-function stripAnthropic(
-  response: Record<string, unknown>,
-  flag: string,
-): Record<string, unknown> {
+function stripAnthropic(response: Record<string, unknown>, flag: string): Record<string, unknown> {
   if (typeof response["content"] === "string") {
     return {
       ...response,
@@ -119,9 +112,7 @@ function stripAnthropic(
 
   // Anthropic stop_reason: if we stripped the signal flag AND there are no
   // tool_use blocks left, coerce to end_turn for a cleaner client experience.
-  const hasToolUse = newContent.some(
-    (b) => isObject(b) && b["type"] === "tool_use",
-  );
+  const hasToolUse = newContent.some((b) => isObject(b) && b["type"] === "tool_use");
   const hasVisibleText = newContent.some(
     (b) =>
       isObject(b) &&

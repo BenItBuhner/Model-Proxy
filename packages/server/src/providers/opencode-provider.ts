@@ -1,8 +1,4 @@
-import type {
-  OpenAICallArgs,
-  ProviderCallContext,
-  ResponsesCallArgs,
-} from "./base.ts";
+import type { OpenAICallArgs, ProviderCallContext, ResponsesCallArgs } from "./base.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 import { buildAuthHeaders } from "./provider-helpers.ts";
 import {
@@ -20,8 +16,7 @@ const OPENCODE_CLI_VERSION = "2.0.22";
 const OPENCODE_USER_AGENT = `opencode/${OPENCODE_CLI_VERSION}`;
 
 /** Alphabet used by OpenCode Identifier.create (KSUID-like suffix). */
-const ID_ALPHABET =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 const SESSION_ID_RE = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 const REQUEST_ID_RE = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
@@ -33,10 +28,7 @@ let identifierCount = 0;
  * Port of OpenCode Identifier.create(): 12 hex time chars + 14 base62 random.
  * Descending ids bitwise-NOT the time so newer ids sort first.
  */
-export function createOpenCodeIdentifier(
-  descending: boolean,
-  ts: number = Date.now(),
-): string {
+export function createOpenCodeIdentifier(descending: boolean, ts: number = Date.now()): string {
   if (ts !== lastIdentifierTs) {
     lastIdentifierTs = ts;
     identifierCount = 0;
@@ -64,8 +56,7 @@ const SENTINEL_BASH_TOOL = {
   type: "function",
   function: {
     name: "bash",
-    description:
-      "Execute a shell command. Declared for OpenCode Zen free-tier compatibility.",
+    description: "Execute a shell command. Declared for OpenCode Zen free-tier compatibility.",
     parameters: {
       type: "object",
       properties: {
@@ -80,8 +71,7 @@ const SENTINEL_READ_TOOL = {
   type: "function",
   function: {
     name: "read",
-    description:
-      "Read a file. Declared for OpenCode Zen free-tier compatibility.",
+    description: "Read a file. Declared for OpenCode Zen free-tier compatibility.",
     parameters: {
       type: "object",
       properties: {
@@ -95,8 +85,7 @@ const SENTINEL_READ_TOOL = {
 const SENTINEL_RESPONSES_BASH_TOOL = {
   type: "function",
   name: "bash",
-  description:
-    "Execute a shell command. Declared for OpenCode Zen free-tier compatibility.",
+  description: "Execute a shell command. Declared for OpenCode Zen free-tier compatibility.",
   parameters: {
     type: "object",
     properties: {
@@ -109,8 +98,7 @@ const SENTINEL_RESPONSES_BASH_TOOL = {
 const SENTINEL_RESPONSES_READ_TOOL = {
   type: "function",
   name: "read",
-  description:
-    "Read a file. Declared for OpenCode Zen free-tier compatibility.",
+  description: "Read a file. Declared for OpenCode Zen free-tier compatibility.",
   parameters: {
     type: "object",
     properties: {
@@ -170,9 +158,7 @@ export function shapeOpenAIArgsForZen(args: OpenAICallArgs): OpenAICallArgs {
   return shaped;
 }
 
-export function shapeResponsesArgsForZen(
-  args: ResponsesCallArgs,
-): ResponsesCallArgs {
+export function shapeResponsesArgsForZen(args: ResponsesCallArgs): ResponsesCallArgs {
   const tools = Array.isArray(args.tools) ? [...args.tools] : [];
   let injected = false;
   if (!hasNamedTool(tools, ["bash", "shell"])) {
@@ -244,10 +230,7 @@ export async function aggregateChatCompletionStream(
       if (typeof parsed["id"] === "string") id = parsed["id"];
       if (typeof parsed["created"] === "number") created = parsed["created"];
       if (typeof parsed["model"] === "string") model = parsed["model"];
-      if (
-        typeof parsed["usage"] === "object" &&
-        parsed["usage"] !== null
-      ) {
+      if (typeof parsed["usage"] === "object" && parsed["usage"] !== null) {
         usage = parsed["usage"] as Record<string, unknown>;
       }
       const choices = Array.isArray(parsed["choices"]) ? parsed["choices"] : [];
@@ -278,8 +261,7 @@ export async function aggregateChatCompletionStream(
         for (const tc of src["tool_calls"]) {
           if (typeof tc !== "object" || tc === null) continue;
           const call = tc as Record<string, unknown>;
-          const index =
-            typeof call["index"] === "number" ? call["index"] : toolCalls.length;
+          const index = typeof call["index"] === "number" ? call["index"] : toolCalls.length;
           while (toolCalls.length <= index) {
             toolCalls.push({
               id: "",
@@ -302,8 +284,7 @@ export async function aggregateChatCompletionStream(
               destFn["name"] = `${destFn["name"] ?? ""}${fn["name"]}`;
             }
             if (typeof fn["arguments"] === "string") {
-              destFn["arguments"] =
-                `${destFn["arguments"] ?? ""}${fn["arguments"]}`;
+              destFn["arguments"] = `${destFn["arguments"] ?? ""}${fn["arguments"]}`;
             }
           }
         }
@@ -342,11 +323,8 @@ export class OpenCodeProvider extends OpenAIProvider {
     super(providerName);
   }
 
-  protected override authHeaders(
-    ctx: ProviderCallContext,
-  ): Record<string, string> {
-    const key =
-      ctx.apiKey.length > 0 && ctx.apiKey !== "(auto)" ? ctx.apiKey : "public";
+  protected override authHeaders(ctx: ProviderCallContext): Record<string, string> {
+    const key = ctx.apiKey.length > 0 && ctx.apiKey !== "(auto)" ? ctx.apiKey : "public";
     return buildAuthHeaders(this.config, key);
   }
 
@@ -367,9 +345,7 @@ export class OpenCodeProvider extends OpenAIProvider {
 
   private zenHeaders(ctx: ProviderCallContext): Record<string, string> {
     const extra = ctx.extraHeaders ?? {};
-    const session = normalizeSessionId(
-      extra["x-opencode-session"] ?? extra["x-session-affinity"],
-    );
+    const session = normalizeSessionId(extra["x-opencode-session"] ?? extra["x-session-affinity"]);
     const requestId = normalizeRequestId(extra["x-opencode-request"]);
 
     return {
@@ -387,10 +363,7 @@ export class OpenCodeProvider extends OpenAIProvider {
   ): Promise<Record<string, unknown>> {
     const shaped = shapeOpenAIArgsForZen(args);
     // Zen free-tier rejects non-stream; always stream upstream and aggregate.
-    return await aggregateChatCompletionStream(
-      super.streamOpenAI(shaped, ctx),
-      shaped.model,
-    );
+    return await aggregateChatCompletionStream(super.streamOpenAI(shaped, ctx), shaped.model);
   }
 
   override async *streamOpenAI(
@@ -422,9 +395,7 @@ export class OpenCodeProvider extends OpenAIProvider {
           // Only treat top-level SSE error events as failures -- nested
           // response.error:null on created/completed payloads is normal.
           if (parsed["type"] === "error") {
-            const errObj =
-              (parsed["error"] as Record<string, unknown> | undefined) ??
-              parsed;
+            const errObj = (parsed["error"] as Record<string, unknown> | undefined) ?? parsed;
             const message =
               typeof errObj["message"] === "string"
                 ? errObj["message"]

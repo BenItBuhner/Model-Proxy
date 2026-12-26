@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import {
-  eventSink,
-  type RequestEvent,
-} from "../src/observability/event-sink.ts";
+import { eventSink, type RequestEvent } from "../src/observability/event-sink.ts";
 import {
   currentRequestId,
   emit,
@@ -19,7 +16,15 @@ describe("eventSink", () => {
   test("start() is idempotent for the same requestId", () => {
     const a = eventSink.start("req-1");
     const b = eventSink.start("req-1");
-    a.emit({ type: "request.started", at: nowIso(), protocol: "openai", endpoint: "/v1/chat/completions", model: "m", stream: false, enforceEnabled: false });
+    a.emit({
+      type: "request.started",
+      at: nowIso(),
+      protocol: "openai",
+      endpoint: "/v1/chat/completions",
+      model: "m",
+      stream: false,
+      enforceEnabled: false,
+    });
     const trace = eventSink.get("req-1");
     expect(trace?.events.length).toBe(1);
     // same underlying entry
@@ -30,13 +35,18 @@ describe("eventSink", () => {
     const events: RequestEvent[] = [];
     const unsub = eventSink.subscribe("req-sub", (e) => events.push(e));
     const emitter = eventSink.start("req-sub");
-    emitter.emit({ type: "request.started", at: nowIso(), protocol: "openai", endpoint: "/v1/chat/completions", model: "m", stream: false, enforceEnabled: false });
+    emitter.emit({
+      type: "request.started",
+      at: nowIso(),
+      protocol: "openai",
+      endpoint: "/v1/chat/completions",
+      model: "m",
+      stream: false,
+      enforceEnabled: false,
+    });
     emitter.emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: 42 });
     unsub();
-    expect(events.map((e) => e.type)).toEqual([
-      "request.started",
-      "request.finished",
-    ]);
+    expect(events.map((e) => e.type)).toEqual(["request.started", "request.finished"]);
   });
 
   test("get() returns undefined for unknown ids", () => {
@@ -52,7 +62,15 @@ describe("eventSink", () => {
 
   test("subscribers fire for events emitted BEFORE subscribe only receive new ones", () => {
     const emitter = eventSink.start("order-1");
-    emitter.emit({ type: "request.started", at: nowIso(), protocol: "openai", endpoint: "/v1/chat/completions", model: "m", stream: false, enforceEnabled: false });
+    emitter.emit({
+      type: "request.started",
+      at: nowIso(),
+      protocol: "openai",
+      endpoint: "/v1/chat/completions",
+      model: "m",
+      stream: false,
+      enforceEnabled: false,
+    });
     const fresh: RequestEvent[] = [];
     eventSink.subscribe("order-1", (e) => fresh.push(e));
     emitter.emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: 1 });
@@ -67,17 +85,22 @@ describe("request-context (AsyncLocalStorage)", () => {
   test("emit() inside runWithRequestContext lands on the right trace", async () => {
     await runWithRequestContext("ctx-1", async () => {
       expect(currentRequestId()).toBe("ctx-1");
-      emit({ type: "request.started", at: nowIso(), protocol: "openai", endpoint: "/v1/chat/completions", model: "m", stream: false, enforceEnabled: false });
+      emit({
+        type: "request.started",
+        at: nowIso(),
+        protocol: "openai",
+        endpoint: "/v1/chat/completions",
+        model: "m",
+        stream: false,
+        enforceEnabled: false,
+      });
       // Force an async boundary.
       await Promise.resolve();
       emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: 5 });
     });
     const trace = eventSink.get("ctx-1");
     expect(trace?.finished).toBe(true);
-    expect(trace?.events.map((e) => e.type)).toEqual([
-      "request.started",
-      "request.finished",
-    ]);
+    expect(trace?.events.map((e) => e.type)).toEqual(["request.started", "request.finished"]);
   });
 
   test("emit() outside of a context is a no-op", () => {
@@ -88,7 +111,15 @@ describe("request-context (AsyncLocalStorage)", () => {
 
   test("nested runWithRequestContext on same id reuses the underlying trace", async () => {
     await runWithRequestContext("nest", async () => {
-      emit({ type: "request.started", at: nowIso(), protocol: "openai", endpoint: "/v1/chat/completions", model: "m", stream: true, enforceEnabled: false });
+      emit({
+        type: "request.started",
+        at: nowIso(),
+        protocol: "openai",
+        endpoint: "/v1/chat/completions",
+        model: "m",
+        stream: true,
+        enforceEnabled: false,
+      });
     });
     await runWithRequestContext("nest", async () => {
       emit({ type: "request.finished", at: nowIso(), status: 200, totalMs: 2 });

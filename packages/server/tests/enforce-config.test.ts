@@ -58,18 +58,12 @@ describe("resolveEnforceConfig precedence", () => {
   });
 
   test("query param overrides per-model", () => {
-    const config = resolveEnforceConfig(
-      { enabled: true },
-      { query: "false" },
-    );
+    const config = resolveEnforceConfig({ enabled: true }, { query: "false" });
     expect(config.enabled).toBe(false);
   });
 
   test("header overrides query", () => {
-    const config = resolveEnforceConfig(
-      { enabled: false },
-      { header: "true", query: "false" },
-    );
+    const config = resolveEnforceConfig({ enabled: false }, { header: "true", query: "false" });
     expect(config.enabled).toBe(true);
   });
 
@@ -79,18 +73,12 @@ describe("resolveEnforceConfig precedence", () => {
   });
 
   test("invalid header value falls through to lower precedence", () => {
-    const config = resolveEnforceConfig(
-      { enabled: true },
-      { header: "potato" },
-    );
+    const config = resolveEnforceConfig({ enabled: true }, { header: "potato" });
     expect(config.enabled).toBe(true);
   });
 
   test("empty_response_policy honors lenient override", () => {
-    const config = resolveEnforceConfig(
-      { empty_response_policy: "lenient" },
-      {},
-    );
+    const config = resolveEnforceConfig({ empty_response_policy: "lenient" }, {});
     expect(config.emptyResponsePolicy).toBe("lenient");
   });
 });

@@ -1,4 +1,4 @@
-import { rmWithRetry } from "./support.ts";
+import { rmWithRetry, signupAndVerify } from "./support.ts";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("provider account routes", () => {
-  test("lets admins share accounts while preventing users from managing them", async () => {
+  test("pooled subscriptions are private to the person who attached them", async () => {
     const app = createApp();
     const owner = await signup(app, "owner@example.com", {
       authorization: "Bearer account-admin-key",
@@ -49,41 +49,73 @@ describe("provider account routes", () => {
     const invite = (await inviteResponse.json()) as { token: string };
     const user = await signup(app, "user@example.com", {}, invite.token);
 
-    const created = await app.request("/v1/accounts/token", {
+    const rejected = await app.request("/v1/accounts/claude/token", {
       method: "POST",
       headers: jsonHeaders(owner),
-      body: JSON.stringify({
-        provider: "openai",
-        label: "Shared OpenAI",
-        access_token: "never-return-this-token",
-        shared: true,
-      }),
+      body: JSON.stringify({ access_token: "sk-ant-api03-not-a-subscription-token" }),
+    });
+    expect(rejected.status).toBe(400);
+
+    const secret = `sk-ant-oat01-${"x".repeat(40)}`;
+    const created = await app.request("/v1/accounts/claude/token", {
+      method: "POST",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ label: "Claude", access_token: secret }),
     });
     expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as {
-      account: { id: string; shared: boolean; access_token?: string };
+    const createdText = await created.text();
+    expect(createdText).not.toContain(secret);
+    const createdBody = JSON.parse(createdText) as {
+      account: {
+        id: string;
+        family: string;
+        plan: string | null;
+        usage: unknown;
+        can_use: boolean;
+      };
     };
-    expect(createdBody.account.shared).toBe(true);
-    expect(createdBody.account.access_token).toBeUndefined();
+    expect(createdBody.account).toMatchObject({
+      family: "claude",
+      // Detected from Anthropic later, never taken from the request.
+      plan: null,
+      usage: null,
+      can_use: true,
+    });
 
     const listed = await app.request("/v1/accounts", { headers: { cookie: user } });
     expect(listed.status).toBe(200);
-    const listedBody = (await listed.json()) as {
-      accounts: Array<{ id: string; can_use: boolean; can_manage: boolean }>;
-    };
-    expect(listedBody.accounts).toContainEqual(
-      expect.objectContaining({
-        id: createdBody.account.id,
-        can_use: true,
-        can_manage: false,
-      }),
-    );
+    const listedBody = (await listed.json()) as { accounts: Array<{ id: string }> };
+    expect(listedBody.accounts.map((a) => a.id)).not.toContain(createdBody.account.id);
 
     const denied = await app.request(`/v1/accounts/${createdBody.account.id}`, {
       method: "DELETE",
       headers: { cookie: user },
     });
     expect(denied.status).toBe(403);
+
+    const badPriority = await app.request(`/v1/accounts/${createdBody.account.id}`, {
+      method: "PATCH",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ priority: 1.5 }),
+    });
+    expect(badPriority.status).toBe(400);
+
+    const patched = await app.request(`/v1/accounts/${createdBody.account.id}`, {
+      method: "PATCH",
+      headers: jsonHeaders(owner),
+      body: JSON.stringify({ priority: 2 }),
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as { account: Record<string, unknown> }).account).toMatchObject({
+      priority: 2,
+    });
+
+    // Usage reads go to the provider; covered with a fake upstream in subscription-pool.test.ts.
+    const usage = await app.request(`/v1/accounts/${createdBody.account.id}/usage`, {
+      method: "POST",
+      headers: { cookie: user, "content-type": "application/json" },
+    });
+    expect(usage.status).toBe(403);
   });
 });
 
@@ -93,8 +125,7 @@ async function signup(
   extraHeaders: Record<string, string> = {},
   inviteToken?: string,
 ): Promise<string> {
-  const response = await app.request("/v1/auth/signup", {
-    method: "POST",
+  const response = await signupAndVerify(app, {
     headers: { "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify({
       email,
@@ -102,7 +133,8 @@ async function signup(
       invite_token: inviteToken,
     }),
   });
-  expect(response.status).toBe(201);
+  // The owner signs up directly (201); invited users confirm their email (200).
+  expect([200, 201]).toContain(response.status);
   return response.headers.get("set-cookie") ?? "";
 }
 

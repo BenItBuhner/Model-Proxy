@@ -11,13 +11,19 @@ OpenAI- and Anthropic-compatible LLM proxy on **Bun** and **TypeScript**. Route 
 - **API key fallback** — rotate keys and cool down failed keys per provider
 - **Format conversion** — OpenAI ↔ Anthropic at the proxy boundary
 - **Streaming** — SSE for chat completions
+- **[MP Connect](docs/MP_CONNECT.md)** — pair deployments and pool explicitly shared OpenAI chat routes over a bidirectional encrypted connection
 - **Context window metadata** — `GET /v1/models` exposes `context_window`, `context_length`, and `limit.context` for harness compaction
-- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Gemini 3.5 Transcribe (native API) with Groq Whisper fallbacks
-- **Admin UI** — Next.js static app served at `/` (models, providers, keys, test bench, bundle import/export)
+- **Audio** — OpenAI-style `/v1/audio/transcriptions`; one logical model `transcribe-1` routes to Groq Whisper models with Gemini 3.5 Transcribe (native API) as fallback
+- **Subscription pool** — attach your own ChatGPT (Codex) and Claude subscriptions; requests use the account whose weekly window resets soonest, stay on one account per conversation, and fail over when a 5-hour or weekly limit is hit. See [Subscription pool](docs/SUBSCRIPTION_POOL.md)
+- **Admin UI** — Next.js static app served at `/` (models, providers, keys, subscriptions, test bench, bundle import/export)
+
+## API-first boundary
+
+Official provider HTTP APIs with operator-supplied credentials are the primary upstreams. The legacy layer — the private [subscription pool](docs/SUBSCRIPTION_POOL.md) for your own ChatGPT (Codex) and Claude subscriptions, plus OpenCode Zen, SuperGrok OAuth, Prism/Astra and Kimi Web — is kept for existing local setups and is on by default; set `MODEL_PROXY_LEGACY_PROVIDERS=off` for an official-API-only server, and always for anything that serves other people. See [API-first architecture](docs/API_FIRST.md) and the [gated migration runbook](docs/API_FIRST_MIGRATION.md).
 
 ## Requirements
 
-- [Bun](https://bun.sh) ≥ 1.1 (runtime and tests)
+- [Bun](https://bun.sh) ≥ 1.4.4 (pinned in `.bun-version` for runtime, CI, and tests; 1.4.4 fixes CVE-2026-111497)
 - Docker optional (recommended for production)
 
 ## Quick start (Docker)
@@ -41,8 +47,8 @@ Admin UI: `http://127.0.0.1:9876/` (old `/setup/` links redirect)
 ```bash
 bun install
 
-# Terminal 1 — API server (hot reload). On first boot an admin
-# CLIENT_API_KEY is generated and printed to the console — no .env needed.
+# Terminal 1 — API server (hot reload). On first boot it prints a one-time
+# link that creates the owner account — no .env needed.
 bun run dev
 
 # Terminal 2 — admin UI (optional; or rely on Docker-built web-static)
@@ -60,15 +66,15 @@ bun run build:web
 
 Bun workspaces monorepo:
 
-| Path | Purpose |
-|------|---------|
-| `packages/server/` | Engine: Hono server, routing, providers, config, storage (+ `tests/`) |
-| `packages/contracts/` | Shared Zod schemas and API wire types (server + web) |
-| `apps/web/` | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker) |
-| `config/providers/` | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo) |
-| `config/models/` | Per logical model routing JSON (gitignored locally) |
-| `config/templates/` | Templates for new provider/model files |
-| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Gemini `gemini_transcribe` primary, Groq `openai_audio` fallbacks) |
+| Path                   | Purpose                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/server/`     | Engine: Hono server, routing, providers, config, storage (+ `tests/`)                                                      |
+| `packages/contracts/`  | Shared Zod schemas and API wire types (server + web)                                                                       |
+| `apps/web/`            | Next.js admin UI (exported to `apps/web/out`, copied as `web-static` in Docker)                                            |
+| `config/providers/`    | Provider endpoint + auth JSON (often gitignored locally; samples may ship in repo)                                         |
+| `config/models/`       | Per logical model routing JSON (gitignored locally)                                                                        |
+| `config/templates/`    | Templates for new provider/model files                                                                                     |
+| `config/audio-models/` | Audio transcription routing (`transcribe-1.json`: Groq `openai_audio` primary routes, Gemini `gemini_transcribe` fallback) |
 
 ## Configuration
 
@@ -77,16 +83,18 @@ Bun workspaces monorepo:
 All persistent configuration lives in one data directory — default
 `~/.model-proxy` (override with `--data-dir` or `MODEL_PROXY_DATA_DIR`):
 
-| Path | Purpose |
-|------|---------|
-| `config/settings.json` | Plain runtime settings (managed from the admin UI) |
-| `config/secrets.json` | API keys and other secrets, sealed with AES-256-GCM |
-| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON |
-| `storage/` | SQLite, completions archive, analytics |
+| Path                                                        | Purpose                                             |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `config/settings.json`                                      | Plain runtime settings (managed from the admin UI)  |
+| `config/secrets.json`                                       | API keys and other secrets, sealed with AES-256-GCM |
+| `config/providers/` `config/models/` `config/audio-models/` | Routing JSON                                        |
+| `storage/`                                                  | SQLite, completions archive, analytics              |
 
-On first boot an admin `CLIENT_API_KEY` is generated, persisted to the
-secrets store, and printed once to the console. Legacy `.env` files and
-`config/` directories are migrated into the data dir automatically.
+On first boot the server prints a one-time link (`/owner-setup?code=…`). Open
+it, pick an email and password, and that account becomes the owner; its first
+API key is generated for you. Everyone else signs up with email and password
+and confirms their address. See [docs/AUTH.md](docs/AUTH.md). For production, the hosted profile hands sign-in to Clerk and shares keys and usage across instances through Convex: [docs/HOSTED_PROFILE.md](docs/HOSTED_PROFILE.md). Legacy `.env`
+files and `config/` directories are migrated into the data dir automatically.
 
 ### Environment overrides (optional)
 
@@ -106,9 +114,7 @@ like `GROQ_API_KEY`. See [.env.example](.env.example) for the full list.
   "timeout_seconds": 20,
   "default_cooldown_seconds": 10,
   "context_window": 131072,
-  "model_routings": [
-    { "provider": "cerebras", "model": "zai-glm-4.7" }
-  ],
+  "model_routings": [{ "provider": "cerebras", "model": "zai-glm-4.7" }],
   "fallback_model_routings": []
 }
 ```
@@ -117,22 +123,30 @@ Optional `context_window` on the model or on a route overrides discovery when up
 
 ## API surface
 
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| GET | `/health` | No | Liveness |
-| GET | `/health/ready` | No | Readiness for blue/green deploys |
-| GET | `/health/detailed` | No | Models/providers counts, readiness, deploy metadata |
-| GET | `/v1/models` | Bearer | OpenAI list + context metadata |
-| POST | `/v1/chat/completions` | Bearer | OpenAI chat |
-| POST | `/v1/chat/completions/stream` | Bearer | Forces `stream: true` |
-| POST | `/v1/responses` | Bearer | OpenAI Responses, native or routed |
-| WS | `/v1/responses` | Bearer | Streaming `response.create` events |
-| GET | `/v1/responses/:responseId` | Bearer | Retrieve a stored response |
-| DELETE | `/v1/responses/:responseId` | Bearer | Delete a stored response |
-| POST | `/v1/messages` | Bearer | Anthropic messages |
-| POST | `/v1/audio/transcriptions` | Bearer | Audio STT |
-| GET | `/*` | Public assets; API calls need auth | Admin UI static assets (root) |
-| `/v1/admin/*` | Session or Bearer | Config CRUD, logs, bundle import |
+| Method        | Path                                                                            | Auth                                                     | Notes                                                            |
+| ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------- |
+| GET           | `/health`                                                                       | No                                                       | Liveness                                                         |
+| GET           | `/health/ready`                                                                 | No                                                       | Readiness for blue/green deploys                                 |
+| GET           | `/health/detailed`                                                              | No                                                       | Models/providers counts, readiness, deploy metadata              |
+| GET           | `/v1/models`                                                                    | Bearer                                                   | OpenAI list + context metadata                                   |
+| POST          | `/v1/chat/completions`                                                          | Bearer                                                   | OpenAI chat                                                      |
+| POST          | `/v1/chat/completions/stream`                                                   | Bearer                                                   | Forces `stream: true`                                            |
+| POST          | `/v1/responses`                                                                 | Bearer                                                   | OpenAI Responses, native or routed                               |
+| WS            | `/v1/responses`                                                                 | Bearer                                                   | Streaming `response.create` events                               |
+| GET           | `/v1/responses/:responseId`                                                     | Bearer                                                   | Retrieve a stored response                                       |
+| DELETE        | `/v1/responses/:responseId`                                                     | Bearer                                                   | Delete a stored response                                         |
+| POST          | `/v1/decisions`                                                                 | Bearer                                                   | OpenRouter Decisions API passthrough (e.g. `raven-1`)            |
+| POST          | `/v1/systemone`                                                                 | Bearer                                                   | Alias of `/v1/decisions`                                         |
+| POST          | `/v1/messages`                                                                  | Bearer                                                   | Anthropic messages                                               |
+| POST          | `/v1/audio/transcriptions`                                                      | Bearer                                                   | Audio STT                                                        |
+| POST          | `/v1beta/interactions`                                                          | Bearer, `x-goog-api-key`, or `?api_key=`                 | Create a Gemini Live Interactions session (`store` forced false) |
+| POST          | `/v1beta/interactions/:id/auth_tokens`                                          | Owner auth                                               | Mint an interaction-scoped ephemeral token                       |
+| DELETE        | `/v1beta/interactions/:id/auth_tokens/:token`                                   | Owner auth                                               | Revoke an ephemeral token                                        |
+| POST          | `/v1beta/interactions/:id:webrtc`                                               | Owner auth or minted `auth_token`                        | SDP offer/answer passthrough                                     |
+| WS            | `/v1beta/interactions/live`                                                     | Bearer, `x-goog-api-key`, `?api_key=`, or `?auth_token=` | Live Interactions relay                                          |
+| WS            | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | Same, except `auth_token`                                | `gemini-live-1` Bidi relay                                       |
+| GET           | `/*`                                                                            | Public assets; API calls need auth                       | Admin UI static assets (root)                                    |
+| `/v1/admin/*` | Session or Bearer                                                               | Config CRUD, logs, bundle import                         |
 
 Chat responses keep the **logical** `model` id the client requested.
 
@@ -163,8 +177,7 @@ For each logical model (primary route `model_routings[0]`):
 
 ## CLI
 
-The launcher is deliberately bare-bones — start the server, open the UI,
-configure everything else in the browser:
+The launcher starts the server and opens the admin UI by default. Use [MP Connect headless commands](docs/MP_CONNECT_HEADLESS.md) for browser-free pairing, outbound-only peer operation and permission management.
 
 ```bash
 # Launcher (opens the admin UI in your browser)
@@ -201,11 +214,14 @@ installs never download Electron.
 ## Scripts
 
 ```bash
-bun run dev          # API with --hot
-bun run start        # API production mode
-bun test             # test suite
-bun run typecheck    # tsc --noEmit
-bun run build:web    # build admin UI → apps/web/out
+bun run dev             # API with --hot
+bun run start           # API production mode
+bun run test            # contracts + server + migration + UI tests
+bun run test:migration  # synthetic two-phase migration rehearsal
+bun run typecheck       # all workspaces, migration utility, and Playwright
+bun run build:web       # build admin UI → apps/web/out
+bun run demo:api-first  # static build + isolated real-browser demo
+bun run check           # format, lint, typecheck, tests, and all primary builds
 ```
 
 ## Docker
@@ -239,7 +255,7 @@ bun test
 bun run typecheck
 ```
 
-Tests live under `packages/server/tests/` (and `apps/web/tests/` for UI helpers). Config loaders use a temp directory in tests; production config is read from `config/` search paths (cwd, `~/.model-proxy/config`, package `config/`).
+Tests live under `packages/contracts/tests/`, `packages/server/tests/`, `apps/web/tests/`, `scripts/api-first-migration/tests/`, and `tests/e2e/`. Ordinary tests use temporary configuration/storage roots and fake providers; the server suite rejects unmocked non-loopback network access. The browser demo starts its own scrubbed loopback server and fake upstream rather than reusing a running service or default data directory.
 
 ## License
 

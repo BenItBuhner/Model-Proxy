@@ -43,7 +43,12 @@ const TRANSIENT_WORKER_ERROR_RE =
 export class PrismError extends ProviderAPIError {
   readonly code: PrismErrorCode;
 
-  constructor(message: string, status: number, code: PrismErrorCode, options: { cause?: unknown } = {}) {
+  constructor(
+    message: string,
+    status: number,
+    code: PrismErrorCode,
+    options: { cause?: unknown } = {},
+  ) {
     super(message, status, {
       provider: PRISM_PROVIDER_NAME,
       body: JSON.stringify({
@@ -125,9 +130,11 @@ function textFromSummaryPart(part: unknown): string | undefined {
   // Encrypted chain-of-thought is not a client-visible summary.
   const type = part["type"];
   if (type === "encrypted_content" || type === "reasoning_text") return undefined;
-  if (typeof part["encrypted_content"] === "string" && typeof part["text"] !== "string") return undefined;
+  if (typeof part["encrypted_content"] === "string" && typeof part["text"] !== "string")
+    return undefined;
   if (typeof part["text"] !== "string" || part["text"].length === 0) return undefined;
-  if (type !== undefined && type !== "summary_text" && type !== "summary" && type !== "text") return undefined;
+  if (type !== undefined && type !== "summary_text" && type !== "summary" && type !== "text")
+    return undefined;
   return part["text"];
 }
 
@@ -277,7 +284,8 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
   let code = "";
   let status: number | undefined;
   if (isRecord(error)) {
-    if (typeof error["message"] === "string" && error["message"].length > 0) message = error["message"];
+    if (typeof error["message"] === "string" && error["message"].length > 0)
+      message = error["message"];
     const rawCode = error["code"] ?? error["type"];
     if (typeof rawCode === "string") code = rawCode;
     if (typeof error["status"] === "number") status = error["status"];
@@ -306,14 +314,18 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
   // Account-level usage cap: the worker classifies an inner 403 with a valid
   // session + synced sandbox as `prism_usage_limited`. Surface it as 429 with
   // an actionable message rather than a misleading "sign in again" 401.
-  if (code === "prism_usage_limited" || haystack.includes("prism_usage_limited") || haystack.includes("limit ai use")) {
+  if (
+    code === "prism_usage_limited" ||
+    haystack.includes("prism_usage_limited") ||
+    haystack.includes("limit ai use")
+  ) {
     return new PrismError(
       `Prism temporarily limited AI use on this account (429). Wait for the limit to reset and retry; ${message}`,
       429,
       "prism_usage_limited",
     );
   }
-    // Model allowlist / unsupported: must NOT fall through to transient classifier.
+  // Model allowlist / unsupported: must NOT fall through to transient classifier.
   if (
     code === "prism_unsupported_model" ||
     /unsupported assistant model/i.test(message) ||
@@ -337,21 +349,31 @@ function errorFromWorker(error: unknown, raw: unknown): PrismError {
     );
   }
 
-  if (status === 401 || status === 403 || /\b40[13]\b|unauthori[sz]ed|session expired|prism_session_expired/.test(haystack)) {
-    const limited = /limit AI use|temporarily/i.test(message) || /limit AI use|temporarily/i.test(haystack);
+  if (
+    status === 401 ||
+    status === 403 ||
+    /\b40[13]\b|unauthori[sz]ed|session expired|prism_session_expired/.test(haystack)
+  ) {
+    const limited =
+      /limit AI use|temporarily/i.test(message) || /limit AI use|temporarily/i.test(haystack);
     const detail =
       message && message !== "Prism worker reported an error" ? ` ${message.slice(0, 400)}` : "";
     return new PrismError(
       limited
-        ? "Prism AI use is temporarily limited (OpenAI banner). Wait and retry; UI may still work." + detail
+        ? "Prism AI use is temporarily limited (OpenAI banner). Wait and retry; UI may still work." +
+            detail
         : "Prism Codex rejected the turn (401/403)." +
-          detail +
-          " If Prism UI works but headless fails, check the limit banner / re-auth.",
+            detail +
+            " If Prism UI works but headless fails, check the limit banner / re-auth.",
       limited ? 429 : 401,
       limited ? "prism_ai_limited" : "prism_session_expired",
     );
   }
-  if (haystack.includes("deadline") || haystack.includes("timeout") || haystack.includes("timed out")) {
+  if (
+    haystack.includes("deadline") ||
+    haystack.includes("timeout") ||
+    haystack.includes("timed out")
+  ) {
     return new PrismError(`Prism worker gave up on the turn: ${message}`, 504, "prism_job_timeout");
   }
   if (TRANSIENT_WORKER_ERROR_RE.test(message)) {
@@ -369,20 +391,28 @@ export function interpretWorkerResult(result: unknown): InterpretedWorkerResult 
   if (!isRecord(result)) {
     throw new PrismError("Prism worker returned a non-object result", 502, "prism_bad_envelope");
   }
-  if (result["ok"] === false || (result["ok"] !== true && (isRecord(result["error"]) || typeof result["error"] === "string"))) {
+  if (
+    result["ok"] === false ||
+    (result["ok"] !== true && (isRecord(result["error"]) || typeof result["error"] === "string"))
+  ) {
     throw errorFromWorker(result["error"], result);
   }
 
   let candidate: Record<string, unknown> = result;
   const status = result["status"];
   const isTopLevelEnvelope =
-    (status === "completed" || status === "started" || status === "pending") && isRecord(result["response"]);
+    (status === "completed" || status === "started" || status === "pending") &&
+    isRecord(result["response"]);
   if (!isTopLevelEnvelope) {
     for (const key of ["envelope", "response", "result", "completion", "data"]) {
       const inner = result[key];
       if (
         isRecord(inner) &&
-        (inner["object"] === "chat.completion" || "choices" in inner || "response" in inner || "status" in inner || "output" in inner)
+        (inner["object"] === "chat.completion" ||
+          "choices" in inner ||
+          "response" in inner ||
+          "status" in inner ||
+          "output" in inner)
       ) {
         candidate = inner;
         break;
@@ -390,7 +420,10 @@ export function interpretWorkerResult(result: unknown): InterpretedWorkerResult 
     }
   }
 
-  if (candidate["object"] === "chat.completion" || (Array.isArray(candidate["choices"]) && candidate["choices"].length > 0)) {
+  if (
+    candidate["object"] === "chat.completion" ||
+    (Array.isArray(candidate["choices"]) && candidate["choices"].length > 0)
+  ) {
     return { kind: "completion", completion: candidate };
   }
 
@@ -415,7 +448,11 @@ export function interpretWorkerResult(result: unknown): InterpretedWorkerResult 
       );
     }
     if (reason !== undefined) {
-      throw new PrismError(`Prism returned an error response: ${reason}`, 502, "prism_bad_envelope");
+      throw new PrismError(
+        `Prism returned an error response: ${reason}`,
+        502,
+        "prism_bad_envelope",
+      );
     }
     return { kind: "envelope", envelope };
   }

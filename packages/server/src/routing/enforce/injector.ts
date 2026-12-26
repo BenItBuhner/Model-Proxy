@@ -1,7 +1,6 @@
 import { isObject } from "../../shared/utils.ts";
 import type { EnforceProtocol } from "./types.ts";
 
-
 /**
  * Appends guidance to the request's system prompt. NEVER mutates the input
  * and NEVER replaces existing system content — it only appends.
@@ -20,9 +19,7 @@ function injectGuidanceOpenAI(
   request: Record<string, unknown>,
   guidance: string,
 ): Record<string, unknown> {
-  const original = Array.isArray(request["messages"])
-    ? (request["messages"] as unknown[])
-    : [];
+  const original = Array.isArray(request["messages"]) ? (request["messages"] as unknown[]) : [];
   const cloned = original.map((m) =>
     isObject(m) ? { ...m, content: cloneContent(m["content"]) } : m,
   );

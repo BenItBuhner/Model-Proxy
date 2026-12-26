@@ -152,4 +152,3 @@ function mockFetch(
 ): void {
   globalThis.fetch = fn as typeof fetch;
 }
-

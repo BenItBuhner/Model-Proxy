@@ -4,7 +4,15 @@ import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 
 import { providerConfigLoader } from "../config/provider-loader.ts";
-import { audioContentType, type AudioProviderAdapter, type AudioProviderCallContext, type AudioProviderResponse, AudioProviderCapabilityError, AudioProviderUpstreamError, requireAudioCapabilities } from "./base.ts";
+import {
+  audioContentType,
+  type AudioProviderAdapter,
+  type AudioProviderCallContext,
+  type AudioProviderResponse,
+  AudioProviderCapabilityError,
+  AudioProviderUpstreamError,
+  requireAudioCapabilities,
+} from "./base.ts";
 import { normalizeAudioJsonResponse } from "./normalize-response.ts";
 
 interface RivaRecognizeClient {
@@ -108,7 +116,10 @@ export class NvidiaRivaGrpcAudioProvider implements AudioProviderAdapter {
           enableWordTimeOffsets: ctx.request.timestamp_granularities.length > 0,
           verbatimTranscripts: false,
         },
-        audio: Buffer.from(await file.arrayBuffer()),
+        audio:
+          ctx.audio !== undefined
+            ? Buffer.from(await ctx.audio.bytes(file))
+            : Buffer.from(await file.arrayBuffer()),
       };
 
       const response = await recognize(client, request, metadata, {
@@ -193,17 +204,21 @@ function recognize(
       }
       resolve(response ?? {});
     });
-    options.signal.addEventListener("abort", () => {
-      call.cancel();
-      reject(
-        new AudioProviderUpstreamError(
-          "nvidia riva grpc request aborted",
-          504,
-          true,
-          "deadline exceeded",
-        ),
-      );
-    }, { once: true });
+    options.signal.addEventListener(
+      "abort",
+      () => {
+        call.cancel();
+        reject(
+          new AudioProviderUpstreamError(
+            "nvidia riva grpc request aborted",
+            504,
+            true,
+            "deadline exceeded",
+          ),
+        );
+      },
+      { once: true },
+    );
   });
 }
 

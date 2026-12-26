@@ -140,7 +140,7 @@ export async function discoverProxies(
   const includeSharedPool = options.sources === undefined && options.candidates === undefined;
   const candidates = normalizeCandidates([
     ...(options.candidates ?? []),
-    ...await fetchCandidates(sourceUrls, fetcher),
+    ...(await fetchCandidates(sourceUrls, fetcher)),
     ...(includeSharedPool ? sharedProxyEntriesFromEnv() : []),
   ]).slice(0, sourceLimit);
 
@@ -220,7 +220,11 @@ function enabledVerifiedProviders(): string[] {
     .filter((item) => {
       try {
         const cfg = providerConfigLoader.loadProvider(item.name);
-        return cfg.enabled === true && cfg.egress_proxies?.enabled === true && cfg.egress_proxies.verification?.enabled === true;
+        return (
+          cfg.enabled === true &&
+          cfg.egress_proxies?.enabled === true &&
+          cfg.egress_proxies.verification?.enabled === true
+        );
       } catch {
         return false;
       }
@@ -238,11 +242,18 @@ function buildVerificationProfiles(providers: string[], timeoutMs: number): Prof
       return { provider, reason: "verification_disabled" };
     }
     const auth = verification.auth ?? "provider_key";
-    const key = auth === "public" ? "public" : auth === "provider_key" ? parseProviderKeys(provider)[0] : undefined;
+    const key =
+      auth === "public"
+        ? "public"
+        : auth === "provider_key"
+          ? parseProviderKeys(provider)[0]
+          : undefined;
     if (auth === "provider_key" && (key === undefined || key.length === 0)) {
       return { provider, reason: "missing_api_key" };
     }
-    const url = verification.url ?? `${cfg.endpoints.base_url.replace(/\/$/, "")}${cfg.endpoints.completions}`;
+    const url =
+      verification.url ??
+      `${cfg.endpoints.base_url.replace(/\/$/, "")}${cfg.endpoints.completions}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (auth !== "none" && key !== undefined) {
       Object.assign(headers, buildAuthHeaders(cfg, key));
@@ -267,7 +278,7 @@ function buildVerificationProfiles(providers: string[], timeoutMs: number): Prof
       url,
       method: verification.method ?? "GET",
       successStatuses: verification.success_statuses ?? [200],
-    timeoutMs,
+      timeoutMs,
       auth,
       headers,
       ...(key !== undefined ? { apiKey: key } : {}),
@@ -297,9 +308,19 @@ async function verifyProxyForProfiles(
       );
       const durationMs = Math.round(performance.now() - started);
       if (profile.successStatuses.includes(response.status)) {
-        out.push({ provider: profile.provider, status: "passed", httpStatus: response.status, durationMs });
+        out.push({
+          provider: profile.provider,
+          status: "passed",
+          httpStatus: response.status,
+          durationMs,
+        });
       } else {
-        out.push({ provider: profile.provider, status: "failed", httpStatus: response.status, durationMs });
+        out.push({
+          provider: profile.provider,
+          status: "failed",
+          httpStatus: response.status,
+          durationMs,
+        });
         break;
       }
     } catch (err) {
@@ -316,23 +337,23 @@ async function verifyProxyForProfiles(
 }
 
 async function fetchCandidates(sources: string[], fetcher: UpstreamFetcher): Promise<string[]> {
-  const settled = await Promise.allSettled(sources.map(async (url) => {
-    const res = await withTimeout(
-      fetcher(url, { signal: AbortSignal.timeout(15000) }),
-      16000,
-      `Proxy source timed out: ${url}`,
-    );
-    if (!res.ok) return "";
-    return await res.text();
-  }));
-  return settled.flatMap((result) => result.status === "fulfilled" ? extractProxyUrls(result.value) : []);
+  const settled = await Promise.allSettled(
+    sources.map(async (url) => {
+      const res = await withTimeout(
+        fetcher(url, { signal: AbortSignal.timeout(15000) }),
+        16000,
+        `Proxy source timed out: ${url}`,
+      );
+      if (!res.ok) return "";
+      return await res.text();
+    }),
+  );
+  return settled.flatMap((result) =>
+    result.status === "fulfilled" ? extractProxyUrls(result.value) : [],
+  );
 }
 
-function withTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  message: string,
-): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -363,7 +384,10 @@ function normalizeCandidates(candidates: string[]): string[] {
 
 function sharedProxyEntriesFromEnv(): string[] {
   const entries = Object.entries(process.env)
-    .filter(([key, value]) => key.startsWith(SHARED_PROXY_PREFIX) && value !== undefined && value.length > 0)
+    .filter(
+      ([key, value]) =>
+        key.startsWith(SHARED_PROXY_PREFIX) && value !== undefined && value.length > 0,
+    )
     .sort(([a], [b]) => envIndex(a) - envIndex(b));
   return entries.map(([, value]) => value as string);
 }

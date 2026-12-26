@@ -59,13 +59,21 @@ export function requirePrismWorkerAuth(): MiddlewareHandler {
     const principal = authenticateRequest(c, { allowSession: true });
     if (principal === undefined) {
       return c.json(
-        formatOpenAIError(401, "Unauthorized: present PRISM_WORKER_TOKEN or an owner/admin API key", "authentication_error"),
+        formatOpenAIError(
+          401,
+          "Unauthorized: present PRISM_WORKER_TOKEN or an owner/admin API key",
+          "authentication_error",
+        ),
         401,
       );
     }
     if (!principal.isOwner && principal.role !== "admin") {
       return c.json(
-        formatOpenAIError(403, "Forbidden: the Prism worker API requires an owner or admin credential", "permission_error"),
+        formatOpenAIError(
+          403,
+          "Forbidden: the Prism worker API requires an owner or admin credential",
+          "permission_error",
+        ),
         403,
       );
     }
@@ -122,15 +130,27 @@ export function createPrismWorkerRoutes(): Hono {
     }),
   );
 
-  for (const path of ["/prism/worker/next", "/prism/worker/complete", "/prism/worker/heartbeat", "/prism/worker/status", "/prism/worker/sandbox"]) {
+  for (const path of [
+    "/prism/worker/next",
+    "/prism/worker/complete",
+    "/prism/worker/heartbeat",
+    "/prism/worker/status",
+    "/prism/worker/sandbox",
+  ]) {
     app.use(path, requirePrismWorkerAuth());
   }
 
   app.get("/prism/worker/next", async (c) => {
     const rawWait = Number.parseInt(c.req.query("wait_ms") ?? "", 10);
-    const waitMs = Number.isFinite(rawWait) && rawWait >= 0 ? Math.min(rawWait, WORKER_NEXT_MAX_WAIT_MS) : DEFAULT_NEXT_WAIT_MS;
+    const waitMs =
+      Number.isFinite(rawWait) && rawWait >= 0
+        ? Math.min(rawWait, WORKER_NEXT_MAX_WAIT_MS)
+        : DEFAULT_NEXT_WAIT_MS;
     const workerId = optionalString(c.req.query("worker_id"));
-    const job = await getPrismJobBroker().claimNext({ waitMs, ...(workerId !== undefined ? { workerId } : {}) });
+    const job = await getPrismJobBroker().claimNext({
+      waitMs,
+      ...(workerId !== undefined ? { workerId } : {}),
+    });
     if (job === undefined) return c.body(null, 204);
     log.debug("prism job claimed", { jobId: job.id, attempt: job.attempt, workerId });
     return c.json({ job, cancelled_job_ids: getPrismJobBroker().takeCancelledJobIds() });
@@ -140,12 +160,19 @@ export function createPrismWorkerRoutes(): Hono {
     const body = await readJsonObject(c);
     const id = optionalString(body?.["id"]);
     if (body === undefined || id === undefined || !("result" in body)) {
-      return c.json(formatOpenAIError(400, "Expected JSON body {id, result}", "invalid_request_error"), 400);
+      return c.json(
+        formatOpenAIError(400, "Expected JSON body {id, result}", "invalid_request_error"),
+        400,
+      );
     }
     const workerId = optionalString(body["worker_id"]);
     const { accepted, failover } = getPrismJobBroker().complete(id, body["result"], workerId);
     if (!accepted) log.info("prism job result ignored (unknown or cancelled job)", { jobId: id });
-    else if (failover) log.info("prism job requeued to another worker after worker-local failure", { jobId: id, workerId });
+    else if (failover)
+      log.info("prism job requeued to another worker after worker-local failure", {
+        jobId: id,
+        workerId,
+      });
     return c.json({ ok: true, accepted, failover });
   });
 
@@ -162,7 +189,9 @@ export function createPrismWorkerRoutes(): Hono {
       activeJobIds,
       ...(kind !== undefined ? { kind } : {}),
       ...(typeof body["signed_in"] === "boolean" ? { signedIn: body["signed_in"] } : {}),
-      ...(typeof body["sandbox_ready"] === "boolean" ? { sandboxReady: body["sandbox_ready"] } : {}),
+      ...(typeof body["sandbox_ready"] === "boolean"
+        ? { sandboxReady: body["sandbox_ready"] }
+        : {}),
       ...(version !== undefined ? { version } : {}),
     });
     return c.json({ ok: true, cancelled_job_ids: cancelledJobIds });
@@ -180,7 +209,14 @@ export function createPrismWorkerRoutes(): Hono {
   app.post("/prism/worker/sandbox", async (c) => {
     const body = await readJsonObject(c);
     if (body === undefined) {
-      return c.json(formatOpenAIError(400, "Expected JSON body {sandbox_url, sandbox_token}", "invalid_request_error"), 400);
+      return c.json(
+        formatOpenAIError(
+          400,
+          "Expected JSON body {sandbox_url, sandbox_token}",
+          "invalid_request_error",
+        ),
+        400,
+      );
     }
     // Values are kept in memory only and never logged; respond with booleans/lengths.
     const status = getPrismJobBroker().setLiveSandbox(body["sandbox_url"], body["sandbox_token"]);

@@ -48,8 +48,8 @@ export async function exportBundle(): Promise<{
   }
   const bundle = (await res.json()) as ConfigBundle;
   const stamp = new Date().toISOString().slice(0, 10);
-  const filename = extractFilename(res.headers.get("content-disposition")) ??
-    `model-proxy-config-${stamp}.json`;
+  const filename =
+    extractFilename(res.headers.get("content-disposition")) ?? `model-proxy-config-${stamp}.json`;
   return { bundle, filename };
 }
 

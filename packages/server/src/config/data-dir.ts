@@ -27,7 +27,10 @@ export function getDefaultDataDir(): string {
 
 export function getDataDir(): string {
   const fromEnv = process.env.MODEL_PROXY_DATA_DIR;
-  const dir = overrideDataDir ?? (fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : undefined) ?? getDefaultDataDir();
+  const dir =
+    overrideDataDir ??
+    (fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : undefined) ??
+    getDefaultDataDir();
   return resolve(dir);
 }
 

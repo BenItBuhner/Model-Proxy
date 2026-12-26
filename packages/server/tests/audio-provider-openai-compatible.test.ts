@@ -87,14 +87,9 @@ describe("OpenAICompatibleAudioProvider", () => {
     expect(seenBody?.get("language")).toBe("en");
     expect(seenBody?.get("prompt")).toBe("names: Nahcrof");
     expect(seenBody?.get("response_format")).toBe("verbose_json");
-    expect(seenBody?.getAll("timestamp_granularities[]")).toEqual([
-      "word",
-      "segment",
-    ]);
+    expect(seenBody?.getAll("timestamp_granularities[]")).toEqual(["word", "segment"]);
     expect(seenBody?.getAll("include[]")).toEqual(["logprobs"]);
-    expect((seenHeaders as Record<string, string>)["Authorization"]).toBe(
-      "Bearer provider-key",
-    );
+    expect((seenHeaders as Record<string, string>)["Authorization"]).toBe("Bearer provider-key");
   });
 
   test("passes stream=true through as SSE", async () => {
@@ -148,4 +143,3 @@ function mockFetch(
 ): void {
   globalThis.fetch = fn as typeof fetch;
 }
-

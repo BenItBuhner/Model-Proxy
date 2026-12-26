@@ -12,10 +12,7 @@ import type {
   OpenAICallArgs,
   ProviderCallContext,
 } from "../src/providers/base.ts";
-import {
-  ProviderAPIError,
-  ProviderTimeoutError,
-} from "../src/providers/errors.ts";
+import { ProviderAPIError, ProviderTimeoutError } from "../src/providers/errors.ts";
 import { providerRegistry } from "../src/providers/registry.ts";
 import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { resetProxyState } from "../src/providers/egress-proxy-manager.ts";
@@ -151,9 +148,7 @@ beforeAll(() => {
       logical_name: "fake-model",
       timeout_seconds: 5,
       default_cooldown_seconds: 0,
-      model_routings: [
-        { provider: "fake", model: "fake-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "fake", model: "fake-backend", wire_protocol: "openai" }],
     }),
   );
 
@@ -337,9 +332,7 @@ beforeAll(() => {
       timeout_seconds: 5,
       default_cooldown_seconds: 0,
       smooth_streaming: true,
-      model_routings: [
-        { provider: "fake", model: "fake-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "fake", model: "fake-backend", wire_protocol: "openai" }],
     }),
   );
 
@@ -479,9 +472,7 @@ beforeAll(() => {
       logical_name: "fake-proxy-model",
       timeout_seconds: 5,
       default_cooldown_seconds: 0,
-      model_routings: [
-        { provider: "fake-proxy", model: "fake-backend", wire_protocol: "openai" },
-      ],
+      model_routings: [{ provider: "fake-proxy", model: "fake-backend", wire_protocol: "openai" }],
     }),
   );
 
@@ -559,6 +550,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  delete process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO;
   setPrimaryConfigDirForTests(undefined);
   providerRegistry.unregisterProvider("fake");
   providerRegistry.unregisterProvider("fake-proxy");
@@ -613,9 +605,12 @@ describe("FallbackRouter", () => {
     });
 
     expect(
-      ((result["choices"] as Array<Record<string, unknown>>)[0]?.[
-        "message"
-      ] as Record<string, unknown>)["content"],
+      (
+        (result["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<
+          string,
+          unknown
+        >
+      )["content"],
     ).toBe("hello");
     expect(FakeProvider.calls.length).toBe(1);
     expect(FakeProvider.calls[0]?.ctx.apiKey).toBe("test-key-aaaa");
@@ -658,9 +653,8 @@ describe("FallbackRouter", () => {
     expect(result["object"]).toBe("chat.completion");
     expect(typeof result["created"]).toBe("number");
     expect(result["model"]).toBe("fake-model");
-    const message = ((result["choices"] as Array<Record<string, unknown>>)[0]?.[
-      "message"
-    ] ?? {}) as Record<string, unknown>;
+    const message = ((result["choices"] as Array<Record<string, unknown>>)[0]?.["message"] ??
+      {}) as Record<string, unknown>;
     const toolCall = (message["tool_calls"] as Array<Record<string, unknown>>)[0]!;
     expect(toolCall["id"]).toBe("call_0");
     expect((toolCall["function"] as Record<string, unknown>)["arguments"]).toBe('{"q":"demo"}');
@@ -795,14 +789,19 @@ describe("FallbackRouter", () => {
     });
 
     expect(result["id"]).toBe("vision");
-    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual([
-      "fake-vision-backend",
-    ]);
+    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual(["fake-vision-backend"]);
   });
 
-  test("skips routes whose declared context window is too small", async () => {
+  test("never pre-skips on a context estimate; falls back on a real context-length error", async () => {
     FakeProvider.calls = [];
     FakeProvider.responses = [
+      new ProviderAPIError(
+        "fake API error 400: This model's maximum context length is 5 tokens",
+        400,
+        {
+          body: '{"error":{"code":"context_length_exceeded","message":"This model\'s maximum context length is 5 tokens"}}',
+        },
+      ),
       {
         id: "large-context",
         object: "chat.completion",
@@ -827,13 +826,16 @@ describe("FallbackRouter", () => {
     });
 
     expect(result["id"]).toBe("large-context");
+    // The small-context route is still tried first (no heuristic gate).
     expect(FakeProvider.calls.map((call) => call.args.model)).toEqual([
+      "fake-small-context-backend",
       "fake-large-context-backend",
     ]);
   });
 
   test("describes images via a vision-capable model when no route supports them", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {
@@ -893,6 +895,7 @@ describe("FallbackRouter", () => {
 
   test("reuses cached image descriptions across requests", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {
@@ -976,9 +979,7 @@ describe("FallbackRouter", () => {
             messages: [
               {
                 role: "user",
-                content: [
-                  { type: "image_url", image_url: { url: "data:image/png;base64,abc" } },
-                ],
+                content: [{ type: "image_url", image_url: { url: "data:image/png;base64,abc" } }],
               },
             ],
           },
@@ -988,8 +989,9 @@ describe("FallbackRouter", () => {
         name: "RoutingError",
         errors: [
           {
-            error: "multimodal_unsupported",
-            error_type: "RouteEligibilityError",
+            error_type: "invalid_request_error",
+            status_code: 400,
+            error_code: "image_input_unsupported",
           },
         ],
       });
@@ -1001,6 +1003,7 @@ describe("FallbackRouter", () => {
 
   test("describes images for streaming requests to non-multimodal models", async () => {
     clearImageDescriptionCache();
+    process.env.MODEL_PROXY_IMAGE_DESCRIPTION_AUTO = "1";
     FakeProvider.calls = [];
     FakeProvider.responses = [
       {
@@ -1031,9 +1034,7 @@ describe("FallbackRouter", () => {
         messages: [
           {
             role: "user",
-            content: [
-              { type: "image_url", image_url: { url: "data:image/png;base64,abc" } },
-            ],
+            content: [{ type: "image_url", image_url: { url: "data:image/png;base64,abc" } }],
           },
         ],
         stream: true,
@@ -1122,9 +1123,7 @@ describe("FallbackRouter", () => {
         messages: [
           {
             role: "user",
-            content: [
-              { type: "image_url", image_url: { url: "data:image/png;base64,abc" } },
-            ],
+            content: [{ type: "image_url", image_url: { url: "data:image/png;base64,abc" } }],
           },
         ],
       },
@@ -1132,9 +1131,7 @@ describe("FallbackRouter", () => {
     });
 
     expect(result["id"]).toBe("hedged-vision");
-    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual([
-      "fake-hedged-vision",
-    ]);
+    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual(["fake-hedged-vision"]);
   });
 
   test("hedged routing includes a secondary route even when primary has many proxy variants", async () => {
@@ -1762,9 +1759,7 @@ describe("FallbackRouter", () => {
     const message = choices[0]?.["message"] as Record<string, unknown>;
     expect(message["content"]).toBe("");
     expect(message["reasoning_content"]).toBe("still thinking");
-    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual([
-      "fake-empty-backend",
-    ]);
+    expect(FakeProvider.calls.map((call) => call.args.model)).toEqual(["fake-empty-backend"]);
   });
 
   test("falls through after transient provider parse and operation timeouts", async () => {
@@ -1925,13 +1920,20 @@ describe("FallbackRouter", () => {
     FakeProvider.responses = [
       new ProviderAPIError("429 first", 429, { provider: "fake-proxy", body: "RateLimitError" }),
       new ProviderAPIError("429 second", 429, { provider: "fake-proxy", body: "RateLimitError" }),
-      { id: "ok", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] },
+      {
+        id: "ok",
+        object: "chat.completion",
+        choices: [
+          { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+        ],
+      },
     ];
     resetKeyState("fake-proxy");
     resetProxyState("fake-proxy");
     providerConfigLoader.clearCache();
     for (const key of Object.keys(process.env)) {
-      if (key.startsWith("MODEL_PROXY_EGRESS_PROXY") || key.startsWith("FAKE_PROXY_EGRESS_PROXY")) delete process.env[key];
+      if (key.startsWith("MODEL_PROXY_EGRESS_PROXY") || key.startsWith("FAKE_PROXY_EGRESS_PROXY"))
+        delete process.env[key];
     }
     process.env.FAKE_PROXY_API_KEY_1 = "key-one";
     process.env.FAKE_PROXY_API_KEY_2 = "key-two";
@@ -1946,61 +1948,76 @@ describe("FallbackRouter", () => {
     });
 
     expect(result["id"]).toBe("ok");
-    expect(FakeProvider.calls.slice(0, 2).map((call) => [call.ctx.apiKey, call.ctx.egressProxyUrl])).toEqual([
+    expect(
+      FakeProvider.calls.slice(0, 2).map((call) => [call.ctx.apiKey, call.ctx.egressProxyUrl]),
+    ).toEqual([
       ["key-one", "http://proxy-one:8080"],
       ["key-one", "http://proxy-two:8080"],
     ]);
     expect(FakeProvider.calls[2]?.ctx.egressProxyUrl).toBe("http://proxy-one:8080");
   });
-
 });
 
 describe("extractErrorCode", () => {
   test("reads a top-level code, a body code, and unwraps RouteExecutionError", async () => {
     const { extractErrorCode } = await import("../src/routing/error-classification.ts");
     const { RouteExecutionError, ProviderAPIError } = await import("../src/providers/errors.ts");
-    expect(extractErrorCode({ code: "prism_usage_limited" })).toBe("prism_usage_limited");
+    expect(extractErrorCode({ code: "upstream_usage_limited" })).toBe("upstream_usage_limited");
     const apiErr = new ProviderAPIError("nope", 429, {
-      provider: "prism-astra",
-      body: JSON.stringify({ error: { message: "nope", type: "rate_limit_error", code: "prism_usage_limited" } }),
+      provider: "fake-openai",
+      body: JSON.stringify({
+        error: { message: "nope", type: "rate_limit_error", code: "upstream_usage_limited" },
+      }),
     });
-    expect(extractErrorCode(apiErr)).toBe("prism_usage_limited");
-    const wrapped = new RouteExecutionError("Provider prism-astra/gpt-5.6-sol failed: nope", {
+    expect(extractErrorCode(apiErr)).toBe("upstream_usage_limited");
+    const wrapped = new RouteExecutionError("Provider fake-openai/fake-model failed: nope", {
       statusCode: 429,
       cause: apiErr,
     });
-    expect(extractErrorCode(wrapped)).toBe("prism_usage_limited");
+    expect(extractErrorCode(wrapped)).toBe("upstream_usage_limited");
     expect(extractErrorCode(new Error("plain"))).toBeUndefined();
   });
 });
 
 describe("RoutingError.dominantError", () => {
   const mk = (errors: Array<Record<string, unknown>>) =>
-    new RoutingError("gpt-5.6-sol", [], errors, "All routes failed");
+    new RoutingError("fake-model", [], errors, "All routes failed");
 
   test("surfaces a lone actionable failure with status/code", () => {
     const d = mk([
       {
         attempt: 1,
-        error: "Prism temporarily limited AI use on this account (429). Wait and retry.",
-        error_type: "PrismError",
+        error: "Upstream temporarily limited usage (429). Wait and retry.",
+        error_type: "ProviderAPIError",
         status_code: 429,
-        error_code: "prism_usage_limited",
+        error_code: "upstream_usage_limited",
       },
     ]).dominantError();
     expect(d).toBeDefined();
     expect(d?.status).toBe(429);
-    expect(d?.code).toBe("prism_usage_limited");
-    expect(d?.message).toContain("limited AI use");
+    expect(d?.code).toBe("upstream_usage_limited");
+    expect(d?.message).toContain("limited usage");
   });
 
   test("collapses homogeneous statuses to one actionable cause", () => {
     const d = mk([
-      { attempt: 1, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
-      { attempt: 2, error: "session rejected", error_type: "PrismError", status_code: 401, error_code: "prism_session_expired" },
+      {
+        attempt: 1,
+        error: "key rejected",
+        error_type: "ProviderAPIError",
+        status_code: 401,
+        error_code: "upstream_key_expired",
+      },
+      {
+        attempt: 2,
+        error: "key rejected",
+        error_type: "ProviderAPIError",
+        status_code: 401,
+        error_code: "upstream_key_expired",
+      },
     ]).dominantError();
     expect(d?.status).toBe(401);
-    expect(d?.code).toBe("prism_session_expired");
+    expect(d?.code).toBe("upstream_key_expired");
   });
 
   test("stays generic for heterogeneous statuses", () => {
@@ -2020,8 +2037,20 @@ describe("RoutingError.dominantError", () => {
 
   test("drops the code when codes disagree but status matches", () => {
     const d = mk([
-      { attempt: 1, error: "x", error_type: "X", status_code: 503, error_code: "sandbox_reconnecting" },
-      { attempt: 2, error: "y", error_type: "Y", status_code: 503, error_code: "prism_transient" },
+      {
+        attempt: 1,
+        error: "x",
+        error_type: "X",
+        status_code: 503,
+        error_code: "upstream_reconnecting",
+      },
+      {
+        attempt: 2,
+        error: "y",
+        error_type: "Y",
+        status_code: 503,
+        error_code: "upstream_transient",
+      },
     ]).dominantError();
     expect(d?.status).toBe(503);
     expect(d?.code).toBeUndefined();

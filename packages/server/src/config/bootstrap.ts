@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -10,11 +9,7 @@ import {
 import { join } from "node:path";
 
 import { createLogger } from "../observability/logger.ts";
-import {
-  hydrateProcessEnv,
-  readConfigValues,
-  upsertConfigValues,
-} from "./config-store.ts";
+import { hydrateProcessEnv, readConfigValues, upsertConfigValues } from "./config-store.ts";
 import { ensureDataDir } from "./data-dir.ts";
 import { getPackageConfigDir, getWritableConfigDir } from "./paths.ts";
 
@@ -32,8 +27,10 @@ const CONFIG_SUBDIRS = ["providers", "models", "audio-models", "templates"] as c
  *      config store on first boot so existing installs survive unchanged.
  *   3. Hydrate stored settings + secrets into `process.env` (operator env
  *      vars always win).
- *   4. Generate and persist an admin `CLIENT_API_KEY` when none is
- *      configured anywhere, and print it once to the console.
+ *   4. Turn account auth on. There is no generated admin key any more: the
+ *      first person to open the setup link printed at startup becomes the
+ *      owner (see auth/account-flows.ts). An existing `CLIENT_API_KEY`
+ *      keeps working as a break-glass key for automation.
  */
 export function bootstrapConfig(): void {
   ensureDataDir();
@@ -41,7 +38,7 @@ export function bootstrapConfig(): void {
   migrateLegacyConfigDir();
   const hydrated = hydrateProcessEnv();
   if (hydrated > 0) log.info("hydrated stored config into process env", { count: hydrated });
-  ensureAdminKey();
+  enableAccountAuth();
 }
 
 function legacyEnvPath(): string | undefined {
@@ -133,26 +130,14 @@ function samePath(a: string, b: string): boolean {
 }
 
 /**
- * A fresh install has no client key anywhere. Generate one, persist it in the
- * secrets store, and print it once so the operator can log in — no `.env`
- * required, ever.
+ * Account auth is on unless the operator explicitly runs with
+ * `MODEL_PROXY_AUTH=off` (local development only).
  */
-function ensureAdminKey(): void {
-  const existing = process.env.CLIENT_API_KEY;
-  if (existing !== undefined && existing.trim().length > 0) return;
-
-  const key = `mp_${randomBytes(24).toString("base64url")}`;
-  upsertConfigValues({ CLIENT_API_KEY: key });
-
-  // Deliberately console.log (not the structured logger): this is the one
-  // first-run message the operator must see to get into the admin UI.
-  console.log("");
-  console.log("========================================================");
-  console.log("  Model-Proxy generated an admin API key for this install");
-  console.log(`  CLIENT_API_KEY: ${key}`);
-  console.log("  Open the admin UI and log in with it. Manage keys from");
-  console.log("  the UI afterwards — no .env file is required.");
-  console.log("========================================================");
-  console.log("");
-  log.info("generated admin CLIENT_API_KEY on first boot");
+function enableAccountAuth(): void {
+  const mode = process.env.MODEL_PROXY_AUTH?.trim().toLowerCase();
+  if (mode === "off") {
+    log.warn("MODEL_PROXY_AUTH=off: the API and admin UI are open to anyone who can reach them");
+    return;
+  }
+  process.env.MODEL_PROXY_AUTH = "on";
 }

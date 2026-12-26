@@ -6,16 +6,10 @@ import {
   reasoningEffortFromThinking,
   thinkingFromReasoningEffort,
 } from "@model-proxy/contracts/schemas/reasoning.ts";
-import {
-  anthropicToOpenaiRequest,
-  openaiToAnthropicRequest,
-} from "../src/format/converters.ts";
+import { anthropicToOpenaiRequest, openaiToAnthropicRequest } from "../src/format/converters.ts";
 import { responsesRequestToChat } from "../src/format/responses.ts";
 import { AnthropicProvider } from "../src/providers/anthropic-provider.ts";
-import type {
-  AnthropicCallArgs,
-  OpenAICallArgs,
-} from "../src/providers/base.ts";
+import type { AnthropicCallArgs, OpenAICallArgs } from "../src/providers/base.ts";
 import { OpenAIProvider } from "../src/providers/openai-provider.ts";
 
 function openaiArgs(overrides: Partial<OpenAICallArgs> = {}): OpenAICallArgs {
@@ -27,9 +21,7 @@ function openaiArgs(overrides: Partial<OpenAICallArgs> = {}): OpenAICallArgs {
   };
 }
 
-function anthropicArgs(
-  overrides: Partial<AnthropicCallArgs> = {},
-): AnthropicCallArgs {
+function anthropicArgs(overrides: Partial<AnthropicCallArgs> = {}): AnthropicCallArgs {
   return {
     model: "claude-test",
     messages: [{ role: "user", content: "hi" }],
@@ -102,26 +94,18 @@ describe("reasoning effort helpers", () => {
   });
 
   test("reasoningEffortFromThinking reads enabled thinking configs", () => {
-    expect(
-      reasoningEffortFromThinking({ type: "enabled", budget_tokens: 16384 }),
-    ).toBe("high");
-    expect(
-      reasoningEffortFromThinking({ type: "enabled", budget_tokens: 4096 }),
-    ).toBe("medium");
+    expect(reasoningEffortFromThinking({ type: "enabled", budget_tokens: 16384 })).toBe("high");
+    expect(reasoningEffortFromThinking({ type: "enabled", budget_tokens: 4096 })).toBe("medium");
     expect(reasoningEffortFromThinking({ type: "disabled" })).toBeUndefined();
     expect(reasoningEffortFromThinking("enabled")).toBeUndefined();
-    expect(
-      reasoningEffortFromThinking({ type: "enabled", budget_tokens: "big" }),
-    ).toBeUndefined();
+    expect(reasoningEffortFromThinking({ type: "enabled", budget_tokens: "big" })).toBeUndefined();
   });
 });
 
 describe("OpenAIProvider buildPayload: reasoning_effort", () => {
   test("forwards reasoning_effort", () => {
     const provider = new OpenAIProvider("openai");
-    const payload = provider["buildPayload"](
-      openaiArgs({ reasoning_effort: "high" }),
-    );
+    const payload = provider["buildPayload"](openaiArgs({ reasoning_effort: "high" }));
     expect(payload["reasoning_effort"]).toBe("high");
   });
 

@@ -22,11 +22,19 @@ export function writeCompletionEnvelope(envelope: CompletionEnvelope): RequestIn
   const dir = getStorageDir("completions", year, month, day);
   const filename = `${safeFilename(envelope.requestId)}.json`;
   const absolutePath = join(dir, filename);
-  writeFileSync(absolutePath, JSON.stringify(sanitizeStorageValue(envelope), null, 2) + "\n", "utf8");
+  writeFileSync(
+    absolutePath,
+    JSON.stringify(sanitizeStorageValue(envelope), null, 2) + "\n",
+    "utf8",
+  );
 
   const indexRow = indexRowFromEnvelope(envelope, relative(getStorageRoot(), absolutePath));
   const indexDir = getStorageDir("indexes");
-  appendFileSync(join(indexDir, `requests-${year}-${month}-${day}.jsonl`), `${JSON.stringify(indexRow)}\n`, "utf8");
+  appendFileSync(
+    join(indexDir, `requests-${year}-${month}-${day}.jsonl`),
+    `${JSON.stringify(indexRow)}\n`,
+    "utf8",
+  );
   return indexRow;
 }
 
@@ -82,7 +90,9 @@ export function sanitizeStorageValue(value: unknown, seen = new Set<object>(), d
   }
   const out: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = SECRET_KEY_PATTERN.test(key) ? REDACTED : sanitizeStorageValue(nested, seen, depth + 1);
+    out[key] = SECRET_KEY_PATTERN.test(key)
+      ? REDACTED
+      : sanitizeStorageValue(nested, seen, depth + 1);
   }
   return out;
 }
@@ -98,7 +108,6 @@ function summarizeLongString(value: string): unknown {
     suffix: value.slice(-half),
   };
 }
-
 
 function readAllIndexRows(): RequestIndexRow[] {
   const dir = getStorageDir("indexes");
@@ -121,7 +130,8 @@ function readAllIndexRows(): RequestIndexRow[] {
 function compareNewestFirst(a: RequestIndexRow, b: RequestIndexRow): number {
   const timestampDelta = Date.parse(b.timestamp) - Date.parse(a.timestamp);
   if (timestampDelta !== 0) return timestampDelta;
-  const completedDelta = Date.parse(b.completedAt ?? b.timestamp) - Date.parse(a.completedAt ?? a.timestamp);
+  const completedDelta =
+    Date.parse(b.completedAt ?? b.timestamp) - Date.parse(a.completedAt ?? a.timestamp);
   if (completedDelta !== 0) return completedDelta;
   return b.requestId.localeCompare(a.requestId);
 }
@@ -164,7 +174,6 @@ function indexRowFromEnvelope(envelope: CompletionEnvelope, path: string): Reque
     savedCostUsd: record.savedCostUsd ?? 0,
   };
 }
-
 
 function safeFilename(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160);

@@ -13,7 +13,6 @@ function buildRetryText(failureReason: string): string {
 
 const RETRY_MARKER_KEY = "__mp_enforce_retry" as const;
 
-
 /**
  * Returns a NEW request object with a fresh retry-correction message appended.
  * Strips any previous proxy-injected retry messages (so retry #3 does not carry
@@ -25,9 +24,7 @@ export function withRetryCorrection(
   protocol: EnforceProtocol,
 ): Record<string, unknown> {
   const text = buildRetryText(failureReason);
-  const original = Array.isArray(request["messages"])
-    ? (request["messages"] as unknown[])
-    : [];
+  const original = Array.isArray(request["messages"]) ? (request["messages"] as unknown[]) : [];
 
   const cleaned = original.filter((msg) => {
     if (!isObject(msg)) return true;
@@ -50,9 +47,7 @@ export function withRetryCorrection(
  * Drop the internal proxy retry marker before dispatching to the provider.
  * Some providers reject unknown top-level message fields.
  */
-export function scrubRetryMarkers(
-  request: Record<string, unknown>,
-): Record<string, unknown> {
+export function scrubRetryMarkers(request: Record<string, unknown>): Record<string, unknown> {
   const messages = request["messages"];
   if (!Array.isArray(messages)) return request;
   const scrubbed = messages.map((msg) => {

@@ -25,7 +25,11 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   if (login) cfg.headless = false;
 
-  log.info("prism-agent starting", { version: AGENT_VERSION, mode: selfTest ? "self-test" : login ? "login" : "worker", ...describeConfig(cfg) });
+  log.info("prism-agent starting", {
+    version: AGENT_VERSION,
+    mode: selfTest ? "self-test" : login ? "login" : "worker",
+    ...describeConfig(cfg),
+  });
 
   if (cfg.workerToken.length === 0 && !login) {
     log.error("PRISM_WORKER_TOKEN (or CLIENT_API_KEY) is required; refusing to start");
@@ -37,7 +41,9 @@ async function main(): Promise<void> {
     // operator to sign in, then persist the profile.
     const executor = new PrismBrowserExecutor(cfg);
     await executor.start();
-    log.info("LOGIN MODE: a browser window is open. Sign in to prism.openai.com, then Ctrl+C once the project loads. The profile is persisted at profileDir.");
+    log.info(
+      "LOGIN MODE: a browser window is open. Sign in to prism.openai.com, then Ctrl+C once the project loads. The profile is persisted at profileDir.",
+    );
     // Keep the process alive so the operator can complete login.
     await new Promise(() => {});
     return;

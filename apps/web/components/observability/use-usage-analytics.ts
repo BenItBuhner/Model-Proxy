@@ -58,9 +58,7 @@ export function useUsageAnalytics({
       const current = liveRef.current;
       const fetchSummary = current.audience === "admin" ? getAnalytics : getCurrentUserAnalytics;
       const fetchTimeseries =
-        current.audience === "admin"
-          ? getAnalyticsTimeseries
-          : getCurrentUserAnalyticsTimeseries;
+        current.audience === "admin" ? getAnalyticsTimeseries : getCurrentUserAnalyticsTimeseries;
       const [summaryResult, timeseriesResult] = await Promise.all([
         fetchSummary(current.filters),
         fetchTimeseries(current.filters, current.bucket),

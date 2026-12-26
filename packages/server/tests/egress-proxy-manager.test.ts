@@ -11,7 +11,7 @@ const originalEnv = { ...process.env };
 
 function clearProxyEnv(): void {
   for (const key of Object.keys(process.env)) {
-    if (key.startsWith("OPENCODE_EGRESS_PROXY") || key.startsWith("MODEL_PROXY_EGRESS_PROXY")) {
+    if (key.startsWith("FAKE_OPENAI_EGRESS_PROXY") || key.startsWith("MODEL_PROXY_EGRESS_PROXY")) {
       delete process.env[key];
     }
   }
@@ -40,12 +40,12 @@ describe("parseRetryAfterFromErrorBody", () => {
 describe("ProxyCycleTracker", () => {
   test("rotates through configured egress proxies", () => {
     clearProxyEnv();
-    process.env.OPENCODE_EGRESS_PROXY_1 = "http://proxy-a:8080";
-    process.env.OPENCODE_EGRESS_PROXY_2 = "http://proxy-b:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_1 = "http://proxy-a:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_2 = "http://proxy-b:8080";
 
     const tracker = new ProxyCycleTracker({
-      provider: "opencode",
-      model: "deepseek-v4-flash-free",
+      provider: "fake-openai",
+      model: "fake-model",
       maxCycles: 1,
     });
 
@@ -57,12 +57,12 @@ describe("ProxyCycleTracker", () => {
 
   test("skips cooled-down proxies", () => {
     clearProxyEnv();
-    process.env.OPENCODE_EGRESS_PROXY_1 = "http://proxy-a:8080";
-    process.env.OPENCODE_EGRESS_PROXY_2 = "http://proxy-b:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_1 = "http://proxy-a:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_2 = "http://proxy-b:8080";
 
     const tracker = new ProxyCycleTracker({
-      provider: "opencode",
-      model: "deepseek-v4-flash-free",
+      provider: "fake-openai",
+      model: "fake-model",
       maxCycles: 2,
     });
 
@@ -76,10 +76,10 @@ describe("ProxyCycleTracker", () => {
 });
 
 describe("parseEgressProxies", () => {
-  test("reads OPENCODE_EGRESS_PROXY env patterns", () => {
+  test("reads FAKE_OPENAI_EGRESS_PROXY env patterns", () => {
     clearProxyEnv();
-    process.env.OPENCODE_EGRESS_PROXY = "http://direct-proxy:3128";
-    const proxies = parseEgressProxies("opencode");
+    process.env.FAKE_OPENAI_EGRESS_PROXY = "http://direct-proxy:3128";
+    const proxies = parseEgressProxies("fake-openai");
     expect(proxies.some((p) => p.url === "http://direct-proxy:3128")).toBe(true);
   });
 });
@@ -89,10 +89,10 @@ describe("shared proxy pool", () => {
     clearProxyEnv();
     process.env.MODEL_PROXY_EGRESS_PROXY_1 = "http://shared-a:8080";
     process.env.MODEL_PROXY_EGRESS_PROXY_2 = "http://shared-b:8080";
-    process.env.OPENCODE_EGRESS_PROXY_1 = "http://shared-a:8080";
-    process.env.OPENCODE_EGRESS_PROXY_2 = "http://specific-c:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_1 = "http://shared-a:8080";
+    process.env.FAKE_OPENAI_EGRESS_PROXY_2 = "http://specific-c:8080";
 
-    const proxies = parseEgressProxies("opencode").map((p) => p.url);
+    const proxies = parseEgressProxies("fake-openai").map((p) => p.url);
     expect(proxies).toEqual([
       "http://shared-a:8080",
       "http://shared-b:8080",

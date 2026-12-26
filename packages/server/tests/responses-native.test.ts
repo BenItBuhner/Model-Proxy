@@ -43,13 +43,15 @@ class NativeResponsesFake implements BaseProvider {
       created_at: 1700000000,
       status: "completed",
       model: args.model,
-      output: [{
-        type: "message",
-        id: "msg_native",
-        status: "completed",
-        role: "assistant",
-        content: [{ type: "output_text", text: "native answer", annotations: [] }],
-      }],
+      output: [
+        {
+          type: "message",
+          id: "msg_native",
+          status: "completed",
+          role: "assistant",
+          content: [{ type: "output_text", text: "native answer", annotations: [] }],
+        },
+      ],
       usage: { input_tokens: 2, output_tokens: 3, total_tokens: 5 },
       output_text: "native answer",
     };
@@ -79,11 +81,13 @@ class OpenAIFake implements BaseProvider {
       object: "chat.completion",
       created: 1700000000,
       model: args.model,
-      choices: [{
-        index: 0,
-        message: { role: "assistant", content: "converted answer" },
-        finish_reason: "stop",
-      }],
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "converted answer" },
+          finish_reason: "stop",
+        },
+      ],
       usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
     };
   }
@@ -111,12 +115,14 @@ class AnthropicFake implements BaseProvider {
         type: "message",
         role: "assistant",
         model: args.model,
-        content: [{
-          type: "tool_use",
-          id: "call_anthropic_tool",
-          name: first["name"],
-          input: { duration_ms: 10 },
-        }],
+        content: [
+          {
+            type: "tool_use",
+            id: "call_anthropic_tool",
+            name: first["name"],
+            input: { duration_ms: 10 },
+          },
+        ],
         stop_reason: "tool_use",
         usage: { input_tokens: 4, output_tokens: 2 },
       };
@@ -206,7 +212,9 @@ describe("native Responses protocol routing", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }],
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } },
+        ],
       },
       { role: "tool", tool_call_id: "call_1", content: "done" },
     ]);
@@ -236,32 +244,40 @@ describe("native Responses protocol routing", () => {
         model: "logical-model",
         input: "sleep",
         tool_choice: "auto",
-        tools: [{
-          type: "namespace",
-          name: "clock",
-          description: "Time tools.",
-          tools: [{
-            type: "function",
-            name: "sleep",
-            description: "Pause.",
-            parameters: { type: "object", properties: { duration_ms: { type: "number" } } },
-          }],
-        }],
+        tools: [
+          {
+            type: "namespace",
+            name: "clock",
+            description: "Time tools.",
+            tools: [
+              {
+                type: "function",
+                name: "sleep",
+                description: "Pause.",
+                parameters: { type: "object", properties: { duration_ms: { type: "number" } } },
+              },
+            ],
+          },
+        ],
       },
       targetProtocol: "responses",
     });
-    expect(AnthropicFake.calls[0]?.tools).toEqual([expect.objectContaining({
-      name: "clock__sleep",
-      description: "Time tools.\n\nPause.",
-    })]);
+    expect(AnthropicFake.calls[0]?.tools).toEqual([
+      expect.objectContaining({
+        name: "clock__sleep",
+        description: "Time tools.\n\nPause.",
+      }),
+    ]);
     expect(AnthropicFake.calls[0]?.tool_choice).toEqual({ type: "auto" });
-    expect(response["output"]).toContainEqual(expect.objectContaining({
-      type: "function_call",
-      call_id: "call_anthropic_tool",
-      namespace: "clock",
-      name: "sleep",
-      arguments: '{"duration_ms":10}',
-    }));
+    expect(response["output"]).toContainEqual(
+      expect.objectContaining({
+        type: "function_call",
+        call_id: "call_anthropic_tool",
+        namespace: "clock",
+        name: "sleep",
+        arguments: '{"duration_ms":10}',
+      }),
+    );
   });
 
   test("converts OpenAI streaming into Responses events", async () => {
@@ -270,7 +286,8 @@ describe("native Responses protocol routing", () => {
       route: route("openai-fake", "openai"),
       requestData: { model: "logical-model", input: "hello", stream: true },
       targetProtocol: "responses",
-    })) chunks.push(chunk);
+    }))
+      chunks.push(chunk);
     const output = chunks.join("");
     expect(output).toContain("response.created");
     expect(output).toContain("response.output_text.delta");
@@ -284,7 +301,8 @@ describe("native Responses protocol routing", () => {
       route: route("anthropic-fake", "anthropic"),
       requestData: { model: "logical-model", input: "hello", stream: true },
       targetProtocol: "responses",
-    })) chunks.push(chunk);
+    }))
+      chunks.push(chunk);
     const output = chunks.join("");
     expect(output).toContain("response.created");
     expect(output).toContain("anthropic stream");
@@ -297,7 +315,8 @@ describe("native Responses protocol routing", () => {
       route: route("native-responses-fake", "responses"),
       requestData: { model: "logical-model", input: "hello", stream: true },
       targetProtocol: "responses",
-    })) chunks.push(chunk);
+    }))
+      chunks.push(chunk);
     expect(chunks.join("")).toContain("response.output_text.delta");
   });
 });
@@ -307,22 +326,26 @@ describe("Responses input conversion coverage", () => {
     const converted = responsesRequestToChat({
       model: "m",
       instructions: "system",
-      input: [{
-        type: "message",
-        role: "user",
-        content: [
-          { type: "input_text", text: "look" },
-          { type: "input_image", image_url: "https://example.com/image.png" },
-        ],
-      }],
+      input: [
+        {
+          type: "message",
+          role: "user",
+          content: [
+            { type: "input_text", text: "look" },
+            { type: "input_image", image_url: "https://example.com/image.png" },
+          ],
+        },
+      ],
       tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }],
     });
     const messages = converted.messages as Array<Record<string, unknown>>;
     expect(messages[0]).toEqual({ role: "system", content: "system" });
     expect(messages[1]?.["role"]).toBe("user");
-    expect(converted.tools).toEqual([{
-      type: "function",
-      function: { name: "lookup", parameters: { type: "object" } },
-    }]);
+    expect(converted.tools).toEqual([
+      {
+        type: "function",
+        function: { name: "lookup", parameters: { type: "object" } },
+      },
+    ]);
   });
 });

@@ -9,8 +9,12 @@ type ProviderModelRow = AnalyticsSummary["byProviderKey"][number];
 
 export function UsageBreakdownTable({
   summary,
+  loading = false,
+  error,
 }: {
   summary: AnalyticsSummary | undefined;
+  loading?: boolean;
+  error?: string;
 }): React.ReactElement {
   const rows = useMemo(() => aggregateByProviderModel(summary?.byProviderKey ?? []), [summary]);
 
@@ -39,7 +43,15 @@ export function UsageBreakdownTable({
       </Thead>
       <tbody>
         {rows.length === 0 ? (
-          <EmptyRow colSpan={7}>no route breakdown yet</EmptyRow>
+          <EmptyRow colSpan={7}>
+            {summary === undefined && error !== undefined
+              ? "route breakdown unavailable"
+              : summary === undefined && loading
+                ? "loading route breakdown…"
+                : summary === undefined
+                  ? "Loading route breakdown…"
+                  : "No route breakdown in this window"}
+          </EmptyRow>
         ) : (
           rows.map((row) => (
             <Tr key={`${row.provider}|${row.model}`}>

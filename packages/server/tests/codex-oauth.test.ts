@@ -91,9 +91,7 @@ describe("Codex OAuth", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.get("grant_type")).toBe("authorization_code");
     expect(requests[0]?.get("code_verifier")?.length).toBeGreaterThan(40);
-    expect(requests[0]?.get("redirect_uri")).toBe(
-      "http://localhost:1455/auth/callback",
-    );
+    expect(requests[0]?.get("redirect_uri")).toBe("http://localhost:1455/auth/callback");
   });
 
   test("extracts account identity from the official namespaced claim", () => {
@@ -134,7 +132,6 @@ describe("Codex OAuth", () => {
       accessToken: "expired-access",
       refreshToken: "old-refresh",
       expiresAt: new Date(Date.now() - 1_000).toISOString(),
-      shared: true,
     });
     const resolved = await resolveAccountContext({
       apiKey: accountRef(account.id),

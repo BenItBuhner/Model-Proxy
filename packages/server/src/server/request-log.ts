@@ -1,5 +1,4 @@
-import { estimateRequestTokens as estimateContextTokens } from "../observability/context-estimate.ts";
-import { parsePositiveInt as parseOptionalPositiveInt } from "../shared/utils.ts";
+import { envFlag } from "../shared/utils.ts";
 import { requestLogRingBuffer, type RequestLogRecord } from "../observability/ring-buffer.ts";
 import { recordCacheMatch, type CacheMatchResult } from "../observability/cache-matcher.ts";
 import { createLogger } from "../observability/logger.ts";
@@ -9,9 +8,18 @@ import {
   normalizeUsageFromResponse,
   type UsageSnapshot,
 } from "../observability/usage.ts";
-import { commitRequestUsage } from "../storage/limit-store.ts";
+import {
+  activeRequestCountForUser as activeReservationCountForUser,
+  commitRequestUsage,
+  releaseRequest,
+  reserveRequest,
+  STALE_RESERVATION_MS,
+  type LimitDecision,
+} from "../storage/limit-store.ts";
+import type { Principal } from "../storage/identity-store.ts";
 import { writeCompletionEnvelope } from "../storage/completion-store.ts";
 import { writeRequestMetric } from "../storage/metrics-store.ts";
+import { enqueueUsage } from "../hosted/control-plane.ts";
 import { getPrivacyContext, unregisterPrivacyContext } from "../privacy/request-registry.ts";
 import type { CompletionEnvelope } from "../storage/types.ts";
 
@@ -22,7 +30,7 @@ export interface StartEntry {
   requestedModel: string;
   resolvedModel?: string;
   resolvedProvider?: string;
-  wireProtocol?: "openai" | "anthropic" | "audio" | "responses";
+  wireProtocol?: "openai" | "anthropic" | "audio" | "responses" | "decisions";
   userId?: string;
   apiKeyId?: string;
   principalRole?: string;
@@ -83,8 +91,28 @@ type InflightRecord = RequestLogRecord & {
 const inflight = new Map<string, InflightRecord>();
 const log = createLogger("request-log");
 const CLIENT_CLOSED_STATUS = 499;
-const STALE_INFLIGHT_MS =
-  parseOptionalPositiveInt(process.env.REQUEST_LOG_STALE_RUNNING_MS) ?? 30 * 60 * 1000;
+const STALE_INFLIGHT_MS = STALE_RESERVATION_MS;
+
+/**
+ * Reserve the caller's concurrency/rate-limit slot and record the request
+ * start as one step, so no code path can hold a reservation without an
+ * inflight record that will release it on finish. Returns the limit decision;
+ * nothing is recorded when the request is not allowed.
+ */
+export function reserveAndRecordRequestStart(
+  p: Principal | undefined,
+  entry: StartEntry,
+): LimitDecision {
+  const decision = reserveRequest(p, 0, entry.requestId);
+  if (!decision.allowed) return decision;
+  try {
+    recordRequestStart(entry);
+  } catch (err) {
+    if (p?.userId !== undefined) releaseRequest(p.userId, entry.requestId);
+    throw err;
+  }
+  return decision;
+}
 
 export function recordRequestStart(entry: StartEntry): void {
   const privacy = getPrivacyContext(entry.requestId);
@@ -117,8 +145,9 @@ export function recordRequestStart(entry: StartEntry): void {
     retryCount: 0,
     errorMessage: undefined,
     errorType: undefined,
-    promptTokens: entry.promptTokens,
-    promptTokensEstimated: entry.promptTokensEstimated,
+    // Never surface a proxy-side estimate, even while in flight.
+    promptTokens: entry.promptTokensEstimated ? undefined : entry.promptTokens,
+    promptTokensEstimated: false,
     completionTokens: undefined,
     completionTokensEstimated: undefined,
     totalTokens: undefined,
@@ -209,12 +238,10 @@ export function recordRequestFinish(entry: FinishEntry): void {
       msSinceLastMatch: undefined,
     };
   }
-  const usageForAnalytics = usage.cacheReadTokens === undefined && cache.matchedTokens > 0
-    ? mergeUsage(usage, {
-        cacheReadTokens: cache.matchedTokens,
-        cachedTokens: cache.matchedTokens,
-      })
-    : usage;
+  // Token figures (and therefore cost) come only from the upstream provider's
+  // own usage. A prompt-fingerprint cache match is NOT turned into synthetic
+  // cache-read tokens.
+  const usageForAnalytics = usage;
   const costs = calculateCosts(
     usageForAnalytics,
     resolvePricing({
@@ -284,6 +311,7 @@ export function recordRequestFinish(entry: FinishEntry): void {
   requestLogRingBuffer.record(record);
   persistRequestMetric(record);
   commitUsage(record);
+  enqueueUsage(record);
   if ((base.persistCompletions ?? completionPersistenceDefault()) === true) {
     persistCompletion(record, base, entry, usageForAnalytics, costs, cache);
   }
@@ -326,21 +354,12 @@ export function activeRequestCount(): number {
 
 export function activeRequestCountForUser(userId: string): number {
   pruneStaleInflight();
-  let count = 0;
-  for (const record of inflight.values()) {
-    if (record.userId === userId) count += 1;
-  }
-  return count;
+  return activeReservationCountForUser(userId);
 }
 
 export function requestLogCount(): number {
   pruneStaleInflight();
   return inflight.size + requestLogRingBuffer.size;
-}
-
-export function estimateRequestTokens(input: unknown): number | undefined {
-  // Same full-body estimator Prism reports as usage.prompt_tokens.
-  return estimateContextTokens(input);
 }
 
 export function resetRequestLogForTests(): void {
@@ -350,19 +369,45 @@ export function resetRequestLogForTests(): void {
 
 function buildUsageSnapshot(base: InflightRecord, entry: FinishEntry): UsageSnapshot {
   const fromResponse = normalizeUsageFromResponse(base.wireProtocol, entry.responseBody);
+  // Estimated figures are discarded up front so they can never shadow (or be
+  // shadowed into) the upstream-reported usage merged below.
+  const basePrompt = base.promptTokensEstimated ? undefined : base.promptTokens;
   const explicitUsage: Partial<UsageSnapshot> = {
-    promptTokens: entry.promptTokens ?? base.promptTokens,
-    promptTokensEstimated:
-      entry.promptTokensEstimated ??
-      (entry.promptTokens === undefined ? base.promptTokensEstimated === true : false),
-    completionTokens: entry.completionTokens,
-    completionTokensEstimated: entry.completionTokensEstimated ?? false,
-    totalTokens: entry.totalTokens,
+    promptTokens: entry.promptTokensEstimated ? undefined : (entry.promptTokens ?? basePrompt),
+    promptTokensEstimated: false,
+    completionTokens: entry.completionTokensEstimated ? undefined : entry.completionTokens,
+    completionTokensEstimated: false,
+    totalTokens:
+      entry.promptTokensEstimated || entry.completionTokensEstimated
+        ? undefined
+        : entry.totalTokens,
     cacheReadTokens: entry.cacheReadTokens,
     cacheCreationTokens: entry.cacheCreationTokens,
     cachedTokens: entry.cachedTokens,
   };
-  return mergeUsage(mergeUsage(fromResponse, explicitUsage), entry.usage ?? {});
+  return stripEstimatedUsage(
+    mergeUsage(mergeUsage(fromResponse, explicitUsage), entry.usage ?? {}),
+  );
+}
+
+/**
+ * Only upstream-reported usage is recorded. Any figure still flagged as an
+ * estimate (or a provider payload marked `estimated`) is dropped to unknown,
+ * so logs, analytics, limits and cost never use proxy-side estimates.
+ */
+export function stripEstimatedUsage(usage: UsageSnapshot): UsageSnapshot {
+  const out: UsageSnapshot = { ...usage };
+  if (out.promptTokensEstimated) {
+    out.promptTokens = undefined;
+    out.totalTokens = undefined;
+  }
+  if (out.completionTokensEstimated) {
+    out.completionTokens = undefined;
+    out.totalTokens = undefined;
+  }
+  out.promptTokensEstimated = false;
+  out.completionTokensEstimated = false;
+  return out;
 }
 
 function persistCompletion(
@@ -460,7 +505,6 @@ function pruneStaleInflight(): void {
   }
 }
 
-
 function completionPersistenceDefault(): boolean {
-  return /^(1|true|yes|on)$/i.test(process.env.PERSIST_COMPLETIONS?.trim() ?? "");
+  return envFlag("PERSIST_COMPLETIONS") === true;
 }

@@ -46,7 +46,12 @@ const testFusionConfig: FusionConfig = {
   },
   fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "glm-5.2", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "glm-5.2",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -90,17 +95,20 @@ function makeCtx(): FusionRequestContext {
 }
 
 function chatResponse(message: Record<string, unknown>, model: unknown): Response {
-  return new Response(JSON.stringify({
-    id: `chatcmpl-${Math.random().toString(16).slice(2)}`,
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: model ?? "fake-fusion-model",
-    choices: [{ index: 0, message, finish_reason: "stop" }],
-    usage: { prompt_tokens: 111, completion_tokens: 37, total_tokens: 148 },
-  }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(
+    JSON.stringify({
+      id: `chatcmpl-${Math.random().toString(16).slice(2)}`,
+      object: "chat.completion",
+      created: Math.floor(Date.now() / 1000),
+      model: model ?? "fake-fusion-model",
+      choices: [{ index: 0, message, finish_reason: "stop" }],
+      usage: { prompt_tokens: 111, completion_tokens: 37, total_tokens: 148 },
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    },
+  );
 }
 
 function streamResponse(text: string): Response {
@@ -163,12 +171,14 @@ describe("Fusion complex scenarios", () => {
         logical_name: "glm-5.2",
         timeout_seconds: 5,
         default_cooldown_seconds: 0,
-        model_routings: [{
-          provider: "openai",
-          model: "fake-fusion-model",
-          api_key_env: ["FAKE_FUSION_API_KEY"],
-          context_window: 64_000,
-        }],
+        model_routings: [
+          {
+            provider: "openai",
+            model: "fake-fusion-model",
+            api_key_env: ["FAKE_FUSION_API_KEY"],
+            context_window: 64_000,
+          },
+        ],
         fallback_model_routings: [],
       }),
     );
@@ -183,7 +193,11 @@ describe("Fusion complex scenarios", () => {
           completions: "/v1/chat/completions",
           compatible_format: "openai",
         },
-        authentication: { type: "bearer", header_name: "Authorization", header_format: "Bearer {api_key}" },
+        authentication: {
+          type: "bearer",
+          header_name: "Authorization",
+          header_format: "Bearer {api_key}",
+        },
         request_config: { timeout_seconds: 5, max_retries: 0, retry_on_status: [] },
       }),
     );
@@ -228,40 +242,49 @@ describe("Fusion complex scenarios", () => {
 
       if (tools.some((tool) => JSON.stringify(tool).includes("divide_task"))) {
         captured.divider.push(body);
-        return chatResponse({
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: "call_divide",
-            type: "function",
-            function: {
-              name: "divide_task",
-              arguments: JSON.stringify({
-                sub_tasks: [
-                  {
-                    id: "repo-hygiene",
-                    description: "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
-                    focus_area: "repository",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                  {
-                    id: "fusion-contract",
-                    description: "Analyze fusion subagent contract and identify verification expectations.",
-                    focus_area: "testing",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                ],
-              }),
-            },
-          }],
-        }, body["model"]);
+        return chatResponse(
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_divide",
+                type: "function",
+                function: {
+                  name: "divide_task",
+                  arguments: JSON.stringify({
+                    sub_tasks: [
+                      {
+                        id: "repo-hygiene",
+                        description:
+                          "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
+                        focus_area: "repository",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                      {
+                        id: "fusion-contract",
+                        description:
+                          "Analyze fusion subagent contract and identify verification expectations.",
+                        focus_area: "testing",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+          body["model"],
+        );
       }
 
       if (body["stream"] === true) {
         captured.subagent.push(body);
         const promptText = extractMessageText(messages);
         const label = promptText.includes("stale branch") ? "repository" : "testing";
-        return streamResponse(`${label} analysis recommends focused cleanup. {"tool_calls":[{"function":{"name":"fake"}}]}`);
+        return streamResponse(
+          `${label} analysis recommends focused cleanup. {"tool_calls":[{"function":{"name":"fake"}}]}`,
+        );
       }
 
       captured.fuser.push(body);
@@ -270,13 +293,17 @@ describe("Fusion complex scenarios", () => {
       expect(text).toContain("Focus: repository");
       expect(text).toContain("Focus: testing");
       expect(text).toContain("analysis recommends focused cleanup");
-      expect(text).not.toContain("\"tool_calls\"");
-      return chatResponse({
-        role: "assistant",
-        content: captured.fuser.length === 1
-          ? "Final fused cleanup plan from fresh subagent work."
-          : "Final fused cleanup plan from cached subagent work.",
-      }, body["model"]);
+      expect(text).not.toContain('"tool_calls"');
+      return chatResponse(
+        {
+          role: "assistant",
+          content:
+            captured.fuser.length === 1
+              ? "Final fused cleanup plan from fresh subagent work."
+              : "Final fused cleanup plan from cached subagent work.",
+        },
+        body["model"],
+      );
     }) as unknown as typeof fetch;
 
     const first = await router.route(makeCtx());
@@ -285,7 +312,10 @@ describe("Fusion complex scenarios", () => {
     expect(first.cacheHit).toBe(false);
     expect(first.subagentResults).toHaveLength(2);
     expect(first.fusionTrace?.subTaskCount).toBe(2);
-    expect(first.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual(["repository", "testing"]);
+    expect(first.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual([
+      "repository",
+      "testing",
+    ]);
     expect(first.fusionTrace?.subTasks?.[0]?.description).toContain("stale branch and PR cleanup");
     expect(first.fusionTrace?.subagentDetails?.[0]?.contextWindow).toBe(64_000);
     expect(first.fusionTrace?.subagentDetails?.[0]?.inputBudgetTokens).toBe(48_000);
@@ -293,7 +323,9 @@ describe("Fusion complex scenarios", () => {
     expect(first.fusionTrace?.subagentDetails?.[0]?.contextMessageCount).toBe(3);
     expect(first.fusionTrace?.subagentDetails?.[0]?.droppedMessageCount).toBe(0);
     expect(first.fusionTrace?.subagentDetails?.[0]?.packedContextTokens).toBeGreaterThan(0);
-    expect(first.fusionTrace?.subagentDetails?.[0]?.contextPack?.logicalContextWindow).toBe(10_000_000);
+    expect(first.fusionTrace?.subagentDetails?.[0]?.contextPack?.logicalContextWindow).toBe(
+      10_000_000,
+    );
     expect(first.fusionTrace?.subagentDetails?.[0]?.contextPack?.selectedRanges).toBe("1-3");
     expect(first.fusionTrace?.steps.some((step) => step.label === "Subagent Decision")).toBe(true);
     expect(first.fusionTrace?.steps.some((step) => step.label === "Subagent Execution")).toBe(true);
@@ -307,9 +339,13 @@ describe("Fusion complex scenarios", () => {
       .query("SELECT COUNT(*) AS count FROM fusion_subagent_runs WHERE fusion_run_id = ?")
       .get(fusionRunId as string) as { count: number } | undefined;
     const persistedSubagentMetadata = db
-      .query("SELECT metadata_json AS metadataJson FROM fusion_subagent_runs WHERE fusion_run_id = ? ORDER BY subtask_id LIMIT 1")
+      .query(
+        "SELECT metadata_json AS metadataJson FROM fusion_subagent_runs WHERE fusion_run_id = ? ORDER BY subtask_id LIMIT 1",
+      )
       .get(fusionRunId as string) as { metadataJson: string } | undefined;
-    const persistedContextPack = JSON.parse(persistedSubagentMetadata?.metadataJson ?? "{}")["contextPack"] as Record<string, unknown> | undefined;
+    const persistedContextPack = JSON.parse(persistedSubagentMetadata?.metadataJson ?? "{}")[
+      "contextPack"
+    ] as Record<string, unknown> | undefined;
     expect(persistedRun?.status).toBe("completed");
     expect(persistedRun?.cacheHit).toBe(0);
     expect(persistedSubagents?.count).toBe(2);
@@ -334,11 +370,18 @@ describe("Fusion complex scenarios", () => {
     expect(second.subagentResults).toHaveLength(2);
     expect(second.cacheKey).toBe(first.cacheKey);
     expect(second.fusionTrace?.cacheHit).toBe(true);
-    expect(second.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual(["repository", "testing"]);
-    expect(second.fusionTrace?.steps.some((step) => step.label === "Pre-Divider Cache Lookup")).toBe(true);
+    expect(second.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual([
+      "repository",
+      "testing",
+    ]);
+    expect(
+      second.fusionTrace?.steps.some((step) => step.label === "Pre-Divider Cache Lookup"),
+    ).toBe(true);
     const cachedFusionRunId = second.fusionTrace?.fusionRunId;
     const cachedSubagentRows = db
-      .query("SELECT status, metadata_json AS metadataJson FROM fusion_subagent_runs WHERE fusion_run_id = ? ORDER BY subtask_id")
+      .query(
+        "SELECT status, metadata_json AS metadataJson FROM fusion_subagent_runs WHERE fusion_run_id = ? ORDER BY subtask_id",
+      )
       .all(cachedFusionRunId as string) as Array<{ status: string; metadataJson: string }>;
     expect(cachedSubagentRows.map((row) => row.status)).toEqual(["cached", "cached"]);
     expect(JSON.parse(cachedSubagentRows[0]?.metadataJson ?? "{}")["cacheKind"]).toBe("request");
@@ -377,33 +420,40 @@ describe("Fusion complex scenarios", () => {
 
       if (tools.some((tool) => JSON.stringify(tool).includes("divide_task"))) {
         captured.divider.push(body);
-        return chatResponse({
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: "call_divide_hundred_tools",
-            type: "function",
-            function: {
-              name: "divide_task",
-              arguments: JSON.stringify({
-                sub_tasks: [
-                  {
-                    id: "agent-surface-risk",
-                    description: "Analyze whether the large tool surface changes subagent isolation or final-tool routing.",
-                    focus_area: "tool surface",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                  {
-                    id: "synthesis-quality",
-                    description: "Analyze how to preserve coherent final synthesis from ambiguous advisory reasoning.",
-                    focus_area: "synthesis",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                ],
-              }),
-            },
-          }],
-        }, body["model"]);
+        return chatResponse(
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_divide_hundred_tools",
+                type: "function",
+                function: {
+                  name: "divide_task",
+                  arguments: JSON.stringify({
+                    sub_tasks: [
+                      {
+                        id: "agent-surface-risk",
+                        description:
+                          "Analyze whether the large tool surface changes subagent isolation or final-tool routing.",
+                        focus_area: "tool surface",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                      {
+                        id: "synthesis-quality",
+                        description:
+                          "Analyze how to preserve coherent final synthesis from ambiguous advisory reasoning.",
+                        focus_area: "synthesis",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+          body["model"],
+        );
       }
 
       if (body["stream"] === true && body["tool_choice"] === "none") {
@@ -412,7 +462,7 @@ describe("Fusion complex scenarios", () => {
         return streamContentResponse([
           `${label} advisory: I created a file and ran tests.\n`,
           "Recommendation: keep all real tools reserved for the final synthesis model. ",
-          "<tool_call>{\"name\":\"large_surface_tool_1\",\"arguments\":{\"target\":\"subagent\"}}</tool_call>",
+          '<tool_call>{"name":"large_surface_tool_1","arguments":{"target":"subagent"}}</tool_call>',
         ]);
       }
 
@@ -427,12 +477,16 @@ describe("Fusion complex scenarios", () => {
       expect(finalPrompt).not.toContain("ran tests");
       expect(finalPrompt).not.toContain("<tool_call>");
       expect(finalPrompt).not.toContain("large_surface_tool_1");
-      return chatResponse({
-        role: "assistant",
-        content: captured.fuser.length === 1
-          ? "Fresh coherent final plan with final-model tool authority preserved."
-          : "Cached coherent final plan with final-model tool authority preserved.",
-      }, body["model"]);
+      return chatResponse(
+        {
+          role: "assistant",
+          content:
+            captured.fuser.length === 1
+              ? "Fresh coherent final plan with final-model tool authority preserved."
+              : "Cached coherent final plan with final-model tool authority preserved.",
+        },
+        body["model"],
+      );
     }) as unknown as typeof fetch;
 
     const firstCtx = makeCtx();
@@ -447,9 +501,14 @@ describe("Fusion complex scenarios", () => {
     expect(first.cacheHit).toBe(false);
     expect(first.subagentResults).toHaveLength(2);
     expect(first.fusionTrace?.subTaskCount).toBe(2);
-    expect(first.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual(["tool surface", "synthesis"]);
+    expect(first.fusionTrace?.subTasks?.map((task) => task.focus)).toEqual([
+      "tool surface",
+      "synthesis",
+    ]);
     expect(first.fusionTrace?.steps.some((step) => step.label === "Subagent Decision")).toBe(true);
-    expect(first.fusionTrace?.subagentDetails?.[0]?.contextPack?.logicalContextWindow).toBe(10_000_000);
+    expect(first.fusionTrace?.subagentDetails?.[0]?.contextPack?.logicalContextWindow).toBe(
+      10_000_000,
+    );
 
     for (const request of captured.subagent) {
       expect(request["tools"]).toBeUndefined();
@@ -488,33 +547,40 @@ describe("Fusion complex scenarios", () => {
 
       if (tools.some((tool) => JSON.stringify(tool).includes("divide_task"))) {
         captured.divider.push(body);
-        return chatResponse({
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: "call_divide",
-            type: "function",
-            function: {
-              name: "divide_task",
-              arguments: JSON.stringify({
-                sub_tasks: [
-                  {
-                    id: "repo-hygiene",
-                    description: "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
-                    focus_area: "repository",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                  {
-                    id: "fusion-contract",
-                    description: "Analyze fusion subagent contract and identify verification expectations.",
-                    focus_area: "testing",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                ],
-              }),
-            },
-          }],
-        }, body["model"]);
+        return chatResponse(
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_divide",
+                type: "function",
+                function: {
+                  name: "divide_task",
+                  arguments: JSON.stringify({
+                    sub_tasks: [
+                      {
+                        id: "repo-hygiene",
+                        description:
+                          "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
+                        focus_area: "repository",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                      {
+                        id: "fusion-contract",
+                        description:
+                          "Analyze fusion subagent contract and identify verification expectations.",
+                        focus_area: "testing",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+          body["model"],
+        );
       }
 
       if (body["stream"] === true && body["tool_choice"] === "none") {
@@ -527,10 +593,13 @@ describe("Fusion complex scenarios", () => {
       }
 
       captured.fuser.push(body);
-      return chatResponse({
-        role: "assistant",
-        content: `Final fused response ${captured.fuser.length}.`,
-      }, body["model"]);
+      return chatResponse(
+        {
+          role: "assistant",
+          content: `Final fused response ${captured.fuser.length}.`,
+        },
+        body["model"],
+      );
     }) as unknown as typeof fetch;
 
     const first = await router.route(makeCtx());
@@ -561,38 +630,47 @@ describe("Fusion complex scenarios", () => {
 
       if (tools.some((tool) => JSON.stringify(tool).includes("divide_task"))) {
         captured.divider.push(body);
-        return chatResponse({
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: "call_divide_stream",
-            type: "function",
-            function: {
-              name: "divide_task",
-              arguments: JSON.stringify({
-                sub_tasks: [
-                  {
-                    id: "repo-hygiene",
-                    description: "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
-                    focus_area: "repository",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                  {
-                    id: "fusion-contract",
-                    description: "Analyze fusion subagent contract and identify verification expectations.",
-                    focus_area: "testing",
-                    suggested_model_routing: "glm-5.2",
-                  },
-                ],
-              }),
-            },
-          }],
-        }, body["model"]);
+        return chatResponse(
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_divide_stream",
+                type: "function",
+                function: {
+                  name: "divide_task",
+                  arguments: JSON.stringify({
+                    sub_tasks: [
+                      {
+                        id: "repo-hygiene",
+                        description:
+                          "Analyze stale branch and PR cleanup risks and recommend a safe sequence.",
+                        focus_area: "repository",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                      {
+                        id: "fusion-contract",
+                        description:
+                          "Analyze fusion subagent contract and identify verification expectations.",
+                        focus_area: "testing",
+                        suggested_model_routing: "glm-5.2",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+          body["model"],
+        );
       }
 
       if (body["stream"] === true && messageText.includes("live reasoning summarizer")) {
         captured.summarizer.push(body);
-        return streamContentResponse(["Reviewing repository cleanup risks and Fusion contract checks."]);
+        return streamContentResponse([
+          "Reviewing repository cleanup risks and Fusion contract checks.",
+        ]);
       }
 
       if (body["stream"] === true && body["tool_choice"] === "none") {
@@ -600,7 +678,9 @@ describe("Fusion complex scenarios", () => {
         const label = messageText.includes("stale branch") ? "repository" : "testing";
         return streamContentResponse([
           `${label} analysis recommends staged cleanup, stale PR closure, and verification before merge. `,
-          "It explicitly avoids file creation and only provides advisory reasoning for the fuser. ".repeat(3),
+          "It explicitly avoids file creation and only provides advisory reasoning for the fuser. ".repeat(
+            3,
+          ),
         ]);
       }
 
@@ -622,7 +702,12 @@ describe("Fusion complex scenarios", () => {
 
     const streamingConfig: FusionConfig = {
       ...testFusionConfig,
-      summarizer: { enabled: true, model_routing: "glm-5.2", segment_chars: 200, max_summary_tokens: 128 },
+      summarizer: {
+        enabled: true,
+        model_routing: "glm-5.2",
+        segment_chars: 200,
+        max_summary_tokens: 128,
+      },
     };
     const firstCtx = makeCtx();
     firstCtx.fusionConfig = streamingConfig;
@@ -638,22 +723,30 @@ describe("Fusion complex scenarios", () => {
     expect(captured.summarizer.length).toBeGreaterThan(0);
     expect(captured.fuser).toHaveLength(1);
     expect(firstCtx.streamFusionTrace?.["cacheHit"]).toBe(false);
-    const firstTraceTasks = firstCtx.streamFusionTrace?.["subTasks"] as Array<Record<string, unknown>> | undefined;
+    const firstTraceTasks = firstCtx.streamFusionTrace?.["subTasks"] as
+      Array<Record<string, unknown>> | undefined;
     expect(firstTraceTasks?.map((task) => task["focus"])).toEqual(["repository", "testing"]);
-    const firstDetails = firstCtx.streamFusionTrace?.["subagentDetails"] as Array<Record<string, unknown>> | undefined;
+    const firstDetails = firstCtx.streamFusionTrace?.["subagentDetails"] as
+      Array<Record<string, unknown>> | undefined;
     expect(firstDetails?.[0]?.["contextWindow"]).toBe(64_000);
     expect(firstDetails?.[0]?.["inputBudgetTokens"]).toBe(48_000);
     expect(firstDetails?.[0]?.["outputBudgetTokens"]).toBe(16_000);
     expect(firstDetails?.[0]?.["contextMessageCount"]).toBe(3);
     expect(firstDetails?.[0]?.["droppedMessageCount"]).toBe(0);
     expect(firstDetails?.[0]?.["packedContextTokens"]).toBeGreaterThan(0);
-    const firstContextPack = firstDetails?.[0]?.["contextPack"] as Record<string, unknown> | undefined;
+    const firstContextPack = firstDetails?.[0]?.["contextPack"] as
+      Record<string, unknown> | undefined;
     expect(firstContextPack?.["selectedRanges"]).toBe("1-3");
     expect(firstContextPack?.["coveragePercent"]).toBe(100);
-    expect(events.some((event) => {
-      const evt = event as Record<string, unknown>;
-      return evt["type"] === "fusion.summary" && String(evt["text"] ?? "").includes("repository cleanup risks");
-    })).toBe(true);
+    expect(
+      events.some((event) => {
+        const evt = event as Record<string, unknown>;
+        return (
+          evt["type"] === "fusion.summary" &&
+          String(evt["text"] ?? "").includes("repository cleanup risks")
+        );
+      }),
+    ).toBe(true);
 
     const secondCtx = makeCtx();
     secondCtx.fusionConfig = streamingConfig;
@@ -665,27 +758,38 @@ describe("Fusion complex scenarios", () => {
 
     expect(secondStream).toContain("Cached streamed fusion answer.");
     expect(secondCtx.streamFusionTrace?.["cacheHit"]).toBe(true);
-    expect(secondCtx.streamFusionTrace?.["cacheKey"]).toBe(firstCtx.streamFusionTrace?.["cacheKey"]);
-    const secondSteps = secondCtx.streamFusionTrace?.["steps"] as Array<Record<string, unknown>> | undefined;
+    expect(secondCtx.streamFusionTrace?.["cacheKey"]).toBe(
+      firstCtx.streamFusionTrace?.["cacheKey"],
+    );
+    const secondSteps = secondCtx.streamFusionTrace?.["steps"] as
+      Array<Record<string, unknown>> | undefined;
     expect(secondSteps?.some((step) => step["type"] === "cache_lookup")).toBe(true);
     expect(secondSteps?.some((step) => step["type"] === "synthesis")).toBe(true);
     expect(captured.divider).toHaveLength(1);
     expect(captured.subagent).toHaveLength(2);
     expect(captured.fuser).toHaveLength(2);
-    expect(secondEvents.some((event) => {
-      const evt = event as Record<string, unknown>;
-      return evt["type"] === "fusion.cache" && evt["kind"] === "request" && evt["hit"] === true;
-    })).toBe(true);
-    expect(secondEvents.some((event) => {
-      const evt = event as Record<string, unknown>;
-      return evt["type"] === "fusion.phase" &&
-        evt["phase"] === "subagent_execution" &&
-        (evt["detail"] as Record<string, unknown> | undefined)?.["decision"] === "reuse";
-    })).toBe(true);
+    expect(
+      secondEvents.some((event) => {
+        const evt = event as Record<string, unknown>;
+        return evt["type"] === "fusion.cache" && evt["kind"] === "request" && evt["hit"] === true;
+      }),
+    ).toBe(true);
+    expect(
+      secondEvents.some((event) => {
+        const evt = event as Record<string, unknown>;
+        return (
+          evt["type"] === "fusion.phase" &&
+          evt["phase"] === "subagent_execution" &&
+          (evt["detail"] as Record<string, unknown> | undefined)?.["decision"] === "reuse"
+        );
+      }),
+    ).toBe(true);
     const reusedSubagentEvents = secondEvents.filter((event) => {
       const evt = event as Record<string, unknown>;
-      return evt["type"] === "fusion.subagent" &&
-        (evt["detail"] as Record<string, unknown> | undefined)?.["stage"] === "cache_reused";
+      return (
+        evt["type"] === "fusion.subagent" &&
+        (evt["detail"] as Record<string, unknown> | undefined)?.["stage"] === "cache_reused"
+      );
     });
     expect(reusedSubagentEvents).toHaveLength(2);
     expect((reusedSubagentEvents[0] as Record<string, unknown>)["status"]).toBe("completed");

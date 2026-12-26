@@ -11,25 +11,23 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const base =
-  "inline-flex items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] " +
-  "transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40 " +
-  "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500";
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium " +
+  "transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 " +
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40 " +
+  "focus-visible:ring-offset-1 focus-visible:ring-offset-ink-900";
 
 const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {
-  sm: "h-7 px-3",
-  md: "h-9 px-4",
-  lg: "h-11 px-5 text-xs",
+  sm: "h-7 px-2.5 text-xs",
+  md: "h-9 px-3.5 text-[13px]",
+  lg: "h-10 px-4 text-sm",
 };
 
 const variants: Record<ButtonVariant, string> = {
-  primary:
-    "bg-phosphor-500 text-ink-900 hover:bg-phosphor-400 active:bg-phosphor-300 shadow-[0_0_0_1px_rgba(205,255,0,0.85)]",
-  ghost:
-    "bg-transparent text-bone-700 hover:bg-ink-500 hover:text-bone-900",
-  outline:
-    "bg-transparent text-bone-700 shadow-edge hover:shadow-edge-phosphor hover:text-bone-900",
-  danger:
-    "bg-alert-500 text-ink-900 hover:brightness-110",
+  // Monochrome primary: reads as the main action in either theme.
+  primary: "bg-bone-900 text-ink-900 hover:bg-bone-700",
+  ghost: "bg-transparent text-bone-500 hover:bg-ink-700 hover:text-bone-900",
+  outline: "bg-ink-800 text-bone-900 shadow-edge hover:bg-ink-700",
+  danger: "bg-transparent text-alert-500 shadow-edge hover:bg-alert-500/10",
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(

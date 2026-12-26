@@ -17,9 +17,7 @@ import {
 import { formatRelativeTime } from "@/lib/utils";
 
 export default function ProvidersPage(): React.ReactElement {
-  return (
-        <ProvidersBody />
-  );
+  return <ProvidersBody />;
 }
 
 /**
@@ -111,7 +109,8 @@ function ProvidersBody(): React.ReactElement {
 
   async function remove(): Promise<void> {
     if (active === undefined) return;
-    if (!window.confirm(`Delete provider '${active}'? This will remove the JSON file on disk.`)) return;
+    if (!window.confirm(`Delete provider '${active}'? This will remove the JSON file on disk.`))
+      return;
     try {
       await deleteProvider(active);
       setActive(undefined);
@@ -155,27 +154,28 @@ function ProvidersBody(): React.ReactElement {
         actions={
           <div className="flex items-center gap-2">
             <Button onClick={() => setCreating(!creating)}>
-              {creating ? "cancel" : "new provider"}
+              {creating ? "Cancel" : "New provider"}
             </Button>
-            <Button variant="outline" onClick={reload}>refresh</Button>
+            <Button variant="outline" onClick={reload}>
+              Refresh
+            </Button>
           </div>
         }
       />
 
       {error !== undefined ? (
-        <div className="mb-6 flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
 
       {creating ? (
-        <Panel title="new provider" accent className="mb-6">
+        <Panel title="New provider" accent className="mb-6">
           <PanelBody className="space-y-4">
             <p className="max-w-[70ch] text-sm text-bone-500">
-              Any OpenAI-compatible upstream works with zero code — this
-              scaffolds the JSON, then fine-tune it in the editor. Add the
-              matching API key under Test environment → env.
+              Any OpenAI-compatible upstream works with zero code — this scaffolds the JSON, then
+              fine-tune it in the editor. Add the matching API key under Test environment → env.
             </p>
             <div className="grid gap-4 md:grid-cols-2">
               <div>
@@ -203,43 +203,62 @@ function ProvidersBody(): React.ReactElement {
                 />
               </div>
             </div>
-            <Button onClick={create} disabled={newName.trim().length === 0 || newBaseUrl.trim().length === 0}>
-              create provider
+            <Button
+              onClick={create}
+              disabled={newName.trim().length === 0 || newBaseUrl.trim().length === 0}
+            >
+              Create provider
             </Button>
           </PanelBody>
         </Panel>
       ) : null}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Panel title={`providers (${items.length})`} accent>
+        <Panel title={`Providers (${items.length})`} accent>
           <Table>
             <Thead>
               <Tr>
                 <Th>Name</Th>
-                <Th align="center" width="10ch">Status</Th>
-                <Th align="right" width="18ch">Modified</Th>
+                <Th align="center" width="10ch">
+                  Status
+                </Th>
+                <Th align="right" width="18ch">
+                  Modified
+                </Th>
               </Tr>
             </Thead>
             <tbody>
               {items.length === 0 ? (
-                <EmptyRow colSpan={3}>no providers configured</EmptyRow>
+                <EmptyRow colSpan={3}>No providers configured</EmptyRow>
               ) : (
                 items.map((p) => (
                   <Tr
                     key={p.name}
-                    onClick={() => open(p.name)}
+                    onClick={() => void open(p.name)}
                     className={
                       p.name === active
-                        ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
+                        ? "bg-ink-700/60 shadow-[inset_2px_0_0_0_rgb(var(--color-bone-900))]"
                         : undefined
                     }
                   >
-                    <Td className="text-bone-900">{p.name}</Td>
+                    <Td className="text-bone-900">
+                      <button
+                        type="button"
+                        aria-label={`Edit provider ${p.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void open(p.name);
+                        }}
+                        className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+                      >
+                        {p.name}
+                      </button>
+                    </Td>
                     <Td align="center">
                       {p.enabled ? (
-                        <Badge tone="phosphor">enabled</Badge>
+                        <Badge tone="phosphor">Enabled</Badge>
                       ) : (
-                        <Badge tone="muted">off</Badge>
+                        <Badge tone="muted">Off</Badge>
                       )}
                     </Td>
                     <Td align="right" className="text-bone-300">
@@ -253,30 +272,32 @@ function ProvidersBody(): React.ReactElement {
         </Panel>
 
         <Panel
-          title={active !== undefined ? `editing · ${active}` : "editor"}
+          title={active !== undefined ? `Editing ${active}` : "Editor"}
           accent
           toolbar={
             active !== undefined ? (
               <>
                 {status !== undefined ? (
-                  <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                    {status}
-                  </span>
+                  <span className="text-xs text-bone-300">{status}</span>
                 ) : null}
-                <Button variant="outline" onClick={persist}>save</Button>
-                <Button variant="danger" onClick={remove}>delete</Button>
+                <Button variant="outline" onClick={persist}>
+                  Save
+                </Button>
+                <Button variant="danger" onClick={remove}>
+                  Delete
+                </Button>
               </>
             ) : null
           }
         >
           {active === undefined ? (
-            <div className="flex h-[420px] items-center justify-center p-8 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
-              select a provider to edit
+            <div className="flex h-[420px] items-center justify-center p-8 text-center text-xs text-bone-300">
+              Select a provider to edit
             </div>
           ) : (
             <div className="space-y-5 p-5">
               <div>
-                <Label htmlFor="provider-json" hint="direct JSON · validated on save">
+                <Label htmlFor="provider-json" hint="Direct JSON · validated on save">
                   Provider JSON
                 </Label>
                 <Textarea

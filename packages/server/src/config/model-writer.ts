@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -82,9 +90,7 @@ export function writeModelConfig(
     throw new Error(`Invalid model config: ${parsed.error.message}`);
   }
   if (parsed.data.logical_name !== name) {
-    throw new Error(
-      `logical_name '${parsed.data.logical_name}' must match path '${name}'`,
-    );
+    throw new Error(`logical_name '${parsed.data.logical_name}' must match path '${name}'`);
   }
   const path = join(modelsRoot(), `${name}.json`);
   if (existsSync(path) && options.overwrite !== true) {
@@ -95,10 +101,7 @@ export function writeModelConfig(
   return parsed.data;
 }
 
-export function patchModelConfig(
-  name: string,
-  patch: Record<string, unknown>,
-): ModelRoutingConfig {
+export function patchModelConfig(name: string, patch: Record<string, unknown>): ModelRoutingConfig {
   const existing = readModelConfig(name) as unknown as Record<string, unknown>;
   const merged = { ...existing, ...patch, logical_name: name };
   return writeModelConfig(name, merged, { overwrite: true });

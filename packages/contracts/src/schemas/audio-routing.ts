@@ -1,29 +1,36 @@
 import { z } from "zod";
 
-const EnvSubstitutedUrlSchema = z.string().min(1).refine(
-  (value) => value.includes("${") || z.string().url().safeParse(value).success,
-  "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
-);
+const EnvSubstitutedUrlSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => value.includes("${") || z.string().url().safeParse(value).success,
+    "Expected a valid URL or an environment-substituted URL like ${PROVIDER_BASE_URL}.",
+  );
 
 export const AudioProviderFormatSchema = z.enum([
   "openai_audio",
   "gemini_transcribe",
   "nvidia_nim_http",
   "nvidia_riva_grpc",
+  "cloudflare_workers_ai",
 ]);
 
+// Zod 4 applies defaults inside .partial(), and .prefault({}) parses that
+// empty object first. Either one turns a missing capability into `false`,
+// and requireAudioCapabilities rejects only on `=== false`. Leave unset
+// fields unset so an omitted or empty capabilities object matches Zod 3.
 export const AudioCapabilitiesSchema = z
   .object({
-    streaming: z.boolean().default(false),
-    text: z.boolean().default(true),
-    verbose_json: z.boolean().default(true),
-    srt: z.boolean().default(false),
-    vtt: z.boolean().default(false),
-    timestamps: z.boolean().default(false),
-    url_input: z.boolean().default(false),
+    streaming: z.boolean(),
+    text: z.boolean(),
+    verbose_json: z.boolean(),
+    srt: z.boolean(),
+    vtt: z.boolean(),
+    timestamps: z.boolean(),
+    url_input: z.boolean(),
   })
-  .partial()
-  .default({});
+  .partial();
 
 export const AudioRouteConfigSchema = z
   .object({
@@ -56,9 +63,7 @@ export const AudioModelRoutingConfigSchema = z
 export type AudioProviderFormat = z.infer<typeof AudioProviderFormatSchema>;
 export type AudioCapabilities = z.infer<typeof AudioCapabilitiesSchema>;
 export type AudioRouteConfig = z.infer<typeof AudioRouteConfigSchema>;
-export type AudioModelRoutingConfig = z.infer<
-  typeof AudioModelRoutingConfigSchema
->;
+export type AudioModelRoutingConfig = z.infer<typeof AudioModelRoutingConfigSchema>;
 
 export interface ResolvedAudioRoute {
   sourceLogicalModel: string;
@@ -80,15 +85,10 @@ export class AudioRoutingError extends Error {
   readonly logicalModel: string;
   readonly errors: Array<Record<string, unknown>>;
 
-  constructor(
-    logicalModel: string,
-    errors: Array<Record<string, unknown>>,
-    message: string,
-  ) {
+  constructor(logicalModel: string, errors: Array<Record<string, unknown>>, message: string) {
     super(message);
     this.name = "AudioRoutingError";
     this.logicalModel = logicalModel;
     this.errors = errors;
   }
 }
-

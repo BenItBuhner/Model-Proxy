@@ -48,7 +48,7 @@ export function UsageDashboard({
       />
 
       {error !== undefined ? (
-        <div className="flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
@@ -57,19 +57,19 @@ export function UsageDashboard({
       {showCostSettingsSlot}
 
       <div className="flex items-center justify-between gap-3">
-        <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-          {loading && summary === undefined ? "loading usage…" : "usage window"}
+        <div className="text-xs text-bone-300">
+          {loading && summary === undefined ? "Loading usage…" : "Usage window"}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
-          refresh
+          Refresh
         </Button>
       </div>
 
-      <AnalyticsDashboard summary={summary} />
+      <AnalyticsDashboard summary={summary} loading={loading} error={error} />
 
       <Panel
-        title="usage trends"
-        subtitle={`hover any point · ${range.bucket} buckets`}
+        title="Usage trends"
+        subtitle={`Hover any point · ${range.bucket} buckets`}
         accent
         toolbar={
           <div className="flex gap-1" role="group" aria-label="Chart metric">
@@ -88,10 +88,10 @@ export function UsageDashboard({
                   aria-pressed={active}
                   onClick={() => setChartMetric(option.id)}
                   className={cn(
-                    "h-7 px-2.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors",
-                    "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-phosphor-500",
+                    "h-7 px-2.5 text-xs transition-colors",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40",
                     active
-                      ? "bg-phosphor-100 text-phosphor-500 shadow-edge-phosphor"
+                      ? "bg-ink-700 text-bone-900 shadow-edge"
                       : "text-bone-500 hover:bg-ink-700 hover:text-bone-900",
                   )}
                 >
@@ -103,12 +103,18 @@ export function UsageDashboard({
         }
       >
         <PanelBody>
-          <UsageTrendChart points={points} bucket={range.bucket} metric={chartMetric} />
+          <UsageTrendChart
+            points={points}
+            bucket={range.bucket}
+            metric={chartMetric}
+            loading={summary === undefined && error === undefined}
+            error={summary === undefined ? error : undefined}
+          />
         </PanelBody>
       </Panel>
 
-      <Panel title="route breakdown" subtitle="tokens and dollars by provider / model" accent>
-        <UsageBreakdownTable summary={summary} />
+      <Panel title="Route breakdown" subtitle="Tokens and dollars by provider / model" accent>
+        <UsageBreakdownTable summary={summary} loading={loading} error={error} />
       </Panel>
     </div>
   );

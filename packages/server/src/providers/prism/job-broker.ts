@@ -148,7 +148,8 @@ const WORKER_LOCAL_FAILURE_CODES = new Set([
   "worker_error",
 ]);
 
-export type WorkerResultClass = { kind: "ok" } | { kind: "failure"; code: string; workerLocal: boolean };
+export type WorkerResultClass =
+  { kind: "ok" } | { kind: "failure"; code: string; workerLocal: boolean };
 
 /** Classify a raw worker result without trusting its shape. */
 export function classifyWorkerResult(result: unknown): WorkerResultClass {
@@ -157,7 +158,10 @@ export function classifyWorkerResult(result: unknown): WorkerResultClass {
   }
   const record = result as Record<string, unknown>;
   const error = record["error"];
-  const failed = record["ok"] === false || (record["ok"] !== true && (typeof error === "string" || (typeof error === "object" && error !== null)));
+  const failed =
+    record["ok"] === false ||
+    (record["ok"] !== true &&
+      (typeof error === "string" || (typeof error === "object" && error !== null)));
   if (!failed) return { kind: "ok" };
   let code = "prism_error";
   let status = 0;
@@ -170,7 +174,8 @@ export function classifyWorkerResult(result: unknown): WorkerResultClass {
     code = error;
   }
   const workerLocal =
-    WORKER_LOCAL_FAILURE_CODES.has(code) && (code !== "prism_http_error" || status === 0 || status >= 500);
+    WORKER_LOCAL_FAILURE_CODES.has(code) &&
+    (code !== "prism_http_error" || status === 0 || status >= 500);
   return { kind: "failure", code, workerLocal };
 }
 
@@ -293,7 +298,10 @@ export class PrismJobBroker {
     this.maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
     this.quarantineAfter = Math.max(1, options.quarantineAfter ?? DEFAULT_QUARANTINE_AFTER);
     this.quarantineMs = Math.max(1_000, options.quarantineMs ?? DEFAULT_QUARANTINE_MS);
-    this.failoverMinRemainingMs = Math.max(1_000, options.failoverMinRemainingMs ?? DEFAULT_FAILOVER_MIN_REMAINING_MS);
+    this.failoverMinRemainingMs = Math.max(
+      1_000,
+      options.failoverMinRemainingMs ?? DEFAULT_FAILOVER_MIN_REMAINING_MS,
+    );
     const floor = options.minWorkerVersion?.trim();
     this.minWorkerVersion = floor !== undefined && floor.length > 0 ? floor : undefined;
     this.now = options.now ?? (() => Date.now());
@@ -308,7 +316,10 @@ export class PrismJobBroker {
   dispose(): void {
     if (this.sweepTimer !== undefined) clearInterval(this.sweepTimer);
     for (const record of Array.from(this.records.values())) {
-      this.failRecord(record, new PrismError("Prism job broker disposed", 503, "prism_worker_offline"));
+      this.failRecord(
+        record,
+        new PrismError("Prism job broker disposed", 503, "prism_worker_offline"),
+      );
     }
     for (const waiter of this.claimWaiters.splice(0)) {
       clearTimeout(waiter.timer);
@@ -379,10 +390,14 @@ export class PrismJobBroker {
     return false;
   }
 
-  private ineligibleReason(workerId: string | undefined, now = this.now()): PrismWorkerStatus["ineligible_reason"] {
+  private ineligibleReason(
+    workerId: string | undefined,
+    now = this.now(),
+  ): PrismWorkerStatus["ineligible_reason"] {
     if (workerId === undefined || workerId.length === 0) return null; // anonymous legacy worker
     const meta = this.workerMeta.get(workerId);
-    if (meta === undefined) return this.minWorkerVersion === undefined ? null : "version_below_floor";
+    if (meta === undefined)
+      return this.minWorkerVersion === undefined ? null : "version_below_floor";
     if (!this.versionAllowed(meta)) return "version_below_floor";
     if (this.isQuarantined(meta, now)) return "quarantined";
     return null;
@@ -425,7 +440,8 @@ export class PrismJobBroker {
     meta.jobsFailed += 1;
     meta.consecutiveFailures += 1;
     meta.lastFailureCode = outcome.code;
-    if (meta.consecutiveFailures < this.quarantineAfter || meta.quarantinedUntil !== undefined) return;
+    if (meta.consecutiveFailures < this.quarantineAfter || meta.quarantinedUntil !== undefined)
+      return;
     const others = this.eligibleWorkerIds(new Set([workerId]));
     if (others.length === 0) {
       log.warn("prism worker is failing but is the only worker; not quarantining", {
@@ -489,7 +505,10 @@ export class PrismJobBroker {
         last_seen_ms_ago: now - meta.lastSeen,
         eligible: reason === null,
         ineligible_reason: reason,
-        quarantined_for_ms: meta.quarantinedUntil !== undefined && now < meta.quarantinedUntil ? meta.quarantinedUntil - now : null,
+        quarantined_for_ms:
+          meta.quarantinedUntil !== undefined && now < meta.quarantinedUntil
+            ? meta.quarantinedUntil - now
+            : null,
         consecutive_failures: meta.consecutiveFailures,
         jobs_ok: meta.jobsOk,
         jobs_failed: meta.jobsFailed,
@@ -540,7 +559,10 @@ export class PrismJobBroker {
   }
 
   workerOnline(): boolean {
-    return this.lastWorkerSeenAt !== undefined && this.now() - this.lastWorkerSeenAt <= this.workerStaleMs;
+    return (
+      this.lastWorkerSeenAt !== undefined &&
+      this.now() - this.lastWorkerSeenAt <= this.workerStaleMs
+    );
   }
 
   private offlineError(): PrismError {
@@ -558,7 +580,9 @@ export class PrismJobBroker {
 
   private noEligibleWorkerError(): PrismError {
     const statuses = this.workerStatuses();
-    const reasons = statuses.map((w) => `${w.id}:${w.ineligible_reason ?? "?"}${w.version ? `@${w.version}` : ""}`).join(", ");
+    const reasons = statuses
+      .map((w) => `${w.id}:${w.ineligible_reason ?? "?"}${w.version ? `@${w.version}` : ""}`)
+      .join(", ");
     return new PrismError(
       `Prism workers are connected but none may claim jobs (${reasons || "no fresh workers"})` +
         (this.minWorkerVersion !== undefined ? `; version floor ${this.minWorkerVersion}` : "") +
@@ -740,7 +764,11 @@ export class PrismJobBroker {
    * worker while enough budget remains (`failover: true`); otherwise the
    * result is handed to the provider as-is.
    */
-  complete(jobId: string, result: unknown, workerId?: string): { accepted: boolean; failover: boolean } {
+  complete(
+    jobId: string,
+    result: unknown,
+    workerId?: string,
+  ): { accepted: boolean; failover: boolean } {
     this.touchWorker(workerId);
     const record = this.records.get(jobId);
     if (record === undefined) {
@@ -751,7 +779,11 @@ export class PrismJobBroker {
     const outcome = classifyWorkerResult(result);
     this.noteWorkerOutcome(deliveredBy, outcome);
 
-    if (outcome.kind === "failure" && outcome.workerLocal && record.failovers < MAX_FAILOVERS_PER_JOB) {
+    if (
+      outcome.kind === "failure" &&
+      outcome.workerLocal &&
+      record.failovers < MAX_FAILOVERS_PER_JOB
+    ) {
       const exclude = new Set(record.excludedWorkerIds);
       if (deliveredBy !== undefined) exclude.add(deliveredBy);
       const remaining = record.deadlineAt - this.now();
@@ -763,7 +795,10 @@ export class PrismJobBroker {
         record.job = {
           ...record.job,
           attempt: record.job.attempt + 1,
-          deadline_ms: Math.max(5_000, Math.min(record.job.deadline_ms, remaining - FAILOVER_DEADLINE_GRACE_MS)),
+          deadline_ms: Math.max(
+            5_000,
+            Math.min(record.job.deadline_ms, remaining - FAILOVER_DEADLINE_GRACE_MS),
+          ),
         };
         record.state = "queued";
         record.claimedAt = undefined;
@@ -788,9 +823,9 @@ export class PrismJobBroker {
   }
 
   /** Renew leases for jobs the worker is still working on; report cancellations. */
-  heartbeat(
-    input: { workerId?: string; activeJobIds?: string[] } & PrismWorkerReport = {},
-  ): { cancelledJobIds: string[] } {
+  heartbeat(input: { workerId?: string; activeJobIds?: string[] } & PrismWorkerReport = {}): {
+    cancelledJobIds: string[];
+  } {
     this.touchWorker(input.workerId);
     this.recordWorkerReport(input.workerId, {
       ...(input.kind !== undefined ? { kind: input.kind } : {}),
@@ -879,7 +914,8 @@ export class PrismJobBroker {
       worker_count: this.workersSeen.size,
       eligible_worker_count: this.eligibleWorkerIds().length,
       min_worker_version: this.minWorkerVersion ?? null,
-      worker_last_seen_ms_ago: this.lastWorkerSeenAt === undefined ? null : now - this.lastWorkerSeenAt,
+      worker_last_seen_ms_ago:
+        this.lastWorkerSeenAt === undefined ? null : now - this.lastWorkerSeenAt,
       queued_jobs: queued,
       claimed_jobs: claimed,
       oldest_queued_ms: oldestQueued ?? null,

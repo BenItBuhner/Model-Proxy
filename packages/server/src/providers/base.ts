@@ -1,3 +1,4 @@
+import { rateLimitHeadersFromResponse } from "./rate-limit-reset.ts";
 import type { ProviderConfig } from "@model-proxy/contracts/schemas/provider.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { ProviderAPIError } from "./errors.ts";
@@ -21,12 +22,21 @@ export interface ProviderCallContext {
   baseUrlOverride: string | undefined;
   /** Timeout in seconds for the upstream request. */
   timeoutSeconds: number;
+  /**
+   * Streaming only: max silence between SSE payloads AFTER the first payload
+   * (route `stream_idle_timeout_seconds`). Undefined keeps the legacy window.
+   */
+  streamIdleTimeoutSeconds?: number;
   /** Abort signal forwarded to `fetch`. */
   signal: AbortSignal | undefined;
   /** HTTP(S) egress proxy URL (Bun fetch `proxy` option). */
   egressProxyUrl?: string;
   /** Extra headers forwarded to the upstream provider. */
   extraHeaders?: Record<string, string>;
+  /** Inbound client headers (credentials stripped), for passthrough transports. */
+  clientHeaders?: Record<string, string>;
+  /** Observes status and headers of every upstream response (quota tracking). */
+  onUpstreamResponse?: (response: Response) => void;
   /** Buffer streamed tool-call chunks until upstream emits a completed tool call. */
   bufferPartialToolCalls?: boolean;
   /** Re-chunk content deltas into a smooth, paced stream (route opt-in or global env). */
@@ -101,15 +111,33 @@ export interface ResponsesCallArgs {
   [key: string]: unknown;
 }
 
+/** OpenRouter Decisions API request: forwarded as sent, only the model is rewritten. */
+export interface DecisionsCallArgs {
+  model: string;
+  [key: string]: unknown;
+}
+
+/** Raw upstream Decisions response, relayed to the client byte-for-byte. */
+export interface DecisionsRawResponse {
+  status: number;
+  body: string;
+  contentType: string | null;
+}
+
+/**
+ * Key holding a DecisionsRawResponse inside the record the executor returns,
+ * so the raw upstream JSON survives routing without being re-serialized.
+ */
+export const DECISIONS_RAW_RESPONSE = "__model_proxy_decisions_raw";
+
 export interface BaseProvider {
   readonly providerName: string;
   readonly config: ProviderConfig;
   readonly wireProtocol: "openai" | "anthropic" | "responses";
+  /** Receive the client's complete Anthropic request instead of the reduced core fields. */
+  readonly passthroughAnthropic?: boolean;
 
-  callOpenAI?(
-    args: OpenAICallArgs,
-    ctx: ProviderCallContext,
-  ): Promise<Record<string, unknown>>;
+  callOpenAI?(args: OpenAICallArgs, ctx: ProviderCallContext): Promise<Record<string, unknown>>;
   streamOpenAI?(
     args: OpenAICallArgs,
     ctx: ProviderCallContext,
@@ -132,6 +160,8 @@ export interface BaseProvider {
     args: ResponsesCallArgs,
     ctx: ProviderCallContext,
   ): AsyncGenerator<string, void, unknown>;
+
+  callDecisions?(args: DecisionsCallArgs, ctx: ProviderCallContext): Promise<DecisionsRawResponse>;
 }
 
 export abstract class AbstractProvider implements BaseProvider {
@@ -143,7 +173,8 @@ export abstract class AbstractProvider implements BaseProvider {
     this.providerName = providerName;
     this.config = providerConfigLoader.loadProvider(providerName);
     const fmt = this.config.endpoints.compatible_format ?? "openai";
-    this.wireProtocol = fmt === "anthropic" ? "anthropic" : fmt === "responses" ? "responses" : "openai";
+    this.wireProtocol =
+      fmt === "anthropic" ? "anthropic" : fmt === "responses" ? "responses" : "openai";
   }
 
   protected endpointUrl(
@@ -175,6 +206,7 @@ export abstract class AbstractProvider implements BaseProvider {
     const response = await upstreamFetch(url, {
       ...init,
       proxy: ctx.egressProxyUrl,
+      onResponse: ctx.onUpstreamResponse,
       timeoutMs,
       signal: ctx.signal,
     });
@@ -186,8 +218,8 @@ export abstract class AbstractProvider implements BaseProvider {
         {
           body,
           provider: this.providerName,
-          retryAfterSeconds:
-            parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          retryAfterSeconds: parseRetryAfterHeader(response) ?? parseRetryAfterFromErrorBody(body),
+          rateLimitHeaders: rateLimitHeadersFromResponse(response),
         },
       );
     }

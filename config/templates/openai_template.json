@@ -5,10 +5,7 @@
 
   "api_keys": {
     "env_var_pattern": "{PROVIDER}_API_KEY",
-    "env_var_patterns": [
-      "{PROVIDER}_API_KEY",
-      "{PROVIDER}_API_KEY_{INDEX}"
-    ],
+    "env_var_patterns": ["{PROVIDER}_API_KEY", "{PROVIDER}_API_KEY_{INDEX}"],
     "description": "Environment variable patterns for API keys. {PROVIDER} = '{{provider_name_upper}}', {INDEX} = 1,2,3..."
   },
 

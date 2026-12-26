@@ -242,13 +242,19 @@ describe("fusion pipeline state derivation", () => {
       text: "Repository cleanup risks are being checked before synthesis.",
       at: "2026-07-09T00:00:02.000Z",
     });
-    expect(state.phases[0]?.detail?.["reason"]).toBe("moderate request is within synthesis model context");
+    expect(state.phases[0]?.detail?.["reason"]).toBe(
+      "moderate request is within synthesis model context",
+    );
     expect(state.caches[0]?.hit).toBe(false);
     expect(state.subagents[0]?.detail?.["contextWindow"]).toBe(64_000);
     expect(state.subagents[0]?.detail?.["outputBudgetTokens"]).toBe(16_000);
     expect(state.subagents[0]?.detail?.["contextMessageCount"]).toBe(38);
     expect(state.subagents[0]?.detail?.["droppedMessageCount"]).toBe(102);
-    expect((state.subagents[0]?.detail?.["contextPack"] as Record<string, unknown> | undefined)?.["selectedRanges"]).toBe("1-3,42,60,103-140");
+    expect(
+      (state.subagents[0]?.detail?.["contextPack"] as Record<string, unknown> | undefined)?.[
+        "selectedRanges"
+      ],
+    ).toBe("1-3,42,60,103-140");
   });
 
   it("preserves streaming trace step detail in historical dashboard views", () => {
@@ -279,7 +285,9 @@ describe("fusion pipeline state derivation", () => {
 
     expect(state.phases[0]?.key).toBe("subagent_execution");
     expect(state.phases[0]?.detail?.["useSubagents"]).toBe(false);
-    expect(state.phases[0]?.detail?.["reason"]).toBe("moderate request is within synthesis model context");
+    expect(state.phases[0]?.detail?.["reason"]).toBe(
+      "moderate request is within synthesis model context",
+    );
   });
 
   it("preserves adaptive subagent decision metrics for historical dashboard views", () => {
@@ -299,7 +307,8 @@ describe("fusion pipeline state derivation", () => {
           durationMs: 0,
           detail: {
             useSubagents: false,
-            reason: "moderate request is within synthesis model context; subagents would add latency without clear benefit",
+            reason:
+              "moderate request is within synthesis model context; subagents would add latency without clear benefit",
             tokenCount: 30000,
             activeFusionContextWindow: 128000,
             declaredFusionContextWindow: 128000,

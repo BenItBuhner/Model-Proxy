@@ -22,9 +22,7 @@ export const AudioTranscriptionRequestSchema = z
     prompt: z.string().optional(),
     response_format: AudioResponseFormatSchema.default("json"),
     temperature: z.number().min(0).max(1).optional(),
-    timestamp_granularities: z
-      .array(AudioTimestampGranularitySchema)
-      .default([]),
+    timestamp_granularities: z.array(AudioTimestampGranularitySchema).default([]),
     stream: z.boolean().default(false),
     url: z.string().min(1).optional(),
     chunking_strategy: z.unknown().optional(),
@@ -36,12 +34,8 @@ export const AudioTranscriptionRequestSchema = z
   .passthrough();
 
 export type AudioResponseFormat = z.infer<typeof AudioResponseFormatSchema>;
-export type AudioTimestampGranularity = z.infer<
-  typeof AudioTimestampGranularitySchema
->;
-export type AudioTranscriptionRequest = z.infer<
-  typeof AudioTranscriptionRequestSchema
->;
+export type AudioTimestampGranularity = z.infer<typeof AudioTimestampGranularitySchema>;
+export type AudioTranscriptionRequest = z.infer<typeof AudioTranscriptionRequestSchema>;
 
 export interface AudioTranscriptionJsonResponse {
   text: string;
@@ -54,4 +48,3 @@ export interface AudioVerboseJsonResponse extends AudioTranscriptionJsonResponse
   words?: Array<{ word: string; start: number; end: number }>;
   segments?: Array<Record<string, unknown>>;
 }
-

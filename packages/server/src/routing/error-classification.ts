@@ -2,19 +2,26 @@ import { providerConfigLoader } from "../config/provider-loader.ts";
 import type { ErrorAction } from "../providers/api-key-manager.ts";
 import { resolveRetryAfterSeconds } from "../providers/egress-proxy-manager.ts";
 import { parseRetryAfterFromErrorBody } from "../providers/upstream-fetch.ts";
+import { rateLimitCooldownSeconds } from "../providers/rate-limit-reset.ts";
 import {
+  DecisionsProtocolMismatchError,
+  DecisionsUpstreamError,
   ProviderAPIError,
   ProviderTimeoutError,
   RouteExecutionError,
 } from "../providers/errors.ts";
+
+function isDecisionsUpstreamError(err: unknown): boolean {
+  if (err instanceof DecisionsUpstreamError) return true;
+  return err instanceof RouteExecutionError && err.originalError instanceof DecisionsUpstreamError;
+}
 
 /**
  * Pure error-classification helpers for the routing core: map upstream
  * failures to fallback actions, cooldowns, and log-safe summaries.
  */
 
-const VERBOSE_HTTP_ERRORS =
-  (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
+const VERBOSE_HTTP_ERRORS = (process.env.VERBOSE_HTTP_ERRORS ?? "false").toLowerCase() === "true";
 
 export interface ErrorActionResult {
   action: ErrorAction;
@@ -61,6 +68,100 @@ export function classifyGeminiQuota429(
   };
 }
 
+/**
+ * Groq (per-org, per-model RPM/RPD/TPM/TPD/ASH/ASD) and Cloudflare Workers AI
+ * (daily neuron allocation) 429s: bench only this key for this model until the
+ * provider's reset (retry-after / "try again in" / x-ratelimit-reset-*, else
+ * UTC midnight for daily and 60 s for per-minute limits), instead of the flat
+ * configured cooldown. Other keys keep rotating: they are separate orgs.
+ */
+export function classifyResetAware429(
+  providerName: string,
+  err: unknown,
+  nowMs: number = Date.now(),
+): ErrorActionResult | undefined {
+  if (extractStatusCode(err) !== 429) return undefined;
+  const providerErr = unwrapProviderError(err);
+  if (providerErr === undefined) return undefined;
+  const cooldownSeconds = rateLimitCooldownSeconds(
+    providerName,
+    429,
+    {
+      body: providerErr.body,
+      headers: providerErr.rateLimitHeaders,
+      retryAfterSeconds: providerErr.retryAfterSeconds,
+    },
+    nowMs,
+  );
+  if (cooldownSeconds === undefined) return undefined;
+  return { action: "model_key_failure", cooldownSeconds };
+}
+
+/**
+ * Rate limits are per (key, model) on the providers we use (NVIDIA NIM,
+ * OpenRouter, Groq...). A 429 used to map to `provider_cooldown`, which benched
+ * EVERY key of the provider for every model: nemotron-3.5-lightning's ~200
+ * 429s/day locked kimi-k3.1-pro out with "All 3 API key(s) ... in cooldown".
+ * Now a 429 benches only the key that hit it, for the model that hit it.
+ * Set PROVIDER_WIDE_429_COOLDOWN=true to restore the old behaviour.
+ */
+const PROVIDER_WIDE_429_COOLDOWN =
+  (process.env.PROVIDER_WIDE_429_COOLDOWN ?? "false").toLowerCase() === "true";
+
+/** Default (model, key) bench after a 429 that carries no retry hint. */
+export const DEFAULT_429_COOLDOWN_SECONDS = 60;
+
+function default429CooldownSeconds(_providerName: string): number {
+  const raw = Number(process.env.RATE_LIMIT_429_COOLDOWN_SECONDS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_429_COOLDOWN_SECONDS;
+}
+
+function scoped429Action(
+  providerName: string,
+  err: unknown,
+  configured: ErrorAction,
+  configuredCooldown: unknown,
+): ErrorActionResult {
+  const action: ErrorAction =
+    configured === "provider_cooldown" && !PROVIDER_WIDE_429_COOLDOWN
+      ? "model_key_failure"
+      : configured;
+  const retryAfter = retryAfterSecondsFromError(err);
+  const cooldownSeconds =
+    retryAfter ??
+    (typeof configuredCooldown === "number"
+      ? configuredCooldown
+      : default429CooldownSeconds(providerName));
+  return { action, cooldownSeconds };
+}
+
+/**
+ * Transient upstream conditions worth retrying on the SAME route (other key,
+ * after a backoff): overload / queue-full 503s, 502/504/529, 429, transport
+ * timeouts, and streams that stalled or closed before the first token.
+ * Never true for request-shaped failures (400/401/403/404/410/413/422).
+ */
+const TRANSIENT_BODY_RE =
+  /overloaded|queue max_wait_ms|queue.{0,20}(?:full|limit)|temporarily (?:unavailable|overloaded)|service unavailable|capacity|try again|stream (?:stalled|sent no first token|closed without)/i;
+
+export function isTransientRouteError(err: unknown): boolean {
+  if (isContextLengthError(err)) return false;
+  if (isProviderTimeout(err)) return true;
+  if (isEmptyMeaningfulStreamError(err)) return true;
+  const status = extractStatusCode(err);
+  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 529)
+    return true;
+  if (status !== undefined && status !== 500) return false;
+  const providerErr = unwrapProviderError(err);
+  const text = `${err instanceof Error ? err.message : String(err)} ${providerErr?.body ?? ""}`;
+  if (status === 500) return TRANSIENT_BODY_RE.test(text);
+  if (isAbortLikeError(err)) return false;
+  return (
+    TRANSIENT_BODY_RE.test(text) ||
+    /timeout|timed out|econnreset|socket|connection (?:reset|closed)/i.test(text)
+  );
+}
+
 export function extractStatusCode(err: unknown): number | undefined {
   if (err instanceof ProviderAPIError) return err.status;
   if (err instanceof RouteExecutionError) return err.statusCode;
@@ -73,7 +174,7 @@ export function extractStatusCode(err: unknown): number | undefined {
 
 /**
  * Best-effort machine-readable error code for a provider failure. Prefers a
- * top-level `code` (e.g. `PrismError.code`), then the `code` inside an
+ * top-level `code`, then the `code` inside an
  * OpenAI-shaped JSON body (`{error:{code}}`). Returns undefined when none.
  */
 export function extractErrorCode(err: unknown): string | undefined {
@@ -89,7 +190,7 @@ export function extractErrorCode(err: unknown): string | undefined {
     }
   }
   // The executor wraps provider errors in RouteExecutionError; the concrete
-  // provider error (e.g. PrismError carrying `prism_usage_limited`) survives as
+  // A provider error's machine-readable code survives as
   // `originalError`. Unwrap it so the specific code still reaches the client.
   if (err instanceof RouteExecutionError && err.originalError !== undefined) {
     return extractErrorCode(err.originalError);
@@ -113,8 +214,7 @@ export function isAbortLikeError(error: unknown): boolean {
 export function isProviderTimeout(err: unknown): boolean {
   return (
     err instanceof ProviderTimeoutError ||
-    (err instanceof RouteExecutionError &&
-      err.originalError instanceof ProviderTimeoutError)
+    (err instanceof RouteExecutionError && err.originalError instanceof ProviderTimeoutError)
   );
 }
 
@@ -123,6 +223,29 @@ export function isEmptyMeaningfulStreamError(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== 502) return false;
   return /stream ended before emitting meaningful content/i.test(err.message);
+}
+
+/**
+ * Real upstream context-window overflow (HTTP error body or an error frame
+ * inside a 200 stream). The proxy does not estimate prompt size up front; it
+ * sends the request and relies on this signal to fall back to the next route.
+ */
+const CONTEXT_LENGTH_RE =
+  /context[_ ]length[_ ]exceeded|maximum context length|context window (?:of|is|has been) exceeded|exceeds? (?:the |its |model'?s? )?(?:maximum )?context (?:window|length|size)|prompt is too long|input (?:is )?too long|too many (?:input )?tokens|reduce the length of the (?:messages|input|prompt)|input tokens? exceed|requested \d+ tokens.*(?:context|maximum)|longer than the model'?s? context/i;
+
+export function isContextLengthError(err: unknown): boolean {
+  const providerErr =
+    err instanceof ProviderAPIError
+      ? err
+      : err instanceof RouteExecutionError && err.originalError instanceof ProviderAPIError
+        ? err.originalError
+        : undefined;
+  const status = extractStatusCode(err);
+  if (status === 429 || status === 401 || status === 403) return false;
+  const text = `${err instanceof Error ? err.message : ""} ${providerErr?.body ?? ""}`;
+  // Throughput limits ("too many tokens per minute") are rate limits, not overflow.
+  if (/rate[\s_-]?limit|per[\s_-](?:minute|hour|day)|\btpm\b|quota/i.test(text)) return false;
+  return CONTEXT_LENGTH_RE.test(text);
 }
 
 export function isFallbackWorthy(err: unknown): boolean {
@@ -145,7 +268,9 @@ export function shouldCooldownProxyForError(err: unknown): boolean {
   const status = extractStatusCode(err);
   if (status !== undefined) return status === 502 || status === 503 || status === 504;
   if (err instanceof Error) {
-    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(err.message);
+    return /timeout|timed out|connect|connection|network|unreachable|reset|failed to fetch|unexpected end|invalid json|json input|gateway timeout/i.test(
+      err.message,
+    );
   }
   return false;
 }
@@ -171,18 +296,41 @@ export function formatErrorForLog(
   return base;
 }
 
-export function resolveErrorAction(
-  providerName: string,
-  err: unknown,
-): ErrorActionResult {
+export function resolveErrorAction(providerName: string, err: unknown): ErrorActionResult {
   const status = extractStatusCode(err);
   if (isProviderTimeout(err)) return { action: "fallback_no_cooldown" };
   if (isAbortLikeError(err)) return { action: "fallback_no_cooldown" };
   if (isEmptyMeaningfulStreamError(err)) return { action: "fallback_no_cooldown" };
+  // Context overflow is a property of the request vs. this route, not of the
+  // key: move to the next route without cooling anything down.
+  if (isContextLengthError(err)) return { action: "fallback_no_cooldown" };
+  if (
+    err instanceof DecisionsProtocolMismatchError ||
+    (err instanceof RouteExecutionError &&
+      err.originalError instanceof DecisionsProtocolMismatchError)
+  ) {
+    return { action: "fallback_no_cooldown" };
+  }
+  // Decisions API validation errors (400/413/422) describe the caller's
+  // state/questions, not the key or route health: never cool keys down for them.
+  if (
+    isDecisionsUpstreamError(err) &&
+    status !== undefined &&
+    status >= 400 &&
+    status < 429 &&
+    status !== 401 &&
+    status !== 403 &&
+    status !== 404
+  ) {
+    return { action: "fallback_no_cooldown" };
+  }
   if (status === undefined) return { action: "model_key_failure" };
 
   const geminiQuota = classifyGeminiQuota429(providerName, err);
   if (geminiQuota !== undefined) return geminiQuota;
+
+  const resetAware = classifyResetAware429(providerName, err);
+  if (resetAware !== undefined) return resetAware;
 
   if (status === 429 && err instanceof ProviderAPIError) {
     const retryAfter = resolveRetryAfterSeconds(err, providerName);
@@ -193,8 +341,12 @@ export function resolveErrorAction(
       body.includes("free-models-per-day") ||
       body.includes("rate limit exceeded")
     ) {
-      const out: ErrorActionResult = { action: "provider_cooldown" };
-      if (retryAfter !== undefined) out.cooldownSeconds = retryAfter;
+      // Account/key quota (e.g. OpenRouter free-models-per-day): bench THIS key
+      // for every model of the provider, never the provider's other keys.
+      const out: ErrorActionResult = {
+        action: PROVIDER_WIDE_429_COOLDOWN ? "provider_cooldown" : "global_key_failure",
+      };
+      out.cooldownSeconds = retryAfter ?? default429CooldownSeconds(providerName);
       return out;
     }
   }
@@ -206,7 +358,8 @@ export function resolveErrorAction(
         ? err.originalError
         : undefined;
   const errBody = (
-    (providerErr?.body ?? (err instanceof Error ? err.message : "")) || ""
+    (providerErr?.body ?? (err instanceof Error ? err.message : "")) ||
+    ""
   ).toLowerCase();
 
   // Cloudflare WAF blocks (Error 1010 / browser_signature_banned) are edge
@@ -252,6 +405,7 @@ export function resolveErrorAction(
     if (entry !== undefined) {
       const action = entry.action as ErrorAction;
       const cooldown = (entry as { cooldown_seconds?: unknown }).cooldown_seconds;
+      if (status === 429) return scoped429Action(providerName, err, action, cooldown);
       const out: ErrorActionResult = { action };
       if (typeof cooldown === "number") out.cooldownSeconds = cooldown;
       return out;
@@ -260,6 +414,26 @@ export function resolveErrorAction(
     // fall through to defaults
   }
 
+  if (status === 429) return scoped429Action(providerName, err, "model_key_failure", undefined);
+
   if (status === 401 || status === 403) return { action: "global_key_failure" };
   return { action: "model_key_failure" };
+}
+
+const CONCURRENCY_LIMIT_PATTERN =
+  /concurren|simultaneous|parallel (?:request|stream|connection)|too many (?:active|open|in-?flight|ongoing|running) (?:request|stream|connection|session)/i;
+
+/**
+ * True when an upstream 429 says the account's concurrent-request/stream limit
+ * was hit (load), as opposed to a quota or request-rate limit.
+ */
+export function isConcurrencyLimitError(err: unknown): boolean {
+  if (extractStatusCode(err) !== 429) return false;
+  const providerErr = unwrapProviderError(err);
+  const texts = [
+    err instanceof Error ? err.message : undefined,
+    providerErr?.message,
+    providerErr?.body,
+  ];
+  return texts.some((t) => typeof t === "string" && CONCURRENCY_LIMIT_PATTERN.test(t));
 }

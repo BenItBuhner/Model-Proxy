@@ -14,10 +14,7 @@
         "display_name": "Gemini",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "GEMINI_API_KEY",
-            "GEMINI_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["GEMINI_API_KEY", "GEMINI_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -34,13 +31,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1
@@ -84,10 +75,7 @@
         "display_name": "Nahcrof AI",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "NAHCROF_API_KEY",
-            "NAHCROF_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["NAHCROF_API_KEY", "NAHCROF_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -104,13 +92,7 @@
         "request_config": {
           "timeout_seconds": 180,
           "max_retries": 50,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -152,10 +134,7 @@
         "display_name": "Cerebras",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "CEREBRAS_API_KEY",
-            "CEREBRAS_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["CEREBRAS_API_KEY", "CEREBRAS_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -172,13 +151,7 @@
         "request_config": {
           "timeout_seconds": 180,
           "max_retries": 50,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -223,10 +196,7 @@
         "display_name": "Z.AI",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "ZAI_API_KEY",
-            "ZAI_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["ZAI_API_KEY", "ZAI_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -243,13 +213,7 @@
         "request_config": {
           "timeout_seconds": 180,
           "max_retries": 50,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 0.7,
             "top_p": 0.95,
@@ -296,10 +260,7 @@
         "display_name": "LongCat",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "LONGCAT_API_KEY",
-            "LONGCAT_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["LONGCAT_API_KEY", "LONGCAT_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -316,13 +277,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -359,10 +314,7 @@
         "enabled": true,
         "api_keys": {
           "env_var_pattern": "{PROVIDER}_API_KEY",
-          "env_var_patterns": [
-            "{PROVIDER}_API_KEY",
-            "{PROVIDER}_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["{PROVIDER}_API_KEY", "{PROVIDER}_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {PROVIDER} = 'OPENAI', {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -379,13 +331,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -426,10 +372,7 @@
         "display_name": "Llama API",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "LLAMA_API_KEY",
-            "LLAMA_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["LLAMA_API_KEY", "LLAMA_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -446,13 +389,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -489,10 +426,7 @@
         "enabled": true,
         "api_keys": {
           "env_var_pattern": "{PROVIDER}_API_KEY",
-          "env_var_patterns": [
-            "{PROVIDER}_API_KEY",
-            "{PROVIDER}_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["{PROVIDER}_API_KEY", "{PROVIDER}_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {PROVIDER} = 'ANTHROPIC', {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -512,21 +446,13 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": null,
             "top_p": null,
             "max_tokens": 1024
           },
-          "required_parameters": [
-            "max_tokens"
-          ]
+          "required_parameters": ["max_tokens"]
         },
         "rate_limiting": {
           "enabled": false,
@@ -557,10 +483,7 @@
         "display_name": "Mistral AI",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "MISTRAL_API_KEY",
-            "MISTRAL_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["MISTRAL_API_KEY", "MISTRAL_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -577,13 +500,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -619,10 +536,7 @@
         "display_name": "Groq",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "GROQ_API_KEY",
-            "GROQ_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["GROQ_API_KEY", "GROQ_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -639,13 +553,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -681,10 +589,7 @@
         "display_name": "GitHub Models",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "GITHUB_TOKEN",
-            "GITHUB_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["GITHUB_TOKEN", "GITHUB_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -701,13 +606,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -743,9 +642,7 @@
         "display_name": "Qwen3.5-35B-A3B (Local)",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "LOCAL_LLAMA_API_KEY"
-          ],
+          "env_var_patterns": ["LOCAL_LLAMA_API_KEY"],
           "description": "Environment variable used for the local llama.cpp bridge"
         },
         "endpoints": {
@@ -763,13 +660,7 @@
         "request_config": {
           "timeout_seconds": 120,
           "max_retries": 2,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 0.7,
             "top_p": 0.9,
@@ -833,10 +724,7 @@
         "display_name": "Chutes AI",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "CHUTES_API_KEY",
-            "CHUTES_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["CHUTES_API_KEY", "CHUTES_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -853,13 +741,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -895,10 +777,7 @@
         "display_name": "Cloudflare Workers AI",
         "enabled": true,
         "api_keys": {
-          "env_var_patterns": [
-            "CLOUDFLARE_API_KEY",
-            "CLOUDFLARE_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["CLOUDFLARE_API_KEY", "CLOUDFLARE_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -919,13 +798,7 @@
         "request_config": {
           "timeout_seconds": 60,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -962,10 +835,7 @@
         "enabled": true,
         "api_keys": {
           "env_var_pattern": "{PROVIDER}_API_KEY",
-          "env_var_patterns": [
-            "{PROVIDER}_API_KEY",
-            "{PROVIDER}_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["{PROVIDER}_API_KEY", "{PROVIDER}_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {PROVIDER} = 'OPENROUTER', {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -986,13 +856,7 @@
         "request_config": {
           "timeout_seconds": 180,
           "max_retries": 50,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -1035,10 +899,7 @@
         "enabled": true,
         "api_keys": {
           "env_var_pattern": "{PROVIDER}_API_KEY",
-          "env_var_patterns": [
-            "{PROVIDER}_API_KEY",
-            "{PROVIDER}_API_KEY_{INDEX}"
-          ],
+          "env_var_patterns": ["{PROVIDER}_API_KEY", "{PROVIDER}_API_KEY_{INDEX}"],
           "description": "Environment variable patterns for API keys. {PROVIDER} = '{{provider_name_upper}}', {INDEX} = 1,2,3..."
         },
         "endpoints": {
@@ -1055,13 +916,7 @@
         "request_config": {
           "timeout_seconds": 15,
           "max_retries": 3,
-          "retry_on_status": [
-            429,
-            500,
-            502,
-            503,
-            504
-          ],
+          "retry_on_status": [429, 500, 502, 503, 504],
           "default_parameters": {
             "temperature": 1,
             "top_p": 1,
@@ -1254,9 +1109,7 @@
             "model": "Qwen3.5-35B-A3B-UD-IQ3_XXS.gguf",
             "wire_protocol": "openai",
             "base_url": "http://172.17.0.1:8081",
-            "api_key_env": [
-              "LOCAL_LLAMA_API_KEY"
-            ],
+            "api_key_env": ["LOCAL_LLAMA_API_KEY"],
             "timeout_seconds": 600,
             "cooldown_seconds": 30
           }

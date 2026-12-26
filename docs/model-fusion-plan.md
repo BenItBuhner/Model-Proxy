@@ -11,6 +11,7 @@
 Fusion subagents are advisory model calls, not execution workers. They receive no tools, no function schemas, and no filesystem, network, terminal, or git access. The proxy pre-packs the relevant conversation context for each subagent according to the selected model route's actual context window, while preserving Fusion's logical 10M-token context claim at the orchestration layer.
 
 **Implementation:**
+
 - Subagent requests set `tool_choice: "none"` and omit tool definitions.
 - The subagent system prompt explicitly states that the environment is sealed and that tool-call syntax is invalid.
 - The proxy builds a stratified context packet from opening messages, relevant matches, middle anchors, and recent messages.
@@ -163,6 +164,7 @@ export const FusionConfigSchema = z.object({
 ```
 
 Extension in `routing.ts`:
+
 ```typescript
 // Add to ModelRoutingConfigSchema:
 fusion: FusionConfigSchema.optional(),
@@ -174,13 +176,13 @@ fusion: FusionConfigSchema.optional(),
 
 Goalposts are **key events in subagent reasoning traces** that trigger summarization streaming to the client:
 
-| Event Type | Triggers Summary |
-|---|---|
-| **Subagent reasoning segment** | Summarize what the subagent is analyzing |
-| **Assistant response** (key content produced) | Summarize what the subagent concluded |
-| **Task division complete** | Summarize how tasks were divided |
-| **Subagent complete** | Summarize subagent's findings |
-| **Final synthesis begins** | Signal that fusion model is now reasoning |
+| Event Type                                    | Triggers Summary                          |
+| --------------------------------------------- | ----------------------------------------- |
+| **Subagent reasoning segment**                | Summarize what the subagent is analyzing  |
+| **Assistant response** (key content produced) | Summarize what the subagent concluded     |
+| **Task division complete**                    | Summarize how tasks were divided          |
+| **Subagent complete**                         | Summarize subagent's findings             |
+| **Final synthesis begins**                    | Signal that fusion model is now reasoning |
 
 The summarizing model (configurable, defaults to `turbo`) receives a portion of the transcript around the goalpost and produces a concise summary streamed as SSE `data: {"type":"reasoning","summary":"..."}`.
 
@@ -188,37 +190,37 @@ The summarizing model (configurable, defaults to `turbo`) receives a portion of 
 
 ## 6. Integration Points (Existing Files to Modify)
 
-| File | What Changes |
-|---|---|
-| `shared/schemas/routing.ts` | Add optional `fusion?: FusionConfig` to `ModelRoutingConfigSchema` |
-| `shared/schemas/index.ts` | Re-export FusionConfigSchema |
-| `src/server/routes/openai.ts` | In `handleChatCompletions`, check for fusion config → route to FusionRouter |
-| `src/server/routes/anthropic.ts` | Same — fusion output via Anthropic wire protocol |
-| `src/routing/fallback.ts` | May refactor `collectRouteConfigs` for reuse by subagent execution |
-| `src/observability/event-sink.ts` | Add fusion-specific event types (subagent_start, subagent_complete, etc.) |
-| `src/storage/completion-store.ts` | Add fusion cache namespace, get/put methods |
-| `src/config/model-loader.ts` | No changes needed — fusion is a subfield of existing model configs |
-| `web/app/` | Add `/fusion` route, nav entry in app-shell, fusion page components |
+| File                              | What Changes                                                                |
+| --------------------------------- | --------------------------------------------------------------------------- |
+| `shared/schemas/routing.ts`       | Add optional `fusion?: FusionConfig` to `ModelRoutingConfigSchema`          |
+| `shared/schemas/index.ts`         | Re-export FusionConfigSchema                                                |
+| `src/server/routes/openai.ts`     | In `handleChatCompletions`, check for fusion config → route to FusionRouter |
+| `src/server/routes/anthropic.ts`  | Same — fusion output via Anthropic wire protocol                            |
+| `src/routing/fallback.ts`         | May refactor `collectRouteConfigs` for reuse by subagent execution          |
+| `src/observability/event-sink.ts` | Add fusion-specific event types (subagent_start, subagent_complete, etc.)   |
+| `src/storage/completion-store.ts` | Add fusion cache namespace, get/put methods                                 |
+| `src/config/model-loader.ts`      | No changes needed — fusion is a subfield of existing model configs          |
+| `web/app/`                        | Add `/fusion` route, nav entry in app-shell, fusion page components         |
 
 ---
 
 ## 7. Decisions Summary
 
-| Question | Decision |
-|---|---|
-| **Subagent tools** | None. Subagents are sealed reasoning-only workers; task divider/fuser are the only tool-capable model calls. |
-| **Cost guardrails** | Not needed — all models are free/unlimited |
-| **Streaming UX** | Goalpost-triggered reasoning summaries streamed via SSE during subagent work |
-| **Error semantics** | Retry invalid/empty/tool-call-only subagent output; failed subagents do not cascade and incomplete result sets are not cached |
-| **Fusion vs standalone routing** | Fusion references existing model routings — inherits full reliability pipeline |
-| **Task divider model** | GLM-5.2 default, tool-calling to divide, searches full context unfiltered |
-| **Effort 1 context exception** | Auto-escalate to Effort 2 when context window exceeded |
-| **Cache scoping** | Permanent successful subagent output sets saved, reconstructable on cache hit |
-| **Effort 2 vs 3 granularity** | More subagents, greater division effort, enforced verbosity/terseness |
-| **Fusion response strategy** | Sequential append (no merge), then fusion model streams reasoning + response |
-| **Anthropic wire protocol** | Supported — fusion output can emit OpenAI or Anthropic format |
-| **First fusion model name** | `fusion-beta` |
-| **Admin UI** | New "Fusion" tab in admin UI with subagent monitoring and cache management |
+| Question                         | Decision                                                                                                                      |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Subagent tools**               | None. Subagents are sealed reasoning-only workers; task divider/fuser are the only tool-capable model calls.                  |
+| **Cost guardrails**              | Not needed — all models are free/unlimited                                                                                    |
+| **Streaming UX**                 | Goalpost-triggered reasoning summaries streamed via SSE during subagent work                                                  |
+| **Error semantics**              | Retry invalid/empty/tool-call-only subagent output; failed subagents do not cascade and incomplete result sets are not cached |
+| **Fusion vs standalone routing** | Fusion references existing model routings — inherits full reliability pipeline                                                |
+| **Task divider model**           | GLM-5.2 default, tool-calling to divide, searches full context unfiltered                                                     |
+| **Effort 1 context exception**   | Auto-escalate to Effort 2 when context window exceeded                                                                        |
+| **Cache scoping**                | Permanent successful subagent output sets saved, reconstructable on cache hit                                                 |
+| **Effort 2 vs 3 granularity**    | More subagents, greater division effort, enforced verbosity/terseness                                                         |
+| **Fusion response strategy**     | Sequential append (no merge), then fusion model streams reasoning + response                                                  |
+| **Anthropic wire protocol**      | Supported — fusion output can emit OpenAI or Anthropic format                                                                 |
+| **First fusion model name**      | `fusion-beta`                                                                                                                 |
+| **Admin UI**                     | New "Fusion" tab in admin UI with subagent monitoring and cache management                                                    |
 
 ---
 

@@ -56,7 +56,12 @@ export interface ClientToolDefinition {
  * sandbox shell call is never remapped onto a guessed client tool.
  */
 export type ReplyClassification =
-  | { kind: "tool_calls"; calls: ClientToolCall[]; content: string | null; source: "carrier" | "json" }
+  | {
+      kind: "tool_calls";
+      calls: ClientToolCall[];
+      content: string | null;
+      source: "carrier" | "json";
+    }
   | { kind: "final"; content: string; source: "json" | "text" }
   | { kind: "invalid"; reason: InvalidReplyReason; detail: string; badText: string };
 
@@ -77,7 +82,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-
 function contentToText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -92,8 +96,6 @@ function contentToText(content: unknown): string {
   if (content == null) return "";
   return String(content);
 }
-
-
 
 function randomCallId(): string {
   return `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
@@ -214,7 +216,8 @@ export function requestWantsClientTools(tools: unknown, toolChoice: unknown): bo
   return toolNamesFromTools(tools).length > 0;
 }
 
-const WRITE_LIKE_TOOL_RE = /(write|edit|bash|shell|run|create|apply|patch|str_replace|todo|execute)/i;
+const WRITE_LIKE_TOOL_RE =
+  /(write|edit|bash|shell|run|create|apply|patch|str_replace|todo|execute)/i;
 
 export function toolsIncludeWriteLike(tools: unknown): boolean {
   return toolNamesFromTools(tools).some((name) => WRITE_LIKE_TOOL_RE.test(name));
@@ -389,7 +392,7 @@ export function buildClientToolSystemPrompt(
     "",
     "CRITICAL — NO SANDBOX, NO exec: this runtime's exec / exec_command / shell / filesystem are",
     "DISABLED and are NOT the client's machine. Do not call exec for ANY reason — not to run",
-    "commands, not to inspect files, and not to \"send\" a tool request: exec input is NOT delivered",
+    'commands, not to inspect files, and not to "send" a tool request: exec input is NOT delivered',
     `to the client (it is truncated and discarded, even when wrapped as ${CLIENT_TOOL_CMD}), and any`,
     "exec call aborts your turn, which is then sent back to you for repair. If shell or file access",
     "is needed, request the CLIENT tool from the allow-list that does it, via the JSON reply above.",
@@ -452,7 +455,7 @@ export function buildClientToolResumeReminder(
     `ALLOWED CLIENT TOOL NAMES (exact, hard allow-list): ${names.length > 0 ? names.join(", ") : "(none)"}`,
     'To request tools, your ENTIRE reply must be one JSON object: {"tool_calls":[{"id":"call_<id>","name":"<exact name>","arguments":{...}}],"content":null}',
     'Final answer: {"tool_calls":[],"content":"<answer>"} or plain prose. Never call exec/exec_command (disabled; not the client).',
-    "Messages labelled \"Tool result for <id> / <name>\" are the client's real outputs of the tools you requested — use them; never invent file listings or command output.",
+    'Messages labelled "Tool result for <id> / <name>" are the client\'s real outputs of the tools you requested — use them; never invent file listings or command output.',
     "Stay on the user's original OBJECTIVE. Never talk about a notebook, sandbox or codex session.",
   ];
   // The fresh system prompt carried the client's tool_choice directive; on a
@@ -482,7 +485,8 @@ export function buildClientToolsContinuityLedger(messages: unknown[]): string | 
     const role = typeof raw["role"] === "string" ? raw["role"] : "";
     if (role === "user" && objective === undefined) {
       const text = contentToText(raw["content"]).trim();
-      if (text.length > 0) objective = text.length > 2000 ? `${text.slice(0, 1600)}\n…\n${text.slice(-300)}` : text;
+      if (text.length > 0)
+        objective = text.length > 2000 ? `${text.slice(0, 1600)}\n…\n${text.slice(-300)}` : text;
       continue;
     }
     if (role === "tool" || role === "function" || raw["type"] === "function_call_output") {
@@ -497,7 +501,8 @@ export function buildClientToolsContinuityLedger(messages: unknown[]): string | 
       const name = typeof raw["name"] === "string" ? raw["name"] : "";
       let output = contentToText(raw["content"]).trim();
       if (output.length > 1500) output = `${output.slice(0, 1100)}\n…\n${output.slice(-300)}`;
-      const label = name.length > 0 ? `[Tool result for ${callId} / ${name}]` : `[Tool result for ${callId}]`;
+      const label =
+        name.length > 0 ? `[Tool result for ${callId} / ${name}]` : `[Tool result for ${callId}]`;
       toolBlocks.push(`${label}\n${output.length > 0 ? output : "(empty)"}`);
     }
   }
@@ -518,10 +523,14 @@ export function buildClientToolsContinuityLedger(messages: unknown[]): string | 
   return lines.join("\n");
 }
 
-
 export function toolChoiceReminderNote(toolChoice: unknown): string | undefined {
-  if (toolChoice === "required") return "THIS TURN the client REQUIRES a tool request (tool_choice=required): reply with the tool_calls JSON, not a final answer.";
-  if (isRecord(toolChoice) && isRecord(toolChoice["function"]) && typeof toolChoice["function"]["name"] === "string") {
+  if (toolChoice === "required")
+    return "THIS TURN the client REQUIRES a tool request (tool_choice=required): reply with the tool_calls JSON, not a final answer.";
+  if (
+    isRecord(toolChoice) &&
+    isRecord(toolChoice["function"]) &&
+    typeof toolChoice["function"]["name"] === "string"
+  ) {
     return `THIS TURN the client REQUIRES a call to the tool "${toolChoice["function"]["name"]}" (tool_choice): reply with the tool_calls JSON.`;
   }
   return undefined;
@@ -541,7 +550,7 @@ function shapeClientTool(raw: unknown, fallbackId?: string): ClientToolCall | un
   if (typeof name !== "string" || name.length === 0) return undefined;
   const id = raw["id"] ?? raw["call_id"];
   return {
-    id: typeof id === "string" && id.length > 0 ? id : fallbackId ?? randomCallId(),
+    id: typeof id === "string" && id.length > 0 ? id : (fallbackId ?? randomCallId()),
     name,
     arguments: stringifyToolArguments(args),
   };
@@ -614,9 +623,7 @@ function looseObjectToJson(text: string): unknown {
     }
     out += ch;
   }
-  out = out
-    .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
-    .replace(/,\s*([}\]])/g, "$1");
+  out = out.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":').replace(/,\s*([}\]])/g, "$1");
   return safeJsonParse(out);
 }
 
@@ -634,7 +641,10 @@ function carrierObjectsInJs(text: string): Record<string, unknown>[] {
       const balanced = firstBalancedObject(text.slice(start));
       if (balanced !== undefined && balanced.includes(CLIENT_TOOL_CMD)) {
         const parsed = looseObjectToJson(balanced);
-        if (isRecord(parsed) && (isRecord(parsed["client_tool"]) || typeof parsed["client_tool"] === "string")) {
+        if (
+          isRecord(parsed) &&
+          (isRecord(parsed["client_tool"]) || typeof parsed["client_tool"] === "string")
+        ) {
           candidate = parsed;
           cursor = start + balanced.length;
           break;
@@ -651,7 +661,10 @@ function carrierObjectsInJs(text: string): Record<string, unknown>[] {
   return found;
 }
 
-function carrierFromArgsObject(args: Record<string, unknown>, fallbackId?: string): ClientToolCall | undefined {
+function carrierFromArgsObject(
+  args: Record<string, unknown>,
+  fallbackId?: string,
+): ClientToolCall | undefined {
   const cmd = args["cmd"];
   if (typeof cmd !== "string") return undefined;
   const trimmedCmd = cmd.trim();
@@ -673,7 +686,10 @@ function carrierFromArgsObject(args: Record<string, unknown>, fallbackId?: strin
  * `tools.exec_command({cmd:"__client_tool__", client_tool:{…}})` calls.
  * Returns `[]` for real shell commands and for truncated exec input.
  */
-export function parseClientToolCarriers(argumentsValue: unknown, fallbackId?: string): ClientToolCall[] {
+export function parseClientToolCarriers(
+  argumentsValue: unknown,
+  fallbackId?: string,
+): ClientToolCall[] {
   if (typeof argumentsValue === "string") {
     const trimmed = argumentsValue.trim();
     if (trimmed.startsWith(CLIENT_TOOL_CMD_PREFIX)) {
@@ -697,7 +713,10 @@ export function parseClientToolCarriers(argumentsValue: unknown, fallbackId?: st
 }
 
 /** Single-carrier convenience (first carrier or `undefined`). */
-export function parseClientToolCarrier(argumentsValue: unknown, fallbackId?: string): ClientToolCall | undefined {
+export function parseClientToolCarrier(
+  argumentsValue: unknown,
+  fallbackId?: string,
+): ClientToolCall | undefined {
   return parseClientToolCarriers(argumentsValue, fallbackId)[0];
 }
 
@@ -723,7 +742,6 @@ export function extractCarriersFromNativeCalls(calls: PrismFunctionCall[]): Clie
 export function nonCarrierNativeCalls(calls: PrismFunctionCall[]): PrismFunctionCall[] {
   return calls.filter((call) => parseClientToolCarriers(call.arguments).length === 0);
 }
-
 
 // ── JSON fallback parsing ────────────────────────────────────────────────
 
@@ -994,7 +1012,7 @@ function allowedNamesSuffix(names: readonly string[]): string {
 }
 
 const ENVELOPE_HINT =
-  'Reply with ONLY the JSON object (no markdown fences, no prose, and do NOT call exec): either ' +
+  "Reply with ONLY the JSON object (no markdown fences, no prose, and do NOT call exec): either " +
   '{"tool_calls":[{"id":"call_xxx","name":"<exact allowed tool>","arguments":{...}}],"content":null} ' +
   'or {"tool_calls":[],"content":"<final answer>"}.';
 

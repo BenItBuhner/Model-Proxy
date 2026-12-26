@@ -95,14 +95,16 @@ function messageText(message: Record<string, unknown>): string {
   const content = message?.["content"];
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map((part) => {
-      if (typeof part === "string") return part;
-      const obj = part as Record<string, unknown>;
-      if (typeof obj?.["text"] === "string") return obj["text"];
-      if (typeof obj?.["content"] === "string") return obj["content"];
-      if (typeof obj?.["type"] === "string") return `[${obj["type"]}]`;
-      return JSON.stringify(part ?? "");
-    }).join("\n");
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        const obj = part as Record<string, unknown>;
+        if (typeof obj?.["text"] === "string") return obj["text"];
+        if (typeof obj?.["content"] === "string") return obj["content"];
+        if (typeof obj?.["type"] === "string") return `[${obj["type"]}]`;
+        return JSON.stringify(part ?? "");
+      })
+      .join("\n");
   }
   return JSON.stringify(content ?? "");
 }
@@ -144,10 +146,11 @@ function selectSearchHits(scored: SearchHit[]): SearchHit[] {
 function excerptAroundTerms(text: string, terms: string[], maxChars: number): string {
   if (text.length <= maxChars) return text;
   const lower = text.toLowerCase();
-  const firstAt = terms
-    .map((term) => lower.indexOf(term))
-    .filter((index) => index >= 0)
-    .sort((a, b) => a - b)[0] ?? 0;
+  const firstAt =
+    terms
+      .map((term) => lower.indexOf(term))
+      .filter((index) => index >= 0)
+      .sort((a, b) => a - b)[0] ?? 0;
   const start = Math.max(0, firstAt - Math.floor(maxChars * 0.35));
   const end = Math.min(text.length, start + maxChars);
   const prefix = start > 0 ? "..." : "";

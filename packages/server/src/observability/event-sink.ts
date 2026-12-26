@@ -8,10 +8,7 @@ import { envInt } from "../shared/utils.ts";
  * the exact same types.
  */
 
-import type {
-  RequestEvent,
-  RequestTrace,
-} from "@model-proxy/contracts/api/events.ts";
+import type { RequestEvent, RequestTrace } from "@model-proxy/contracts/api/events.ts";
 
 export type {
   RequestEvent,
@@ -37,7 +34,6 @@ interface Entry {
   subscribers: Set<Subscriber>;
   lastTouchedAt: number;
 }
-
 
 const MAX_TRACES = envInt("REQUEST_EVENT_MAX_TRACES", 200);
 const MAX_EVENTS_PER_TRACE = envInt("REQUEST_EVENT_MAX_PER_TRACE", 500);

@@ -1,0 +1,19 @@
+{
+  "name": "@model-proxy/control-plane",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Convex control plane for the hosted profile: usage rollups and the shared API-key directory.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "convex dev",
+    "deploy": "convex deploy"
+  },
+  "dependencies": {
+    "convex": "1.51.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.1.14",
+    "typescript": "^5.6.3"
+  }
+}

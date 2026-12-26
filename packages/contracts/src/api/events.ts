@@ -9,7 +9,7 @@ export type RequestEvent =
   | {
       type: "request.started";
       at: string;
-      protocol: "openai" | "anthropic" | "audio" | "responses";
+      protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions";
       endpoint: string;
       model: string;
       stream: boolean;
@@ -21,7 +21,7 @@ export type RequestEvent =
       attempt: number;
       provider: string;
       model: string;
-      wireProtocol: "openai" | "anthropic" | "audio" | "responses";
+      wireProtocol: "openai" | "anthropic" | "audio" | "responses" | "decisions";
       isFallback: boolean;
       keyHint: string;
       apiKeyEnvVar?: string;
@@ -48,6 +48,16 @@ export type RequestEvent =
       willFallback: boolean;
     }
   | {
+      /** Same route re-run after a transient failure pass (overload_retry). */
+      type: "route.retry_scheduled";
+      at: string;
+      provider: string;
+      model: string;
+      pass: number;
+      delayMs: number;
+      elapsedMs: number;
+    }
+  | {
       type: "route.skipped";
       at: string;
       provider: string;
@@ -55,7 +65,8 @@ export type RequestEvent =
       reason:
         | "multimodal_unsupported"
         | "context_window_exceeded"
-        | "audio_capability_unsupported";
+        | "audio_capability_unsupported"
+        | "paid_route_excluded";
       sourceLogicalModel: string;
       isFallback: boolean;
       estimatedPromptTokens?: number;

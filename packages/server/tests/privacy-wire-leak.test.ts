@@ -232,6 +232,12 @@ function headers(requestId: string): Record<string, string> {
   };
 }
 
+function internalRequestId(response: Response): string {
+  const id = response.headers.get("x-request-id");
+  if (id === null || id.length === 0) throw new Error("response is missing x-request-id");
+  return id;
+}
+
 function assertNoCanaries(value: unknown, label: string): void {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
   for (const canary of CANARIES) {
@@ -411,16 +417,17 @@ afterAll(() => {
 
 describe("wire-leak canary harness", () => {
   test("OpenAI Chat non-stream: upstream, logs, completion archive, events contain no canaries", async () => {
-    const requestId = "wire-openai-nonstream";
+    const callerId = "wire-openai-nonstream";
     const response = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(requestId),
+      headers: headers(callerId),
       body: JSON.stringify({
         model: "privacy-chat",
         messages: [{ role: "user", content: `Email ${CANARY_EMAIL} key ${CANARY_SECRET} phone ${CANARY_PHONE} ssn ${CANARY_SSN}` }],
       }),
     });
     expect(response.status).toBe(200);
+    const requestId = internalRequestId(response);
     const body = await response.json() as Record<string, unknown>;
     assertHasCanary(body, "client response");
     expect(LeakFakeProvider.captured.length).toBe(1);
@@ -439,10 +446,10 @@ describe("wire-leak canary harness", () => {
   });
 
   test("OpenAI Chat stream: split canaries are rehydrated for client and absent from storage", async () => {
-    const requestId = "wire-openai-stream";
+    const callerId = "wire-openai-stream";
     const response = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(requestId),
+      headers: headers(callerId),
       body: JSON.stringify({
         model: "privacy-chat",
         stream: true,
@@ -450,6 +457,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(response.status).toBe(200);
+    const requestId = internalRequestId(response);
     const text = await response.text();
     assertHasCanary(text, "client stream");
     assertNoCanaries(LeakFakeProvider.captured, "upstream request");
@@ -459,10 +467,10 @@ describe("wire-leak canary harness", () => {
   });
 
   test("Anthropic non-stream and stream sanitize requests and storage", async () => {
-    const nonstreamId = "wire-anthropic-nonstream";
+    const nonstreamCallerId = "wire-anthropic-nonstream";
     const nonstream = await app.request("http://localhost/v1/messages", {
       method: "POST",
-      headers: headers(nonstreamId),
+      headers: headers(nonstreamCallerId),
       body: JSON.stringify({
         model: "privacy-anthropic",
         max_tokens: 64,
@@ -470,6 +478,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(nonstream.status).toBe(200);
+    const nonstreamId = internalRequestId(nonstream);
     assertHasCanary(await nonstream.json(), "anthropic client response");
     assertNoCanaries(LeakFakeProvider.captured, "upstream request");
     assertNoCanaries(recentRequestLogs(20), "request log");
@@ -477,10 +486,10 @@ describe("wire-leak canary harness", () => {
     assertNoCanaries(eventSink.get(nonstreamId), "event sink");
 
     LeakFakeProvider.captured = [];
-    const streamId = "wire-anthropic-stream";
+    const streamCallerId = "wire-anthropic-stream";
     const stream = await app.request("http://localhost/v1/messages", {
       method: "POST",
-      headers: headers(streamId),
+      headers: headers(streamCallerId),
       body: JSON.stringify({
         model: "privacy-anthropic",
         max_tokens: 64,
@@ -489,6 +498,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(stream.status).toBe(200);
+    const streamId = internalRequestId(stream);
     assertHasCanary(await stream.text(), "anthropic client stream");
     assertNoCanaries(LeakFakeProvider.captured, "upstream request");
     assertNoCanaries(recentRequestLogs(20), "request log");
@@ -497,16 +507,17 @@ describe("wire-leak canary harness", () => {
   });
 
   test("Responses non-stream and stream sanitize requests, response store, and logs", async () => {
-    const nonstreamId = "wire-responses-nonstream";
+    const nonstreamCallerId = "wire-responses-nonstream";
     const nonstream = await app.request("http://localhost/v1/responses", {
       method: "POST",
-      headers: headers(nonstreamId),
+      headers: headers(nonstreamCallerId),
       body: JSON.stringify({
         model: "privacy-responses",
         input: `Email ${CANARY_EMAIL} key ${CANARY_SECRET}`,
       }),
     });
     expect(nonstream.status).toBe(200);
+    const nonstreamId = internalRequestId(nonstream);
     const nonstreamBody = await nonstream.json() as Record<string, unknown>;
     assertHasCanary(nonstreamBody, "responses client response");
     assertNoCanaries(LeakFakeProvider.captured, "upstream request");
@@ -519,10 +530,10 @@ describe("wire-leak canary harness", () => {
     expect(stored?.vaultBlob).toBeDefined();
 
     LeakFakeProvider.captured = [];
-    const streamId = "wire-responses-stream";
+    const streamCallerId = "wire-responses-stream";
     const stream = await app.request("http://localhost/v1/responses", {
       method: "POST",
-      headers: headers(streamId),
+      headers: headers(streamCallerId),
       body: JSON.stringify({
         model: "privacy-responses",
         stream: true,
@@ -530,6 +541,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(stream.status).toBe(200);
+    const streamId = internalRequestId(stream);
     const streamText = await stream.text();
     assertHasCanary(streamText, "responses client stream");
     assertNoCanaries(LeakFakeProvider.captured, "upstream request");
@@ -539,24 +551,25 @@ describe("wire-leak canary harness", () => {
   });
 
   test("previous_response_id chaining restores vault tokens without leaking canaries", async () => {
-    const firstId = "wire-responses-chain-1";
+    const firstCallerId = "wire-responses-chain-1";
     const first = await app.request("http://localhost/v1/responses", {
       method: "POST",
-      headers: headers(firstId),
+      headers: headers(firstCallerId),
       body: JSON.stringify({
         model: "privacy-responses",
         input: `Remember ${CANARY_EMAIL} and ${CANARY_SECRET}`,
       }),
     });
     expect(first.status).toBe(200);
+    const firstId = internalRequestId(first);
     const firstBody = await first.json() as Record<string, unknown>;
     const responseId = String(firstBody["id"]);
 
     LeakFakeProvider.captured = [];
-    const secondId = "wire-responses-chain-2";
+    const secondCallerId = "wire-responses-chain-2";
     const second = await app.request("http://localhost/v1/responses", {
       method: "POST",
-      headers: headers(secondId),
+      headers: headers(secondCallerId),
       body: JSON.stringify({
         model: "privacy-responses",
         previous_response_id: responseId,
@@ -564,25 +577,28 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(second.status).toBe(200);
+    const secondId = internalRequestId(second);
     assertHasCanary(await second.json(), "chained client response");
     expect(LeakFakeProvider.captured.length).toBe(1);
     assertNoCanaries(LeakFakeProvider.captured, "chained upstream request");
     assertNoCanaries(recentRequestLogs(20), "request log");
+    assertNoCanaries(readCompletionEnvelope(firstId), "first completion archive");
     assertNoCanaries(readCompletionEnvelope(secondId), "completion archive");
     assertNoCanaries(eventSink.get(secondId), "event sink");
   });
 
   test("fallback retries keep every upstream attempt sanitized", async () => {
-    const requestId = "wire-fallback";
+    const callerId = "wire-fallback";
     const response = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(requestId),
+      headers: headers(callerId),
       body: JSON.stringify({
         model: "privacy-chat-fallback",
         messages: [{ role: "user", content: `Email ${CANARY_EMAIL} key ${CANARY_SECRET}` }],
       }),
     });
     expect(response.status).toBe(200);
+    const requestId = internalRequestId(response);
     assertHasCanary(await response.json(), "fallback client response");
     expect(LeakFakeProvider.captured.length).toBeGreaterThanOrEqual(2);
     assertNoCanaries(LeakFakeProvider.captured, "fallback upstream requests");
@@ -612,16 +628,17 @@ describe("wire-leak canary harness", () => {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
     try {
-      const requestId = "wire-fusion";
+      const callerId = "wire-fusion";
       const response = await app.request("http://localhost/v1/chat/completions", {
         method: "POST",
-        headers: headers(requestId),
+        headers: headers(callerId),
         body: JSON.stringify({
           model: "privacy-fusion",
           messages: [{ role: "user", content: `Email ${CANARY_EMAIL} key ${CANARY_SECRET}` }],
         }),
       });
       expect(response.status).toBe(200);
+      const requestId = internalRequestId(response);
       assertHasCanary(await response.json(), "fusion client response");
       expect(fusionBodies.length).toBeGreaterThan(0);
       assertNoCanaries(fusionBodies, "fusion upstream requests");
@@ -692,10 +709,10 @@ describe("wire-leak canary harness", () => {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
     try {
-      const requestId = "wire-fusion-multi";
+      const callerId = "wire-fusion-multi";
       const response = await app.request("http://localhost/v1/chat/completions", {
         method: "POST",
-        headers: headers(requestId),
+        headers: headers(callerId),
         body: JSON.stringify({
           model: "privacy-fusion",
           messages: [
@@ -712,6 +729,7 @@ describe("wire-leak canary harness", () => {
         }),
       });
       expect(response.status).toBe(200);
+      const requestId = internalRequestId(response);
       assertHasCanary(await response.json(), "fusion multi client response");
       expect(fusionBodies.length).toBeGreaterThanOrEqual(4);
       assertNoCanaries(fusionBodies, "fusion multi upstream requests");
@@ -726,16 +744,17 @@ describe("wire-leak canary harness", () => {
   });
 
   test("hedged routing sanitizes every candidate and rehydrates the winner", async () => {
-    const requestId = "wire-hedged";
+    const callerId = "wire-hedged";
     const response = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(requestId),
+      headers: headers(callerId),
       body: JSON.stringify({
         model: "privacy-hedged",
         messages: [{ role: "user", content: `Email ${CANARY_EMAIL} key ${CANARY_SECRET}` }],
       }),
     });
     expect(response.status).toBe(200);
+    const requestId = internalRequestId(response);
     assertHasCanary(await response.json(), "hedged client response");
     expect(LeakFakeProvider.captured.length).toBeGreaterThanOrEqual(2);
     assertNoCanaries(LeakFakeProvider.captured, "hedged upstream requests");
@@ -747,10 +766,10 @@ describe("wire-leak canary harness", () => {
 
   test("tool-call firewall: allowlisted browser.fill rehydrates, http.request blocks", async () => {
     LeakFakeProvider.mode = "tool-browser";
-    const browserId = "wire-tool-browser";
+    const browserCallerId = "wire-tool-browser";
     const browser = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(browserId),
+      headers: headers(browserCallerId),
       body: JSON.stringify({
         model: "privacy-chat",
         messages: [{ role: "user", content: `Login with ${CANARY_SECRET}` }],
@@ -758,6 +777,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(browser.status).toBe(200);
+    const browserId = internalRequestId(browser);
     const browserBody = await browser.json() as Record<string, unknown>;
     const browserText = JSON.stringify(browserBody);
     expect(browserText).toContain(CANARY_SECRET);
@@ -767,10 +787,10 @@ describe("wire-leak canary harness", () => {
 
     LeakFakeProvider.captured = [];
     LeakFakeProvider.mode = "tool-http";
-    const httpId = "wire-tool-http";
+    const httpCallerId = "wire-tool-http";
     const http = await app.request("http://localhost/v1/chat/completions", {
       method: "POST",
-      headers: headers(httpId),
+      headers: headers(httpCallerId),
       body: JSON.stringify({
         model: "privacy-chat",
         messages: [{ role: "user", content: `Send ${CANARY_SECRET}` }],
@@ -778,6 +798,7 @@ describe("wire-leak canary harness", () => {
       }),
     });
     expect(http.status).toBe(200);
+    const httpId = internalRequestId(http);
     const httpBody = await http.json() as Record<string, unknown>;
     expect(JSON.stringify(httpBody)).toContain("Privacy Shield blocked tool call");
     assertNoCanaries(httpBody, "blocked tool client response");
@@ -913,8 +934,12 @@ describe("wire-leak canary harness", () => {
     const joined = sent.join("\n");
     assertHasCanary(joined, "ws client messages");
     assertNoCanaries(LeakFakeProvider.captured, "ws upstream request");
-    assertNoCanaries(recentRequestLogs(20), "ws request log");
-    assertNoCanaries(eventSink.get("wire-ws"), "ws event sink");
+    const wsLogs = recentRequestLogs(20) as unknown as Array<Record<string, unknown>>;
+    assertNoCanaries(wsLogs, "ws request log");
+    const wsLog = wsLogs.find((entry) => typeof entry["requestId"] === "string" && entry["requestId"].startsWith("ws_"));
+    expect(wsLog).toBeDefined();
+    expect(wsLog?.["privacyMode"]).toBe("enforce");
+    assertNoCanaries(eventSink.get(String(wsLog?.["requestId"])), "ws event sink");
     const stored = getGlobalResponseStore().get("resp_fake_1");
     expect(stored).toBeDefined();
     assertNoCanaries(stored, "ws response store");

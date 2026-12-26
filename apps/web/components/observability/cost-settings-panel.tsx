@@ -1,74 +1,111 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
+import { Label, Textarea } from "@/components/ui/input";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { getAnalyticsPricing, saveAnalyticsPricing } from "@/lib/endpoints";
-
-const DEFAULT_TEMPLATE = `{
-  "default_pricing": {
-    "user_cost": {
-      "input_per_1m": 0,
-      "output_per_1m": 0
-    },
-    "typical_cost": {
-      "input_per_1m": 3,
-      "output_per_1m": 15
-    }
-  }
-}`;
+import {
+  INITIAL_COST_SETTINGS_STATE,
+  canSaveCostSettings,
+  costSettingsReducer,
+} from "./cost-settings-state";
 
 export function CostSettingsPanel(): React.ReactElement {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState(DEFAULT_TEMPLATE);
-  const [message, setMessage] = useState<string | undefined>(undefined);
+  const [state, dispatch] = useReducer(costSettingsReducer, INITIAL_COST_SETTINGS_STATE);
 
   useEffect(() => {
-    if (!open) return;
+    if (!state.open || state.status !== "loading") return;
+    const generation = state.generation;
+    let cancelled = false;
     getAnalyticsPricing()
-      .then((result) => setText(JSON.stringify(result.pricing, null, 2)))
-      .catch((err) => setMessage((err as Error).message));
-  }, [open]);
+      .then((result) => {
+        if (cancelled) return;
+        dispatch({
+          type: "loadSucceeded",
+          generation,
+          // Empty objects and explicit zero prices are valid, loaded pricing.
+          text: JSON.stringify(result.pricing, null, 2),
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          dispatch({ type: "loadFailed", generation, message: (err as Error).message });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.generation, state.open, state.status]);
 
   const save = async (): Promise<void> => {
+    if (!canSaveCostSettings(state)) return;
+    const generation = state.generation;
+    let parsed: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      await saveAnalyticsPricing(parsed);
-      setMessage("saved");
+      const value = JSON.parse(state.text) as unknown;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("Pricing must be a JSON object.");
+      }
+      parsed = value as Record<string, unknown>;
     } catch (err) {
-      setMessage((err as Error).message);
+      dispatch({ type: "saveFailed", generation, message: (err as Error).message });
+      return;
+    }
+
+    dispatch({ type: "saveStarted", generation });
+    try {
+      await saveAnalyticsPricing(parsed);
+      dispatch({ type: "saveSucceeded", generation });
+    } catch (err) {
+      dispatch({ type: "saveFailed", generation, message: (err as Error).message });
     }
   };
 
-  if (!open) {
+  if (!state.open) {
     return (
-      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
-        cost settings
+      <Button type="button" variant="outline" onClick={() => dispatch({ type: "open" })}>
+        Cost settings
       </Button>
     );
   }
 
+  const editable = canSaveCostSettings(state);
   return (
     <Panel
-      title="cost settings"
-      subtitle="default actual vs typical pricing"
+      title="Cost settings"
+      subtitle="Default actual vs typical pricing"
       accent
       toolbar={
-        <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
-          close
+        <Button type="button" variant="ghost" size="sm" onClick={() => dispatch({ type: "close" })}>
+          Close
         </Button>
       }
     >
       <PanelBody className="space-y-3">
-        <Textarea value={text} onChange={(event) => setText(event.target.value)} className="min-h-[220px]" />
-        <div className="flex items-center gap-3">
-          <Button type="button" onClick={() => void save()}>
-            save pricing
+        <div>
+          <Label htmlFor="analytics-pricing-json">Pricing JSON</Label>
+          <Textarea
+            id="analytics-pricing-json"
+            value={state.text}
+            disabled={!editable}
+            aria-busy={state.status === "loading"}
+            onChange={(event) => dispatch({ type: "edit", text: event.target.value })}
+            className="min-h-[220px]"
+            placeholder={state.status === "loading" ? "Loading current pricing…" : undefined}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" disabled={!editable} onClick={() => void save()}>
+            {state.saving ? "Saving…" : "Save pricing"}
           </Button>
-          {message !== undefined ? (
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500">{message}</span>
-          ) : null}
+          <span className="text-xs text-bone-500" role="status">
+            {state.status === "loading"
+              ? "loading current pricing…"
+              : state.status === "error"
+                ? `load failed · ${state.message ?? "unknown error"}`
+                : (state.message ?? "current pricing loaded")}
+          </span>
         </div>
       </PanelBody>
     </Panel>

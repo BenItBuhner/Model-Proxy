@@ -15,16 +15,29 @@ const originalFetch = globalThis.fetch;
 const testFusionConfig: FusionConfig = {
   enabled: true,
   context_window: 10_000_000,
-  complexity_scoring: { effort_1_threshold: 0.20, effort_2_threshold: 0.55 },
+  complexity_scoring: { effort_1_threshold: 0.2, effort_2_threshold: 0.55 },
   task_divider: { model_routing: "glm-5.2", timeout_seconds: 120, max_subtasks: 10 },
   effort_levels: {
     1: { model_routing: "glm-5.2" },
-    2: { subagent_count: { min: 2, max: 3 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
-    3: { subagent_count: { min: 3, max: 5 }, model_routings: ["glm-5.2"], tools: ["context_search"] },
+    2: {
+      subagent_count: { min: 2, max: 3 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
+    3: {
+      subagent_count: { min: 3, max: 5 },
+      model_routings: ["glm-5.2"],
+      tools: ["context_search"],
+    },
   },
   fusion: { model_routing: "glm-5.2", strategy: "sequential_append", wire_protocol: "openai" },
   cache: { enabled: false, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -59,13 +72,19 @@ function makeCtx(messages: unknown[], toolChoice?: unknown): FusionRequestContex
   return {
     logicalModel: "fusion-beta",
     fusionConfig: testFusionConfig,
-    requestData: { messages, tools: TEST_TOOLS, tool_choice: toolChoice ?? "auto" } as Record<string, unknown>,
+    requestData: { messages, tools: TEST_TOOLS, tool_choice: toolChoice ?? "auto" } as Record<
+      string,
+      unknown
+    >,
     clientProtocol: "openai",
     messages,
   };
 }
 
-async function mockFusionFetch(_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
+async function mockFusionFetch(
+  _input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+): Promise<Response> {
   const rawBody = typeof init?.body === "string" ? init.body : "{}";
   const body = JSON.parse(rawBody) as Record<string, unknown>;
   const messages = Array.isArray(body["messages"]) ? body["messages"] : [];
@@ -96,7 +115,9 @@ async function mockFusionFetch(_input: Parameters<typeof fetch>[0], init?: Param
                   type: "function",
                   function: {
                     name: joined.includes("time") ? "get_time" : "get_weather",
-                    arguments: JSON.stringify({ location: joined.includes("tokyo") ? "Tokyo" : "London" }),
+                    arguments: JSON.stringify({
+                      location: joined.includes("tokyo") ? "Tokyo" : "London",
+                    }),
                   },
                 },
               ],
@@ -116,7 +137,8 @@ async function mockFusionFetch(_input: Parameters<typeof fetch>[0], init?: Param
             index: 0,
             message: {
               role: "assistant",
-              content: "The weather context suggests comfortable lightweight clothing and no tool call is needed.",
+              content:
+                "The weather context suggests comfortable lightweight clothing and no tool call is needed.",
             },
             finish_reason: "stop",
           },
@@ -142,7 +164,9 @@ describe("Fusion Tool Calls", () => {
         logical_name: "glm-5.2",
         timeout_seconds: 5,
         default_cooldown_seconds: 0,
-        model_routings: [{ provider: "openai", model: "fake-fusion-model", api_key_env: ["FAKE_FUSION_API_KEY"] }],
+        model_routings: [
+          { provider: "openai", model: "fake-fusion-model", api_key_env: ["FAKE_FUSION_API_KEY"] },
+        ],
         fallback_model_routings: [],
       }),
     );
@@ -228,9 +252,7 @@ describe("Fusion Tool Calls", () => {
   }, 60000);
 
   it("sets content to null when tool_calls are present", async () => {
-    const ctx = makeCtx([
-      { role: "user", content: "Get the weather in Paris." },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "Get the weather in Paris." }]);
     const result = await router.route(ctx);
     expect(result).toBeDefined();
 
@@ -260,9 +282,19 @@ describe("Fusion Tool Calls", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"location":"Berlin"}' } }],
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "get_weather", arguments: '{"location":"Berlin"}' },
+          },
+        ],
       },
-      { role: "tool", tool_call_id: "call_1", content: '{"temperature": 22, "condition": "sunny"}' },
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        content: '{"temperature": 22, "condition": "sunny"}',
+      },
       { role: "user", content: "What should I wear?" },
     ]);
     const result = await router.route(ctx);
@@ -318,17 +350,16 @@ describe("Fusion Tool Calls", () => {
     expect(result.content).toContain("Direct synthesis");
     expect(result.subagentResults).toHaveLength(0);
     expect(result.fusionTrace?.subTaskCount).toBe(0);
-    expect(result.fusionTrace?.steps.some((step) => step.label === "Subagent Execution Skipped")).toBe(true);
+    expect(
+      result.fusionTrace?.steps.some((step) => step.label === "Subagent Execution Skipped"),
+    ).toBe(true);
     expect(upstreamCalls).toBe(1);
   }, 60000);
 
   // ── Tool choice handling ──────────────────────────────────────────
 
   it("respects tool_choice: none (should not call tools)", async () => {
-    const ctx = makeCtx(
-      [{ role: "user", content: "Write a poem about the weather." }],
-      "none",
-    );
+    const ctx = makeCtx([{ role: "user", content: "Write a poem about the weather." }], "none");
     const result = await router.route(ctx);
     expect(result).toBeDefined();
     // With tool_choice: none, the model ideally returns text content.
@@ -349,9 +380,7 @@ describe("Fusion Tool Calls", () => {
   // ── Response format validation ────────────────────────────────────
 
   it("returns valid OpenAI-format response structure", async () => {
-    const ctx = makeCtx([
-      { role: "user", content: "What's the weather in Rome?" },
-    ]);
+    const ctx = makeCtx([{ role: "user", content: "What's the weather in Rome?" }]);
     const result = await router.route(ctx);
 
     // Validate OpenAI-compatible message structure
@@ -377,7 +406,9 @@ describe("Fusion Tool Calls", () => {
         expect((tc.function as Record<string, unknown>).name).toBeTruthy();
         expect((tc.function as Record<string, unknown>).arguments).toBeTruthy();
         // arguments must be valid JSON
-        expect(() => JSON.parse((tc.function as Record<string, unknown>).arguments as string)).not.toThrow();
+        expect(() =>
+          JSON.parse((tc.function as Record<string, unknown>).arguments as string),
+        ).not.toThrow();
       }
     } else {
       expect(typeof message.content).toBe("string");
@@ -390,7 +421,10 @@ describe("Fusion Tool Calls", () => {
     const ctx: FusionRequestContext = {
       logicalModel: "fusion-beta",
       fusionConfig: testFusionConfig,
-      requestData: { tools: [], messages: [{ role: "user", content: "Hello" }] } as Record<string, unknown>,
+      requestData: { tools: [], messages: [{ role: "user", content: "Hello" }] } as Record<
+        string,
+        unknown
+      >,
       clientProtocol: "openai",
       messages: [{ role: "user", content: "Hello" }],
     };

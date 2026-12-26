@@ -8,19 +8,18 @@ import type { AudioTranscriptionRequest } from "@model-proxy/contracts/schemas/a
 import { audioModelConfigLoader } from "../config/audio-model-loader.ts";
 import { providerConfigLoader } from "../config/provider-loader.ts";
 import { currentRequestId, emit, nowIso } from "../observability/request-context.ts";
-import {
-  KeyCycleTracker,
-  type ErrorAction,
-} from "../providers/api-key-manager.ts";
+import { KeyCycleTracker, type ErrorAction } from "../providers/api-key-manager.ts";
 import { createLogger } from "../observability/logger.ts";
 import { isAbortLikeError } from "../routing/error-classification.ts";
 import {
   type AudioProviderResponse,
   AudioProviderCapabilityError,
   AudioProviderUpstreamError,
+  createAudioPayloadCache,
   requireAudioCapabilities,
 } from "./base.ts";
 import { getAudioProviderAdapter } from "./registry.ts";
+import { rateLimitCooldownSeconds } from "../providers/rate-limit-reset.ts";
 import { recordRequestProgress } from "../server/request-log.ts";
 
 const log = createLogger("audio.fallback");
@@ -65,6 +64,11 @@ export class AudioFallbackRouter {
 
     const errors: Array<Record<string, unknown>> = [];
     let onlyCapabilityFailures = true;
+    // Tracks whether every non-capability route was skipped for lack of a
+    // usable key, so the caller gets a clear, immediate 503.
+    let keylessRoutes = 0;
+    let attemptedRoutes = 0;
+    const audio = createAudioPayloadCache();
     let attempt = 0;
     for (const tuple of routes) {
       // Declared capabilities are checked before any key is resolved so the
@@ -94,6 +98,7 @@ export class AudioFallbackRouter {
       let keyInfo = this.resolveApiKey(tuple.routeConfig, tracker);
       if (keyInfo === undefined) {
         onlyCapabilityFailures = false;
+        keylessRoutes += 1;
         errors.push({
           provider: tuple.routeConfig.provider,
           model: tuple.routeConfig.model,
@@ -101,6 +106,7 @@ export class AudioFallbackRouter {
         });
         continue;
       }
+      attemptedRoutes += 1;
       while (keyInfo !== undefined) {
         attempt += 1;
         const route = this.buildResolvedRoute(
@@ -131,6 +137,7 @@ export class AudioFallbackRouter {
             formData: args.formData,
             file: args.file,
             signal: args.signal,
+            audio,
           });
           emit({
             type: "route.succeeded",
@@ -172,7 +179,7 @@ export class AudioFallbackRouter {
 
           const action = isAbortLikeError(err)
             ? { action: "fallback_no_cooldown" as ErrorAction }
-            : resolveErrorAction(route.provider, status);
+            : resolveErrorAction(route.provider, status, err);
           // Request-shaped failures (bad audio, timeouts) would fail on every
           // key of this route: move on without benching the key.
           if (action.action === "fallback_no_cooldown" || action.action === "pass_through") {
@@ -198,13 +205,25 @@ export class AudioFallbackRouter {
       }
     }
 
-    log.warn("all audio routes failed", { logicalModel: args.logicalModel, errors });
+    if (keylessRoutes > 0 && attemptedRoutes === 0) {
+      log.warn("audio request rejected: no usable API key", {
+        logicalModel: args.logicalModel,
+        routes: keylessRoutes,
+      });
+      throw new AudioRoutingError(
+        args.logicalModel,
+        errors,
+        `No usable API key for any audio route of '${args.logicalModel}' ` +
+          "(keys missing, invalid, or all in cooldown). Retry later.",
+      );
+    }
     if (onlyCapabilityFailures && errors.length > 0) {
       throw new AudioProviderCapabilityError(
         `No audio route for '${args.logicalModel}' supports this request: ` +
           errors.map((entry) => `${entry.provider}/${entry.model}: ${entry.error}`).join("; "),
       );
     }
+    log.warn("all audio routes failed", { logicalModel: args.logicalModel, errors });
     throw new AudioRoutingError(
       args.logicalModel,
       errors,
@@ -217,10 +236,7 @@ export class AudioFallbackRouter {
     return this.collectRouteConfigsRecursive(logicalModel, false);
   }
 
-  private collectRouteConfigsRecursive(
-    logicalModel: string,
-    isFallback: boolean,
-  ): RouteTuple[] {
+  private collectRouteConfigsRecursive(logicalModel: string, isFallback: boolean): RouteTuple[] {
     if (this.visited.has(logicalModel)) return [];
     this.visited.add(logicalModel);
     let config: AudioModelRoutingConfig;
@@ -259,8 +275,7 @@ export class AudioFallbackRouter {
     const options: ConstructorParameters<typeof KeyCycleTracker>[0] = {
       provider: routeConfig.provider,
       model: routeConfig.model,
-      routeCooldownSeconds:
-        routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
+      routeCooldownSeconds: routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
     };
     if (maxKeyCycles !== undefined) options.maxCycles = maxKeyCycles;
     try {
@@ -290,8 +305,7 @@ export class AudioFallbackRouter {
       apiKeyEnvVar,
       functionId: routeConfig.function_id,
       timeoutSeconds: routeConfig.timeout_seconds ?? modelConfig.timeout_seconds,
-      cooldownSeconds:
-        routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
+      cooldownSeconds: routeConfig.cooldown_seconds ?? modelConfig.default_cooldown_seconds,
       languageDefault: routeConfig.language_default,
       responseFormatDefault: routeConfig.response_format_default,
       capabilities: routeConfig.capabilities ?? {},
@@ -342,11 +356,27 @@ function extractStatusCode(err: unknown): number | undefined {
   return undefined;
 }
 
-function resolveErrorAction(
+export function resolveErrorAction(
   providerName: string,
   status: number | undefined,
+  err?: unknown,
+  nowMs: number = Date.now(),
 ): { action: ErrorAction; cooldownSeconds?: number } {
   if (status === undefined) return { action: "model_key_failure" };
+  // Groq Whisper (per-org RPM/RPD/ASH/ASD) and Cloudflare daily-allocation
+  // 429s: sleep this key until the provider's reset instead of the flat
+  // route cooldown.
+  if (status === 429 && err instanceof AudioProviderUpstreamError) {
+    const cooldownSeconds = rateLimitCooldownSeconds(
+      providerName,
+      status,
+      { body: err.body, headers: err.rateLimitHeaders },
+      nowMs,
+    );
+    if (cooldownSeconds !== undefined) {
+      return { action: "model_key_failure", cooldownSeconds };
+    }
+  }
   try {
     const config = providerConfigLoader.loadProvider(providerName);
     const entry = config.error_handling?.[String(status)];
@@ -370,4 +400,3 @@ function keyHint(apiKey: string): string {
   if (apiKey.length === 0) return "(none)";
   return apiKey.length >= 4 ? `...${apiKey.slice(-4)}` : "****";
 }
-

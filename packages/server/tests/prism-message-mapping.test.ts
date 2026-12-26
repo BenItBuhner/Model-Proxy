@@ -38,9 +38,20 @@ describe("resumed-turn delta helpers", () => {
   const LOOP = [
     { role: "system", content: "You are OpenCode." },
     { role: "user", content: "OBJECTIVE_1" },
-    { role: "assistant", content: null, tool_calls: [{ id: "call_a", type: "function", function: { name: "read", arguments: "{}" } }] },
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "call_a", type: "function", function: { name: "read", arguments: "{}" } }],
+    },
     { role: "tool", tool_call_id: "call_a", content: "ra" },
-    { role: "assistant", content: null, tool_calls: [{ id: "call_b", type: "function", function: { name: "bash", arguments: "{}" } }, { id: "call_c", type: "function", function: { name: "glob", arguments: "{}" } }] },
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        { id: "call_b", type: "function", function: { name: "bash", arguments: "{}" } },
+        { id: "call_c", type: "function", function: { name: "glob", arguments: "{}" } },
+      ],
+    },
     { role: "tool", tool_call_id: "call_b", content: "rb" },
     { role: "tool", tool_call_id: "call_c", content: "rc" },
     { role: "user", content: "and now?" },
@@ -65,15 +76,24 @@ describe("resumed-turn delta helpers", () => {
   });
 
   test("assistant fingerprint is stable on whitespace, undefined for tiny/empty content", () => {
-    expect(assistantContentFingerprint("The answer is 42.")).toBe(assistantContentFingerprint("  The answer is 42.\n"));
-    expect(assistantContentFingerprint("The answer is 42.")).not.toBe(assistantContentFingerprint("The answer is 43."));
+    expect(assistantContentFingerprint("The answer is 42.")).toBe(
+      assistantContentFingerprint("  The answer is 42.\n"),
+    );
+    expect(assistantContentFingerprint("The answer is 42.")).not.toBe(
+      assistantContentFingerprint("The answer is 43."),
+    );
     expect(assistantContentFingerprint("ok")).toBeUndefined();
     expect(assistantContentFingerprint(null)).toBeUndefined();
-    expect(assistantContentFingerprint([{ type: "text", text: "The answer is 42." }])).toBe(assistantContentFingerprint("The answer is 42."));
+    expect(assistantContentFingerprint([{ type: "text", text: "The answer is 42." }])).toBe(
+      assistantContentFingerprint("The answer is 42."),
+    );
   });
 
   test("collapseForResumedTurn: single new item passes through; several become one labelled block", () => {
-    const single = collapseForResumedTurn([textMessage("system", "s"), textMessage("user", "only")]);
+    const single = collapseForResumedTurn([
+      textMessage("system", "s"),
+      textMessage("user", "only"),
+    ]);
     expect(single.map((item) => item.role)).toEqual(["system", "user"]);
     expect(single[1]!.content[0]!.text).toBe("only");
 
@@ -94,8 +114,12 @@ describe("contentToText", () => {
   test("strings, parts, and image placeholders", () => {
     expect(contentToText("hi")).toBe("hi");
     expect(contentToText(null)).toBe("");
-    expect(contentToText([{ type: "text", text: "a" }, { type: "input_text", text: "b" }, "c"])).toBe("abc");
-    expect(contentToText([{ type: "image_url", image_url: { url: "data:..." } }])).toContain("[image content omitted");
+    expect(
+      contentToText([{ type: "text", text: "a" }, { type: "input_text", text: "b" }, "c"]),
+    ).toBe("abc");
+    expect(contentToText([{ type: "image_url", image_url: { url: "data:..." } }])).toContain(
+      "[image content omitted",
+    );
   });
 });
 
@@ -121,7 +145,13 @@ describe("mapChatMessagesToPrismInput", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_1", type: "function", function: { name: "write", arguments: '{"path":"a.txt","contents":"hi"}' } }],
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "write", arguments: '{"path":"a.txt","contents":"hi"}' },
+          },
+        ],
       },
       { role: "tool", tool_call_id: "call_1", name: "write", content: "wrote ok" },
     ]);
@@ -167,7 +197,9 @@ describe("mapChatMessagesToPrismInput", () => {
       {
         role: "assistant",
         content: "Calling tool",
-        tool_calls: [{ id: "call_2", type: "function", function: { name: "f", arguments: "{oops" } }],
+        tool_calls: [
+          { id: "call_2", type: "function", function: { name: "f", arguments: "{oops" } },
+        ],
       },
     ]);
     const text = items[0]?.content[0]?.text ?? "";
@@ -177,7 +209,12 @@ describe("mapChatMessagesToPrismInput", () => {
 
   test("legacy function role and multipart tool output", () => {
     const items = mapChatMessagesToPrismInput([
-      { role: "function", name: "lookup", tool_call_id: "c9", content: [{ type: "text", text: "result-ok" }] },
+      {
+        role: "function",
+        name: "lookup",
+        tool_call_id: "c9",
+        content: [{ type: "text", text: "result-ok" }],
+      },
       42,
       { role: "weird", content: "x" },
     ]);
@@ -191,11 +228,31 @@ describe("mapChatMessagesToPrismInput", () => {
   test("lean transcripts: the agent-loop boilerplate is spelled out once, later blocks are compact, content is intact", () => {
     const items = mapChatMessagesToPrismInput([
       { role: "user", content: "go" },
-      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "read", arguments: '{"filePath":"/a"}' } }] },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "read", arguments: '{"filePath":"/a"}' },
+          },
+        ],
+      },
       { role: "tool", tool_call_id: "c1", name: "read", content: "A_CONTENT" },
-      { role: "assistant", content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "grep", arguments: '{"pattern":"x"}' } }] },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "c2", type: "function", function: { name: "grep", arguments: '{"pattern":"x"}' } },
+        ],
+      },
       { role: "tool", tool_call_id: "c2", name: "grep", content: "B_CONTENT" },
-      { role: "assistant", content: null, tool_calls: [{ id: "c3", type: "function", function: { name: "list", arguments: "{}" } }] },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c3", type: "function", function: { name: "list", arguments: "{}" } }],
+      },
       { role: "tool", tool_call_id: "c3", name: "list", content: "C_CONTENT" },
     ]);
     const texts = items.map((item) => item.content[0]?.text ?? "");
@@ -210,7 +267,14 @@ describe("mapChatMessagesToPrismInput", () => {
     expect(texts[4]).toBe("[Tool result for c2 / grep]\nB_CONTENT");
     expect(texts[6]).toBe("[Tool result for c3 / list]\nC_CONTENT");
     // Nothing semantic was lost.
-    for (const needle of ['"name":"read"', '"name":"grep"', '"name":"list"', "A_CONTENT", "B_CONTENT", "C_CONTENT"]) {
+    for (const needle of [
+      '"name":"read"',
+      '"name":"grep"',
+      '"name":"list"',
+      "A_CONTENT",
+      "B_CONTENT",
+      "C_CONTENT",
+    ]) {
       expect(texts.join("\n")).toContain(needle);
     }
     // Compact blocks are materially shorter than the verbose ones.
@@ -219,7 +283,9 @@ describe("mapChatMessagesToPrismInput", () => {
 
   test("messagesContainToolResults", () => {
     expect(messagesContainToolResults([{ role: "user", content: "x" }])).toBe(false);
-    expect(messagesContainToolResults([{ role: "tool", tool_call_id: "c", content: "r" }])).toBe(true);
+    expect(messagesContainToolResults([{ role: "tool", tool_call_id: "c", content: "r" }])).toBe(
+      true,
+    );
   });
 });
 
@@ -227,7 +293,9 @@ describe("collapseForFreshConversation (Prism keeps system + LAST user item only
   test("single-turn requests pass through unchanged", () => {
     const items = [textMessage("system", "sys"), textMessage("user", "hello")];
     expect(collapseForFreshConversation(items)).toEqual(items);
-    expect(collapseForFreshConversation([textMessage("user", "solo")])).toEqual([textMessage("user", "solo")]);
+    expect(collapseForFreshConversation([textMessage("user", "solo")])).toEqual([
+      textMessage("user", "solo"),
+    ]);
     expect(collapseForFreshConversation([])).toEqual([]);
   });
 
@@ -235,9 +303,21 @@ describe("collapseForFreshConversation (Prism keeps system + LAST user item only
     const items = mapChatMessagesToPrismInput([
       { role: "system", content: "client tool prompt" },
       { role: "user", content: "OBJECTIVE_ABC do the thing" },
-      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "remember", arguments: '{"note":"a"}' } }] },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "remember", arguments: '{"note":"a"}' } },
+        ],
+      },
       { role: "tool", tool_call_id: "c1", name: "remember", content: "STORED:a" },
-      { role: "assistant", content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "echo", arguments: '{"text":"b"}' } }] },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "c2", type: "function", function: { name: "echo", arguments: '{"text":"b"}' } },
+        ],
+      },
       { role: "tool", tool_call_id: "c2", name: "echo", content: "ECHO:b" },
       { role: "user", content: "STOP. Final answer now." },
     ]);
@@ -283,16 +363,26 @@ describe("compactItemsToBudget (crixet ~128 KB transport cliff)", () => {
   const objective = "OBJECTIVE_ZK9Q1: refactor the billing module and report every file touched.";
   const finalMsg = "Now summarise what you changed, quoting the objective token.";
   const bigTool = (i: number): PrismInputItem =>
-    textMessage("user", `[Tool result for call_${i} / read]\n${"line of file content ".repeat(600)}END_${i}`);
+    textMessage(
+      "user",
+      `[Tool result for call_${i} / read]\n${"line of file content ".repeat(600)}END_${i}`,
+    );
   const assistantCall = (i: number): PrismInputItem =>
-    textMessage("assistant", `[Requested client tool calls; results follow.]\n{"tool_calls":[{"id":"call_${i}","name":"read","arguments":{"path":"f${i}.ts"}}],"content":null}`);
+    textMessage(
+      "assistant",
+      `[Requested client tool calls; results follow.]\n{"tool_calls":[{"id":"call_${i}","name":"read","arguments":{"path":"f${i}.ts"}}],"content":null}`,
+    );
   const session = (rounds: number): PrismInputItem[] => {
-    const items: PrismInputItem[] = [textMessage("system", "You are a coding agent."), textMessage("user", objective)];
+    const items: PrismInputItem[] = [
+      textMessage("system", "You are a coding agent."),
+      textMessage("user", objective),
+    ];
     for (let i = 0; i < rounds; i += 1) items.push(assistantCall(i), bigTool(i));
     items.push(textMessage("user", finalMsg));
     return items;
   };
-  const measureCollapsed = (items: PrismInputItem[]): number => serializedInputBytes(collapseForFreshConversation(items));
+  const measureCollapsed = (items: PrismInputItem[]): number =>
+    serializedInputBytes(collapseForFreshConversation(items));
 
   test("under budget: items untouched, report says not compacted", () => {
     const items = session(2);
@@ -345,13 +435,21 @@ describe("compactItemsToBudget (crixet ~128 KB transport cliff)", () => {
     expect(report.afterBytes).toBeLessThanOrEqual(40_000);
     expect(report.droppedBlocks).toBeGreaterThan(0);
     const texts = out.map((item) => item.content[0]!.text);
-    expect(texts.filter((t) => t.startsWith("[… ") && t.includes("earlier conversation block(s) elided"))).toHaveLength(1);
+    expect(
+      texts.filter(
+        (t) => t.startsWith("[… ") && t.includes("earlier conversation block(s) elided"),
+      ),
+    ).toHaveLength(1);
     expect(texts.some((t) => t.includes("END_39"))).toBe(true);
     expect(texts[1]).toBe(objective);
   });
 
   test("single huge final message: last-resort head/tail truncation, never throws", () => {
-    const items = [textMessage("system", "sys"), textMessage("user", "first"), textMessage("user", "Z".repeat(500_000))];
+    const items = [
+      textMessage("system", "sys"),
+      textMessage("user", "first"),
+      textMessage("user", "Z".repeat(500_000)),
+    ];
     const { items: out, report } = compactItemsToBudget(items, 50_000, measureCollapsed);
     expect(report.compacted).toBe(true);
     expect(report.afterBytes).toBeLessThanOrEqual(50_000);
@@ -396,8 +494,18 @@ describe("Prism envelope parsing", () => {
     response: {
       output: [
         { type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] },
-        { type: "function_call", call_id: "call_x", name: "exec_command", arguments: '{"cmd":"ls"}' },
-        { type: "function_call", call_id: "call_y", name: "exec_command", arguments: { cmd: "pwd" } },
+        {
+          type: "function_call",
+          call_id: "call_x",
+          name: "exec_command",
+          arguments: '{"cmd":"ls"}',
+        },
+        {
+          type: "function_call",
+          call_id: "call_y",
+          name: "exec_command",
+          arguments: { cmd: "pwd" },
+        },
       ],
     },
   };
@@ -412,7 +520,11 @@ describe("Prism envelope parsing", () => {
   test("merges progress tool calls not already present", () => {
     const pending = {
       status: "pending",
-      response: { output: [{ type: "function_call", call_id: "call_x", name: "exec_command", arguments: "{}" }] },
+      response: {
+        output: [
+          { type: "function_call", call_id: "call_x", name: "exec_command", arguments: "{}" },
+        ],
+      },
       codex_live_progress: {
         toolCalls: [
           { call_id: "call_x", name: "exec_command", arguments_preview: "{}" },
@@ -421,7 +533,10 @@ describe("Prism envelope parsing", () => {
       },
     };
     expect(extractProgressToolCalls(pending)).toHaveLength(2);
-    expect(extractAllFunctionCalls(pending).map((call) => call.call_id)).toEqual(["call_x", "call_p"]);
+    expect(extractAllFunctionCalls(pending).map((call) => call.call_id)).toEqual([
+      "call_x",
+      "call_p",
+    ]);
   });
 
   test("extracts reasoning summary_text and ignores encrypted-only chain of thought", () => {
@@ -439,7 +554,11 @@ describe("Prism envelope parsing", () => {
             encrypted_content: "ciphertext-not-for-clients",
           },
           { type: "reasoning", id: "rs_enc", encrypted_content: "only-secret" },
-          { type: "message", role: "assistant", content: [{ type: "output_text", text: "No matches." }] },
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "No matches." }],
+          },
         ],
       },
     };
@@ -448,7 +567,9 @@ describe("Prism envelope parsing", () => {
       "Checked the file list.",
       "Nothing matched.",
     ]);
-    expect(extractReasoningSummary(withReasoning)).toBe("Checked the file list.\n\nNothing matched.");
+    expect(extractReasoningSummary(withReasoning)).toBe(
+      "Checked the file list.\n\nNothing matched.",
+    );
     expect(extractReasoningSummary(withReasoning)).not.toContain("ciphertext");
     expect(extractReasoningSummary(withReasoning)).not.toContain("only-secret");
   });
@@ -457,7 +578,9 @@ describe("Prism envelope parsing", () => {
     const envelope = {
       status: "completed",
       response: {
-        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+        output: [
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] },
+        ],
       },
       codex_live_progress: {
         reasoningSummaries: [{ text: "live summary" }, { text: "" }, { encrypted_content: "nope" }],
@@ -484,10 +607,18 @@ describe("Prism envelope parsing", () => {
   });
 
   test("innerErrorReason finds sandbox_reconnecting in payload/error shapes", () => {
-    expect(innerErrorReason({ response: { status: "error", payload: { reason: "sandbox_reconnecting" } } })).toBe("sandbox_reconnecting");
-    expect(innerErrorReason({ response: { error: { code: "rate_limited" } } })).toBe("rate_limited");
+    expect(
+      innerErrorReason({
+        response: { status: "error", payload: { reason: "sandbox_reconnecting" } },
+      }),
+    ).toBe("sandbox_reconnecting");
+    expect(innerErrorReason({ response: { error: { code: "rate_limited" } } })).toBe(
+      "rate_limited",
+    );
     expect(innerErrorReason({ response: { status: "error" } })).toBe("error");
-    expect(innerErrorReason({ response: { output: [{ type: "error", reason: "boom" }] } })).toBe("boom");
+    expect(innerErrorReason({ response: { output: [{ type: "error", reason: "boom" }] } })).toBe(
+      "boom",
+    );
     expect(innerErrorReason(envelope)).toBeUndefined();
   });
 });
@@ -504,9 +635,15 @@ describe("interpretWorkerResult", () => {
       envelope: { status: "completed", response: { output: [] } },
     });
     expect(wrapped.kind).toBe("envelope");
-    const raw = interpretWorkerResult({ status: "completed", request_id: "r", response: { output: [] } });
+    const raw = interpretWorkerResult({
+      status: "completed",
+      request_id: "r",
+      response: { output: [] },
+    });
     expect(raw.kind).toBe("envelope");
-    const outputOnly = interpretWorkerResult({ output: [{ type: "message", content: [{ type: "output_text", text: "x" }] }] });
+    const outputOnly = interpretWorkerResult({
+      output: [{ type: "message", content: [{ type: "output_text", text: "x" }] }],
+    });
     expect(outputOnly.kind).toBe("envelope");
     if (outputOnly.kind === "envelope") expect(extractAssistantText(outputOnly.envelope)).toBe("x");
     expect(interpretWorkerResult(completion).kind).toBe("completion");
@@ -523,20 +660,41 @@ describe("interpretWorkerResult", () => {
         const prismErr = err as PrismError;
         expect(prismErr.code).toBe(code);
         expect(prismErr.status).toBe(status);
-        const body = JSON.parse(prismErr.body ?? "{}") as { error: { code: string; message: string } };
+        const body = JSON.parse(prismErr.body ?? "{}") as {
+          error: { code: string; message: string };
+        };
         expect(body.error.code).toBe(code);
       }
     };
-    expectError({ ok: false, error: { message: "reconnecting", code: "sandbox_reconnecting" } }, "sandbox_reconnecting", 503);
-    expectError({ ok: false, error: { message: "Prism start HTTP 401", status: 401 } }, "prism_session_expired", 401);
+    expectError(
+      { ok: false, error: { message: "reconnecting", code: "sandbox_reconnecting" } },
+      "sandbox_reconnecting",
+      503,
+    );
+    expectError(
+      { ok: false, error: { message: "Prism start HTTP 401", status: 401 } },
+      "prism_session_expired",
+      401,
+    );
     // Inner 403 classified as a usage cap by the worker → distinct 429, not a
     // misleading "sign in again" 401.
     expectError(
-      { ok: false, error: { message: "We've had to limit AI use, temporarily", code: "prism_usage_limited", status: 403 } },
+      {
+        ok: false,
+        error: {
+          message: "We've had to limit AI use, temporarily",
+          code: "prism_usage_limited",
+          status: 403,
+        },
+      },
       "prism_usage_limited",
       429,
     );
-    expectError({ ok: false, error: { message: "Worker job deadline exceeded", code: "deadline_exceeded" } }, "prism_job_timeout", 504);
+    expectError(
+      { ok: false, error: { message: "Worker job deadline exceeded", code: "deadline_exceeded" } },
+      "prism_job_timeout",
+      504,
+    );
     expectError({ ok: false, error: "boom" }, "prism_worker_error", 502);
     expectError({ error: { message: "implicit failure" } }, "prism_worker_error", 502);
     expectError("nope", "prism_bad_envelope", 502);
@@ -547,7 +705,10 @@ describe("interpretWorkerResult", () => {
     try {
       interpretWorkerResult({
         status: "completed",
-        response: { status: "error", payload: { reason: "sandbox_reconnecting", message: "Reconnecting to sandbox..." } },
+        response: {
+          status: "error",
+          payload: { reason: "sandbox_reconnecting", message: "Reconnecting to sandbox..." },
+        },
       });
       throw new Error("expected PrismError");
     } catch (err) {

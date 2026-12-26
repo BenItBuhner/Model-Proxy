@@ -1,10 +1,6 @@
 "use client";
 
-import type {
-  ThreadMessage,
-  ThreadMessageAnthropic,
-  ThreadMessageOpenAI,
-} from "./test-session";
+import type { ThreadMessage, ThreadMessageAnthropic, ThreadMessageOpenAI } from "./test-session";
 
 /**
  * Build an assistant `ThreadMessage` from the proxy's non-streaming response
@@ -30,8 +26,7 @@ function extractOpenAIAssistant(
   if (typeof message !== "object" || message === null) return undefined;
   const msg = message as Record<string, unknown>;
   const raw = msg["content"];
-  const content: string | null =
-    typeof raw === "string" ? raw : raw === null ? null : "";
+  const content: string | null = typeof raw === "string" ? raw : raw === null ? null : "";
 
   const out: ThreadMessageOpenAI = {
     role: "assistant",
@@ -70,15 +65,14 @@ function extractAnthropicAssistant(
   }
   return {
     role: "assistant",
-    content: content.filter((b) => b !== null && typeof b === "object") as ThreadMessageAnthropic["content"],
+    content: content.filter(
+      (b) => b !== null && typeof b === "object",
+    ) as ThreadMessageAnthropic["content"],
   };
 }
 
 /** True if the assistant message contains any pending tool call awaiting a result. */
-export function hasPendingToolCalls(
-  protocol: "openai" | "anthropic",
-  msg: ThreadMessage,
-): boolean {
+export function hasPendingToolCalls(protocol: "openai" | "anthropic", msg: ThreadMessage): boolean {
   if (protocol === "openai") {
     const m = msg as ThreadMessageOpenAI;
     return Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
@@ -110,9 +104,7 @@ export function mergeOpenAIDeltas(
     for (const raw of tcs) {
       const tc = raw as Record<string, unknown>;
       const index =
-        typeof tc["index"] === "number"
-          ? (tc["index"] as number)
-          : next.tool_calls.length;
+        typeof tc["index"] === "number" ? (tc["index"] as number) : next.tool_calls.length;
       if (next.tool_calls[index] === undefined) {
         next.tool_calls[index] = {
           id: String(tc["id"] ?? ""),
@@ -129,8 +121,7 @@ export function mergeOpenAIDeltas(
       const fn = tc["function"] as Record<string, unknown> | undefined;
       if (fn !== undefined) {
         if (typeof fn["name"] === "string") target.function.name += fn["name"];
-        if (typeof fn["arguments"] === "string")
-          target.function.arguments += fn["arguments"];
+        if (typeof fn["arguments"] === "string") target.function.arguments += fn["arguments"];
       }
     }
   }

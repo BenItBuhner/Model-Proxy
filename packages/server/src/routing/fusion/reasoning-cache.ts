@@ -1,10 +1,23 @@
 import { stableStringify } from "../../shared/utils.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { createLogger } from "../../observability/logger.ts";
 import { getStorageDir } from "../../storage/storage-paths.ts";
-import type { FusionCacheEntry, FusionRequestContext, SubTask, SubagentResult, ComplexityScore } from "./types.ts";
+import type {
+  FusionCacheEntry,
+  FusionRequestContext,
+  SubTask,
+  SubagentResult,
+  ComplexityScore,
+} from "./types.ts";
 
 const log = createLogger("routing.fusion.cache");
 const CACHE_SCHEMA_VERSION = 2;
@@ -154,7 +167,8 @@ export class ReasoningCache {
         createdAt: new Date().toISOString(),
         fusedContent,
         conversationId: opts?.conversationId,
-        normalizedMessages: opts?.messages !== undefined ? normalizeMessages(opts.messages) : undefined,
+        normalizedMessages:
+          opts?.messages !== undefined ? normalizeMessages(opts.messages) : undefined,
       };
 
       writeFileSync(cachePath, JSON.stringify(entry, null, 2), "utf8");
@@ -162,8 +176,19 @@ export class ReasoningCache {
         this.linkRequestKey(requestKey, key);
       }
       if (opts?.conversationId !== undefined) {
-        const convPath = join(this.cacheDir, `conversation-${sanitizePointerId(opts.conversationId)}.json`);
-        writeFileSync(convPath, JSON.stringify({ conversationId: opts.conversationId, key, updatedAt: entry.createdAt }, null, 2), "utf8");
+        const convPath = join(
+          this.cacheDir,
+          `conversation-${sanitizePointerId(opts.conversationId)}.json`,
+        );
+        writeFileSync(
+          convPath,
+          JSON.stringify(
+            { conversationId: opts.conversationId, key, updatedAt: entry.createdAt },
+            null,
+            2,
+          ),
+          "utf8",
+        );
       }
       log.debug("fusion cache stored", {
         key,
@@ -181,7 +206,11 @@ export class ReasoningCache {
   linkRequestKey(requestKey: string, key: string): void {
     try {
       const pointerPath = join(this.cacheDir, `request-${requestKey}.json`);
-      writeFileSync(pointerPath, JSON.stringify({ requestKey, key, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+      writeFileSync(
+        pointerPath,
+        JSON.stringify({ requestKey, key, updatedAt: new Date().toISOString() }, null, 2),
+        "utf8",
+      );
     } catch (err) {
       log.warn("failed to link fusion request key", { requestKey, key, error: String(err) });
     }
@@ -201,7 +230,10 @@ export class ReasoningCache {
     const conversationId = ctx.conversationId;
     if (conversationId === undefined || conversationId.length === 0) return null;
     try {
-      const convPath = join(this.cacheDir, `conversation-${sanitizePointerId(conversationId)}.json`);
+      const convPath = join(
+        this.cacheDir,
+        `conversation-${sanitizePointerId(conversationId)}.json`,
+      );
       if (!existsSync(convPath)) return null;
       const pointer = JSON.parse(readFileSync(convPath, "utf8")) as { key?: string };
       if (typeof pointer.key !== "string" || pointer.key.length === 0) return null;
@@ -213,7 +245,9 @@ export class ReasoningCache {
 
       // Prefix check: every stored normalized message must match positionally
       for (let i = 0; i < entry.normalizedMessages.length; i++) {
-        if (stableStringify(entry.normalizedMessages[i]) !== stableStringify(currentNormalized[i])) {
+        if (
+          stableStringify(entry.normalizedMessages[i]) !== stableStringify(currentNormalized[i])
+        ) {
           return null;
         }
       }
@@ -263,8 +297,15 @@ export class ReasoningCache {
   list(): Array<{ key: string; createdAt: string; subTasks: number; subagentResults: number }> {
     try {
       if (!existsSync(this.cacheDir)) return [];
-      const files = readdirSync(this.cacheDir).filter((f) => f.endsWith(".json") && !f.startsWith("request-"));
-      const entries: Array<{ key: string; createdAt: string; subTasks: number; subagentResults: number }> = [];
+      const files = readdirSync(this.cacheDir).filter(
+        (f) => f.endsWith(".json") && !f.startsWith("request-"),
+      );
+      const entries: Array<{
+        key: string;
+        createdAt: string;
+        subTasks: number;
+        subagentResults: number;
+      }> = [];
 
       for (const file of files) {
         try {
@@ -310,14 +351,15 @@ export class ReasoningCache {
   get size(): number {
     try {
       if (!existsSync(this.cacheDir)) return 0;
-      return readdirSync(this.cacheDir).filter((f) => f.endsWith(".json") && !f.startsWith("request-")).length;
+      return readdirSync(this.cacheDir).filter(
+        (f) => f.endsWith(".json") && !f.startsWith("request-"),
+      ).length;
     } catch {
       return 0;
     }
   }
 
   // ── Helpers ────────────────────────────────────────────────────────
-
 }
 
 export interface ConversationReuse {
@@ -336,24 +378,58 @@ function sanitizePointerId(id: string): string {
 }
 
 const TRIVIAL_TOOL_NAME = /todo|plan|task[-_]?list|update[-_]?plan/i;
-const CONTEXT_TOOL_NAME = /read|grep|search|find|list|glob|cat|sed|show|diff|status|log|ls|file|shell|bash|exec|run|test/i;
+const CONTEXT_TOOL_NAME =
+  /read|grep|search|find|list|glob|cat|sed|show|diff|status|log|ls|file|shell|bash|exec|run|test/i;
 const CODE_FENCE = /```/;
 const FILE_PATH = /(^|[\s"'`(=])(\/|\.\.?\/|~\/|[A-Za-z]:\\|[\w.-]+\/)[\w.\\/-]*\w\.\w{1,8}\b/m;
 const DIFF_OR_PATCH_SIGNAL = /(^|\n)\s*(diff --git|@@ |[+-]{3} |\+\+\+ |--- )/;
-const CODE_LIKE_SIGNAL = /\b(export|import|const|let|function|class|interface|type|return|async|await|SELECT|INSERT|UPDATE|CREATE TABLE)\b|[{};]\s*$/m;
+const CODE_LIKE_SIGNAL =
+  /\b(export|import|const|let|function|class|interface|type|return|async|await|SELECT|INSERT|UPDATE|CREATE TABLE)\b|[{};]\s*$/m;
 // Matches error signals including compound words like "TypeError" / "SyntaxError".
-const ERROR_SIGNAL = /\b\w*(error|exception)s?\b|traceback|stack trace|\bfail(ed|ure|ing)?\b|\bpanic\b|segfault/i;
+const ERROR_SIGNAL =
+  /\b\w*(error|exception)s?\b|traceback|stack trace|\bfail(ed|ure|ing)?\b|\bpanic\b|segfault/i;
 
 const ACK_WORDS = new Set([
-  "ok", "okay", "yes", "yep", "yeah", "no", "nope", "sure", "thanks", "thank", "you",
-  "got", "it", "sounds", "good", "continue", "proceed", "keep", "going", "go", "on",
-  "ahead", "do", "next", "done", "nice", "great", "cool", "lgtm", "perfect", "please",
+  "ok",
+  "okay",
+  "yes",
+  "yep",
+  "yeah",
+  "no",
+  "nope",
+  "sure",
+  "thanks",
+  "thank",
+  "you",
+  "got",
+  "it",
+  "sounds",
+  "good",
+  "continue",
+  "proceed",
+  "keep",
+  "going",
+  "go",
+  "on",
+  "ahead",
+  "do",
+  "next",
+  "done",
+  "nice",
+  "great",
+  "cool",
+  "lgtm",
+  "perfect",
+  "please",
 ]);
 
 /** True when a short user message is just an acknowledgment / continue nudge. */
 function isAcknowledgment(text: string): boolean {
   if (text.length > 80) return false;
-  const words = text.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 0);
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w.length > 0);
   if (words.length === 0) return true;
   return words.every((word) => ACK_WORDS.has(word));
 }
@@ -446,8 +522,11 @@ export function classifyConversationDelta(
     if (role === "user") {
       // In OpenAI-style agent loops tool results sometimes arrive as user
       // messages with tool_result parts — handle those as tool results.
-      const looksLikeToolResult = Array.isArray(obj["content"]) &&
-        (obj["content"] as Array<Record<string, unknown>>).some((p) => p?.["type"] === "tool_result");
+      const looksLikeToolResult =
+        Array.isArray(obj["content"]) &&
+        (obj["content"] as Array<Record<string, unknown>>).some(
+          (p) => p?.["type"] === "tool_result",
+        );
       if (!looksLikeToolResult) {
         const trimmed = text.trim();
         if (trimmed.length > 0 && !isAcknowledgment(trimmed)) {
@@ -462,12 +541,17 @@ export function classifyConversationDelta(
     }
 
     if (role === "tool") {
-      const toolCallId = typeof obj["tool_call_id"] === "string" ? (obj["tool_call_id"] as string) : undefined;
-      const name = (typeof obj["name"] === "string" ? (obj["name"] as string) : undefined) ??
+      const toolCallId =
+        typeof obj["tool_call_id"] === "string" ? (obj["tool_call_id"] as string) : undefined;
+      const name =
+        (typeof obj["name"] === "string" ? (obj["name"] as string) : undefined) ??
         (toolCallId !== undefined ? toolNames.get(toolCallId) : undefined);
       if (name !== undefined && TRIVIAL_TOOL_NAME.test(name)) continue;
       if (isSignificantToolResult(text, name)) {
-        return { significant: true, reason: `substantial tool result${name !== undefined ? ` (${name})` : ""}` };
+        return {
+          significant: true,
+          reason: `substantial tool result${name !== undefined ? ` (${name})` : ""}`,
+        };
       }
       continue;
     }
@@ -476,7 +560,10 @@ export function classifyConversationDelta(
     // information — the reasoning that produced them is already cached.
   }
 
-  return { significant: false, reason: "only trivial updates (todo/plan, acks, small tool results)" };
+  return {
+    significant: false,
+    reason: "only trivial updates (todo/plan, acks, small tool results)",
+  };
 }
 
 function isSignificantToolResult(text: string, toolName?: string): boolean {
@@ -537,4 +624,3 @@ function normalizeContent(content: unknown): unknown {
 function stableHash(value: unknown): string {
   return createHash("sha256").update(stableStringify(value)).digest("hex");
 }
-

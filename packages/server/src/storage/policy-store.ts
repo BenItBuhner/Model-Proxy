@@ -22,16 +22,21 @@ interface EntitlementRow {
 
 export function listUserEntitlements(userId: string): UserEntitlement[] {
   const rows = getOperationalDb()
-    .query("SELECT * FROM user_entitlements WHERE user_id = $user_id ORDER BY resource_type, resource_id")
+    .query(
+      "SELECT * FROM user_entitlements WHERE user_id = $user_id ORDER BY resource_type, resource_id",
+    )
     .all({ $user_id: userId }) as EntitlementRow[];
   return rows.map(entitlementFromRow);
 }
 
-export function setUserEntitlements(userId: string, entitlements: Array<{
-  resourceType: EntitlementResourceType;
-  resourceId: string;
-  allowed?: boolean;
-}>): UserEntitlement[] {
+export function setUserEntitlements(
+  userId: string,
+  entitlements: Array<{
+    resourceType: EntitlementResourceType;
+    resourceId: string;
+    allowed?: boolean;
+  }>,
+): UserEntitlement[] {
   const db = getOperationalDb();
   const now = new Date().toISOString();
   const tx = db.transaction((items: typeof entitlements) => {
@@ -71,7 +76,9 @@ export function hasAllowedEntitlement(
          AND resource_type = $resource_type
          AND resource_id = $resource_id`,
     )
-    .get({ $user_id: userId, $resource_type: resourceType, $resource_id: resourceId }) as { allowed: number } | null;
+    .get({ $user_id: userId, $resource_type: resourceType, $resource_id: resourceId }) as {
+    allowed: number;
+  } | null;
   if (row?.allowed === 1) return true;
   if (row?.allowed === 0) return false;
   const configured = db

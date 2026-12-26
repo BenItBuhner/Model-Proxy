@@ -10,6 +10,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 const tmpRoot = join(tmpdir(), `mp-v2-audio-${process.pid}-${Date.now()}`);
 const originalFetch = globalThis.fetch;
@@ -20,7 +21,6 @@ beforeAll(() => {
   mkdirSync(join(tmpRoot, "audio-models"), { recursive: true });
   setPrimaryConfigDirForTests(tmpRoot);
   setStorageRootForTests(join(tmpRoot, ".storage"));
-
 
   writeProvider("fake-audio", "https://fake-audio.local/openai/v1", "bearer");
   writeProvider("fake-nim", "https://nim.local", "none");
@@ -73,6 +73,7 @@ afterEach(() => {
   resetKeyState("fake-audio");
   resetKeyState("fake-nim");
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 
@@ -140,10 +141,11 @@ describe("audio transcription routes", () => {
   });
 
   test("text response preserves text/plain", async () => {
-    mockFetch(async () =>
-      new Response("plain transcript", {
-        headers: { "content-type": "text/plain" },
-      }),
+    mockFetch(
+      async () =>
+        new Response("plain transcript", {
+          headers: { "content-type": "text/plain" },
+        }),
     );
     const res = await app.request("/v1/audio/transcriptions", {
       method: "POST",
@@ -176,7 +178,7 @@ describe("audio transcription routes", () => {
     mockFetch(async (_url, init) => {
       const body = init?.body as FormData;
       expect(body.get("stream")).toBe("true");
-      return new Response("data: {\"type\":\"delta\",\"delta\":\"hi\"}\n\n", {
+      return new Response('data: {"type":"delta","delta":"hi"}\n\n', {
         headers: { "content-type": "text/event-stream" },
       });
     });
@@ -229,11 +231,7 @@ function mockFetch(
   globalThis.fetch = fn as typeof fetch;
 }
 
-function writeProvider(
-  name: string,
-  baseUrl: string,
-  authType: "bearer" | "none",
-): void {
+function writeProvider(name: string, baseUrl: string, authType: "bearer" | "none"): void {
   writeFileSync(
     join(tmpRoot, "providers", `${name}.json`),
     JSON.stringify({
@@ -241,9 +239,7 @@ function writeProvider(
       display_name: name,
       enabled: true,
       api_keys: {
-        env_var_patterns: [
-          `${name.toUpperCase().replaceAll("-", "_")}_API_KEY`,
-        ],
+        env_var_patterns: [`${name.toUpperCase().replaceAll("-", "_")}_API_KEY`],
       },
       endpoints: {
         base_url: baseUrl,
@@ -275,4 +271,3 @@ function writeAudioModel(name: string, routes: Array<Record<string, unknown>>): 
     }),
   );
 }
-

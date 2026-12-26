@@ -21,9 +21,7 @@ const lifecycleOnly = [
 describe("responses empty-stream guard", () => {
   it("does not count lifecycle-only events as meaningful content", () => {
     for (const chunk of lifecycleOnly) {
-      expect(
-        isMeaningfulStreamChunk(chunk, "responses", 1),
-      ).toBe(false);
+      expect(isMeaningfulStreamChunk(chunk, "responses", 1)).toBe(false);
     }
   });
 

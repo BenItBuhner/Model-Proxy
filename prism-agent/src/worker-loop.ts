@@ -51,7 +51,11 @@ export class WorkerLoop {
 
   async run(): Promise<void> {
     await this.executor.start();
-    log.info("worker starting", { workerId: this.workerId, transport: this.executor.label, version: AGENT_VERSION });
+    log.info("worker starting", {
+      workerId: this.workerId,
+      transport: this.executor.label,
+      version: AGENT_VERSION,
+    });
 
     // Kick an immediate readiness pass so we bootstrap fast, then background it.
     await this.refreshReadiness();
@@ -92,7 +96,8 @@ export class WorkerLoop {
     }
     this.loggedAwaitingBootstrap = false;
 
-    const idleMs = this.lastSandboxAt > 0 ? Date.now() - this.lastSandboxAt : this.cfg.sandboxRefreshMs + 1;
+    const idleMs =
+      this.lastSandboxAt > 0 ? Date.now() - this.lastSandboxAt : this.cfg.sandboxRefreshMs + 1;
     const stale = idleMs > this.cfg.sandboxRefreshMs || this.sandboxNeedsRefresh;
     const force = stale || !this.sandboxReady;
     if (force && this.sandboxReady && this.activeJobIds.size > 0) {
@@ -154,9 +159,9 @@ export class WorkerLoop {
       await sleep(Math.min(this.cfg.sessionCheckMs, this.cfg.sandboxRefreshMs));
       if (this.stopping) break;
       if (this.activeJobIds.size === 0 && this.executor.recycleIfDue !== undefined) {
-        await this.executor.recycleIfDue().catch((err) =>
-          log.warn("executor recycle threw", { message: (err as Error).message }),
-        );
+        await this.executor
+          .recycleIfDue()
+          .catch((err) => log.warn("executor recycle threw", { message: (err as Error).message }));
       }
       await this.refreshReadiness().catch((err) =>
         log.warn("readiness refresh threw", { message: (err as Error).message }),

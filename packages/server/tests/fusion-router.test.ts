@@ -8,7 +8,7 @@ const testFusionConfig: FusionConfig = {
   enabled: true,
   context_window: 10_000_000,
   complexity_scoring: {
-    effort_1_threshold: 0.20,
+    effort_1_threshold: 0.2,
     effort_2_threshold: 0.55,
   },
   task_divider: {
@@ -35,7 +35,12 @@ const testFusionConfig: FusionConfig = {
     wire_protocol: "openai",
   },
   cache: { enabled: true, scope: "permanent" },
-  summarizer: { enabled: false, model_routing: "turbo", segment_chars: 1400, max_summary_tokens: 256 },
+  summarizer: {
+    enabled: false,
+    model_routing: "turbo",
+    segment_chars: 1400,
+    max_summary_tokens: 256,
+  },
   scheduler: { allow_nested_fusion: false, max_depth: 0, max_leaf_calls: 8, max_wall_ms: 120_000 },
 };
 
@@ -57,14 +62,10 @@ describe("FusionRouter", () => {
       logicalModel: "fusion-beta",
       fusionConfig: testFusionConfig,
       requestData: {
-        messages: [
-          { role: "user", content: "What is 2+2?" },
-        ],
+        messages: [{ role: "user", content: "What is 2+2?" }],
       },
       clientProtocol: "openai",
-      messages: [
-        { role: "user", content: "What is 2+2?" },
-      ],
+      messages: [{ role: "user", content: "What is 2+2?" }],
     };
 
     // Effort 1 delegates to the fallback router. It may succeed if provider
@@ -84,15 +85,11 @@ describe("FusionRouter", () => {
       logicalModel: "fusion-beta",
       fusionConfig: testFusionConfig,
       requestData: {
-        messages: [
-          { role: "user", content: "What is 2+2?" },
-        ],
+        messages: [{ role: "user", content: "What is 2+2?" }],
         stream: true,
       },
       clientProtocol: "openai",
-      messages: [
-        { role: "user", content: "What is 2+2?" },
-      ],
+      messages: [{ role: "user", content: "What is 2+2?" }],
     };
 
     // Streaming should produce initial reasoning event before trying to stream
@@ -138,7 +135,7 @@ describe("FusionRouter", () => {
     expect(chunk).toContain("data:");
     expect(chunk).toContain("reasoning_content");
     expect(chunk).toContain("Subagent completed useful work.");
-    expect(chunk).not.toContain("\"content\"");
+    expect(chunk).not.toContain('"content"');
   });
 
   it("skips subagents for moderate F2 work without strong parallel-reasoning signals", () => {
@@ -161,9 +158,14 @@ describe("FusionRouter", () => {
       tokenCount: 2000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => { useSubagents: boolean; reason: string };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => { useSubagents: boolean; reason: string };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(false);
     expect(decision.reason).toContain("within synthesis model context");
@@ -194,22 +196,32 @@ describe("FusionRouter", () => {
       tokenCount: 3000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(true);
     expect(decision.reason).toContain("tool surface");
     expect(decision.signals["toolUseAllowed"]).toBe(true);
 
     ctx.resolvedFusionEffort = "F3";
-    const highDecision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => { useSubagents: boolean; reason: string };
-    }).evaluateSubagentNeed(ctx, score);
+    const highDecision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => { useSubagents: boolean; reason: string };
+      }
+    ).evaluateSubagentNeed(ctx, score);
     expect(highDecision.useSubagents).toBe(true);
     expect(highDecision.reason).toContain("F3");
   });
@@ -238,13 +250,18 @@ describe("FusionRouter", () => {
       tokenCount: 4000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(true);
     expect(decision.reason).toContain("large implementation plan");
@@ -261,7 +278,10 @@ describe("FusionRouter", () => {
       fusionConfig: {
         ...testFusionConfig,
         context_window: 1_000_000,
-        fusion: { ...testFusionConfig.fusion, model_routing: "__missing-large-window-test-model__" },
+        fusion: {
+          ...testFusionConfig.fusion,
+          model_routing: "__missing-large-window-test-model__",
+        },
       },
       requestData: {
         messages: [{ role: "user", content: message }],
@@ -279,12 +299,17 @@ describe("FusionRouter", () => {
       tokenCount: 30_000,
     };
 
-    const largeWindowDecision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(baseCtx, score);
+    const largeWindowDecision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(baseCtx, score);
 
     expect(largeWindowDecision.useSubagents).toBe(false);
     expect(largeWindowDecision.signals["declaredFusionContextWindow"]).toBe(128_000);
@@ -298,13 +323,18 @@ describe("FusionRouter", () => {
         context_window: 16_000,
       },
     };
-    const smallWindowDecision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(smallWindowCtx, score);
+    const smallWindowDecision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(smallWindowCtx, score);
 
     expect(smallWindowDecision.useSubagents).toBe(true);
     expect(smallWindowDecision.reason).toContain("large context");
@@ -338,13 +368,18 @@ describe("FusionRouter", () => {
       tokenCount: 3000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(false);
     expect(decision.reason).toContain("within synthesis model context");
@@ -362,7 +397,13 @@ describe("FusionRouter", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_confirm", type: "function", function: { name: "apply_patch", arguments: "{}" } }],
+        tool_calls: [
+          {
+            id: "call_confirm",
+            type: "function",
+            function: { name: "apply_patch", arguments: "{}" },
+          },
+        ],
       },
       { role: "tool", tool_call_id: "call_confirm", content: "Done." },
     ];
@@ -383,13 +424,18 @@ describe("FusionRouter", () => {
       tokenCount: 5000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(false);
     expect(decision.reason).toContain("within synthesis model context");
@@ -405,12 +451,15 @@ describe("FusionRouter", () => {
       {
         role: "assistant",
         content: null,
-        tool_calls: [{ id: "call_read", type: "function", function: { name: "read_file", arguments: "{}" } }],
+        tool_calls: [
+          { id: "call_read", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
       },
       {
         role: "tool",
         tool_call_id: "call_read",
-        content: "export function authenticate(req) { return req.headers.authorization !== undefined; }",
+        content:
+          "export function authenticate(req) { return req.headers.authorization !== undefined; }",
       },
     ];
     const ctx: FusionRequestContext = {
@@ -430,13 +479,18 @@ describe("FusionRouter", () => {
       tokenCount: 5000,
     };
 
-    const decision = (router as unknown as {
-      evaluateSubagentNeed: (ctx: FusionRequestContext, score: ComplexityScore) => {
-        useSubagents: boolean;
-        reason: string;
-        signals: Record<string, unknown>;
-      };
-    }).evaluateSubagentNeed(ctx, score);
+    const decision = (
+      router as unknown as {
+        evaluateSubagentNeed: (
+          ctx: FusionRequestContext,
+          score: ComplexityScore,
+        ) => {
+          useSubagents: boolean;
+          reason: string;
+          signals: Record<string, unknown>;
+        };
+      }
+    ).evaluateSubagentNeed(ctx, score);
 
     expect(decision.useSubagents).toBe(true);
     expect(decision.reason).toContain("tool results");

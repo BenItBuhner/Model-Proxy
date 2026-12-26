@@ -18,6 +18,12 @@ import {
   responsesRequestToChat,
 } from "../format/responses.ts";
 import {
+  compactionResponseToSse,
+  expandProxyCompactionsForNative,
+  hasCompactionTrigger,
+  toCompactionResponse,
+} from "../format/compaction.ts";
+import {
   forceRefreshAccountContext,
   isAccountCredential,
   resolveAccountContext,
@@ -26,42 +32,59 @@ import { createLogger } from "../observability/logger.ts";
 import type {
   AnthropicCallArgs,
   BaseProvider,
+  DecisionsCallArgs,
+  DecisionsRawResponse,
   OpenAICallArgs,
   ProviderCallContext,
   ResponsesCallArgs,
 } from "../providers/base.ts";
+import { DECISIONS_RAW_RESPONSE } from "../providers/base.ts";
 import {
+  DecisionsProtocolMismatchError,
   ProviderAPIError,
   ProviderTimeoutError,
   RouteExecutionError,
 } from "../providers/errors.ts";
 import { providerRegistry } from "../providers/registry.ts";
+import {
+  bindSession,
+  observeResponseHeaders,
+  observeUpstreamError,
+  poolFamilyOf,
+  recordAccountSuccess,
+} from "../accounts/pool.ts";
+import type { PoolFamily } from "../accounts/quota.ts";
+import { getAccount, parseAccountRef } from "../storage/account-store.ts";
 import { isObject } from "../shared/utils.ts";
 import { forwardedReasoningEffort } from "@model-proxy/contracts/schemas/reasoning.ts";
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/routing.ts";
 
 const log = createLogger("routing.executor");
 
+/** Protocols the executor can dispatch, including the Decisions API passthrough. */
+export type ExecProtocol = "openai" | "anthropic" | "responses" | "decisions";
+
 export interface ExecuteArgs {
   route: ResolvedRoute;
   requestData: Record<string, unknown>;
-  targetProtocol: "openai" | "anthropic" | "responses";
+  targetProtocol: ExecProtocol;
   signal?: AbortSignal;
   validateResponse?: boolean;
 }
 
-function buildContext(
-  route: ResolvedRoute,
-  signal: AbortSignal | undefined,
-): ProviderCallContext {
+function buildContext(route: ResolvedRoute, signal: AbortSignal | undefined): ProviderCallContext {
   const ctx: ProviderCallContext = {
     apiKey: route.apiKey,
     baseUrlOverride: route.baseUrl,
     timeoutSeconds: route.timeoutSeconds,
     signal,
   };
+  if (route.streamIdleTimeoutSeconds !== undefined) {
+    ctx.streamIdleTimeoutSeconds = route.streamIdleTimeoutSeconds;
+  }
   if (route.egressProxyUrl !== undefined) ctx.egressProxyUrl = route.egressProxyUrl;
   if (route.extraHeaders !== undefined) ctx.extraHeaders = route.extraHeaders;
+  if (route.clientHeaders !== undefined) ctx.clientHeaders = route.clientHeaders;
   if (route.bufferPartialToolCalls !== undefined) {
     ctx.bufferPartialToolCalls = route.bufferPartialToolCalls;
   }
@@ -71,9 +94,24 @@ function buildContext(
   return ctx;
 }
 
+// Upstream hard caps on output tokens. Requests above these are rejected with
+// HTTP 400 (e.g. Groq: "max_completion_tokens must be <= 65536"), so clamp
+// instead of failing every key and falling through to slower routes.
+const PROVIDER_MAX_OUTPUT_TOKENS: Record<string, number> = { groq: 65536 };
+
+export function clampOutputTokens(
+  value: unknown,
+  provider: string | undefined,
+): number | undefined {
+  if (typeof value !== "number") return undefined;
+  const cap = provider !== undefined ? PROVIDER_MAX_OUTPUT_TOKENS[provider] : undefined;
+  return cap !== undefined && value > cap ? cap : value;
+}
+
 function openaiArgsFromRequest(
   request: Record<string, unknown>,
   model: string,
+  provider?: string,
 ): OpenAICallArgs {
   return {
     model,
@@ -83,8 +121,8 @@ function openaiArgsFromRequest(
     n: request["n"] as number | undefined,
     stream: Boolean(request["stream"]),
     stop: request["stop"] as string | string[] | undefined,
-    max_tokens: request["max_tokens"] as number | undefined,
-    max_completion_tokens: request["max_completion_tokens"] as number | undefined,
+    max_tokens: clampOutputTokens(request["max_tokens"], provider),
+    max_completion_tokens: clampOutputTokens(request["max_completion_tokens"], provider),
     presence_penalty: request["presence_penalty"] as number | undefined,
     frequency_penalty: request["frequency_penalty"] as number | undefined,
     logit_bias: request["logit_bias"] as Record<string, number> | undefined,
@@ -98,17 +136,25 @@ function openaiArgsFromRequest(
     response_format: request["response_format"],
     reasoning: request["reasoning"],
     reasoning_effort: request["reasoning_effort"] as string | undefined,
-    chat_template_kwargs: request["chat_template_kwargs"] as
-      | Record<string, unknown>
-      | undefined,
+    // Top-level thinking budget (e.g. NIM / vLLM-style `thinking_budget`).
+    ...(request["thinking_budget"] !== undefined
+      ? { thinking_budget: request["thinking_budget"] }
+      : {}),
+    chat_template_kwargs: request["chat_template_kwargs"] as Record<string, unknown> | undefined,
     // Prism (OpenAI Prism / Codex) conversation continuity. Clients that
     // round-trip the `prism` block (or the flat ids) from a previous
     // completion resume the SAME upstream conversation instead of replaying
     // the whole transcript into a fresh one. Ignored by every other provider.
     ...(request["prism"] !== undefined ? { prism: request["prism"] } : {}),
-    ...(request["conversation_id"] !== undefined ? { conversation_id: request["conversation_id"] } : {}),
-    ...(request["previous_response_id"] !== undefined ? { previous_response_id: request["previous_response_id"] } : {}),
-    ...(request["codex_listen_snapshot"] !== undefined ? { codex_listen_snapshot: request["codex_listen_snapshot"] } : {}),
+    ...(request["conversation_id"] !== undefined
+      ? { conversation_id: request["conversation_id"] }
+      : {}),
+    ...(request["previous_response_id"] !== undefined
+      ? { previous_response_id: request["previous_response_id"] }
+      : {}),
+    ...(request["codex_listen_snapshot"] !== undefined
+      ? { codex_listen_snapshot: request["codex_listen_snapshot"] }
+      : {}),
   };
 }
 
@@ -120,8 +166,7 @@ function anthropicArgsFromRequest(
   return {
     model,
     messages: (request["messages"] as unknown[]) ?? [],
-    max_tokens:
-      typeof maxTokens === "number" && Number.isFinite(maxTokens) ? maxTokens : 4096,
+    max_tokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? maxTokens : 4096,
     system: request["system"],
     temperature: request["temperature"] as number | undefined,
     top_p: request["top_p"] as number | undefined,
@@ -134,12 +179,25 @@ function anthropicArgsFromRequest(
   };
 }
 
-function convertRequest(
+function anthropicArgsFor(
+  provider: BaseProvider,
   request: Record<string, unknown>,
-  from: "openai" | "anthropic" | "responses",
-  to: "openai" | "anthropic" | "responses",
+  model: string,
+): AnthropicCallArgs {
+  if (provider.passthroughAnthropic === true) {
+    return { ...anthropicArgsFromRequest(request, model), ...request, model } as AnthropicCallArgs;
+  }
+  return anthropicArgsFromRequest(request, model);
+}
+
+export function convertRequest(
+  request: Record<string, unknown>,
+  from: ExecProtocol,
+  to: ExecProtocol,
 ): Record<string, unknown> {
-  if (from === to) return request;
+  if (from === to) {
+    return from === "responses" ? expandProxyCompactionsForNative(request) : request;
+  }
   if (from === "anthropic" && to === "openai") return anthropicToOpenaiRequest(request);
   if (from === "openai" && to === "anthropic") return openaiToAnthropicRequest(request);
   if (from === "responses" && to === "openai") return responsesRequestToChat(request);
@@ -152,7 +210,6 @@ function convertRequest(
   }
   return request;
 }
-
 
 function openaiToResponsesRequest(request: Record<string, unknown>): Record<string, unknown> {
   const messages = Array.isArray(request["messages"]) ? request["messages"] : [];
@@ -215,13 +272,17 @@ function openaiToResponsesRequest(request: Record<string, unknown>): Record<stri
   if (request["top_p"] !== undefined) responses["top_p"] = request["top_p"];
   if (request["stream"] !== undefined) responses["stream"] = request["stream"];
   if (request["stop"] !== undefined) responses["stop"] = request["stop"];
-  if (request["presence_penalty"] !== undefined) responses["presence_penalty"] = request["presence_penalty"];
-  if (request["frequency_penalty"] !== undefined) responses["frequency_penalty"] = request["frequency_penalty"];
+  if (request["presence_penalty"] !== undefined)
+    responses["presence_penalty"] = request["presence_penalty"];
+  if (request["frequency_penalty"] !== undefined)
+    responses["frequency_penalty"] = request["frequency_penalty"];
   if (request["user"] !== undefined) responses["user"] = request["user"];
   if (request["seed"] !== undefined) responses["seed"] = request["seed"];
   if (request["tool_choice"] !== undefined) responses["tool_choice"] = request["tool_choice"];
-  if (request["parallel_tool_calls"] !== undefined) responses["parallel_tool_calls"] = request["parallel_tool_calls"];
-  if (request["response_format"] !== undefined) responses["text"] = { format: request["response_format"] };
+  if (request["parallel_tool_calls"] !== undefined)
+    responses["parallel_tool_calls"] = request["parallel_tool_calls"];
+  if (request["response_format"] !== undefined)
+    responses["text"] = { format: request["response_format"] };
   // The Responses API only understands `effort`/`summary` inside `reasoning`;
   // forwarding chat-style objects verbatim (e.g. OpenRouter's `max_tokens`)
   // would 400 upstream, so whitelist the known keys. Effort is an opaque
@@ -257,22 +318,44 @@ function applyRouteBodyExtensions(
     return request;
   }
   return {
-    ...(route.openaiBodyDefaults ?? {}),
+    ...routeBodyDefaultsFor(request, route.openaiBodyDefaults),
     ...request,
     ...(route.openaiBodyExtensions ?? {}),
   };
 }
 
-function convertResponse(
+const OUTPUT_CAP_FIELDS = ["max_tokens", "max_completion_tokens", "max_output_tokens"] as const;
+
+/**
+ * Route body defaults only fill fields the client left out. An output-token
+ * default is skipped entirely when the client set ANY output cap: the client's
+ * `max_completion_tokens` must not be overridden by a route `max_tokens`
+ * default (the provider prefers `max_tokens` when both are present).
+ */
+export function routeBodyDefaultsFor(
+  request: Record<string, unknown>,
+  defaults: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (defaults === undefined) return {};
+  const clientCap = OUTPUT_CAP_FIELDS.some((f) => request[f] !== undefined && request[f] !== null);
+  if (!clientCap) return defaults;
+  const out: Record<string, unknown> = { ...defaults };
+  for (const f of OUTPUT_CAP_FIELDS) delete out[f];
+  return out;
+}
+
+export function convertResponse(
   response: Record<string, unknown>,
-  from: "openai" | "anthropic" | "responses",
-  to: "openai" | "anthropic" | "responses",
+  from: ExecProtocol,
+  to: ExecProtocol,
   modelName: string,
   requestData?: Record<string, unknown>,
 ): Record<string, unknown> {
   if (from === to) return response;
-  if (from === "openai" && to === "anthropic") return openaiToAnthropicResponse(response, modelName);
-  if (from === "anthropic" && to === "openai") return anthropicToOpenaiResponse(response, modelName);
+  if (from === "openai" && to === "anthropic")
+    return openaiToAnthropicResponse(response, modelName);
+  if (from === "anthropic" && to === "openai")
+    return anthropicToOpenaiResponse(response, modelName);
   if (from === "openai" && to === "responses") {
     return chatResponseToResponses(response, {
       model: modelName,
@@ -282,35 +365,41 @@ function convertResponse(
     });
   }
   if (from === "anthropic" && to === "responses") {
-    return chatResponseToResponses(
-      anthropicToOpenaiResponse(response, modelName),
-      {
-        model: modelName,
-        metadata: responseMetadata(requestData),
-        parallelToolCalls: responseParallelToolCalls(requestData),
-        requestTools: Array.isArray(requestData?.["tools"]) ? requestData["tools"] : undefined,
-      },
-    );
+    return chatResponseToResponses(anthropicToOpenaiResponse(response, modelName), {
+      model: modelName,
+      metadata: responseMetadata(requestData),
+      parallelToolCalls: responseParallelToolCalls(requestData),
+      requestTools: Array.isArray(requestData?.["tools"]) ? requestData["tools"] : undefined,
+    });
   }
-  if (from === "responses" && to === "openai") return responsesToOpenaiResponse(response, modelName);
-  if (from === "responses" && to === "anthropic") return openaiToAnthropicResponse(responsesToOpenaiResponse(response, modelName), modelName);
+  if (from === "responses" && to === "openai")
+    return responsesToOpenaiResponse(response, modelName);
+  if (from === "responses" && to === "anthropic")
+    return openaiToAnthropicResponse(responsesToOpenaiResponse(response, modelName), modelName);
   return response;
 }
 
-function responseMetadata(request: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+function responseMetadata(
+  request: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   const metadata = request?.["metadata"];
   return typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
-    ? metadata as Record<string, unknown>
+    ? (metadata as Record<string, unknown>)
     : undefined;
 }
 
-function responseParallelToolCalls(request: Record<string, unknown> | undefined): boolean | undefined {
+function responseParallelToolCalls(
+  request: Record<string, unknown> | undefined,
+): boolean | undefined {
   return typeof request?.["parallel_tool_calls"] === "boolean"
-    ? request["parallel_tool_calls"] as boolean
+    ? (request["parallel_tool_calls"] as boolean)
     : undefined;
 }
 
-function responsesToOpenaiResponse(response: Record<string, unknown>, modelName: string): Record<string, unknown> {
+function responsesToOpenaiResponse(
+  response: Record<string, unknown>,
+  modelName: string,
+): Record<string, unknown> {
   const normalized = normalizeResponsesResponse(response);
   const output = Array.isArray(normalized["output"]) ? normalized["output"] : [];
   const textParts: string[] = [];
@@ -328,15 +417,24 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
         for (const part of summary) {
           if (typeof part !== "object" || part === null) continue;
           const summaryPart = part as Record<string, unknown>;
-          if (summaryPart["type"] === "encrypted_content" || summaryPart["type"] === "reasoning_text") continue;
-          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0) bits.push(summaryPart["text"]);
+          if (
+            summaryPart["type"] === "encrypted_content" ||
+            summaryPart["type"] === "reasoning_text"
+          )
+            continue;
+          if (typeof summaryPart["text"] === "string" && summaryPart["text"].length > 0)
+            bits.push(summaryPart["text"]);
         }
       }
       if (bits.length === 0 && Array.isArray(obj["content"])) {
         for (const part of obj["content"]) {
           if (typeof part !== "object" || part === null) continue;
           const contentPart = part as Record<string, unknown>;
-          if (contentPart["type"] === "reasoning_text" && typeof contentPart["text"] === "string" && contentPart["text"].length > 0) {
+          if (
+            contentPart["type"] === "reasoning_text" &&
+            typeof contentPart["text"] === "string" &&
+            contentPart["text"].length > 0
+          ) {
             bits.push(contentPart["text"]);
           }
         }
@@ -379,23 +477,22 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
     (typeof normalized["output_text"] === "string" ? normalized["output_text"] : "") ||
     "";
   const finishReason =
-    toolCalls.length > 0
-      ? "tool_calls"
-      : normalized["status"] === "incomplete"
-        ? "length"
-        : "stop";
+    toolCalls.length > 0 ? "tool_calls" : normalized["status"] === "incomplete" ? "length" : "stop";
 
   return {
-    id: typeof normalized["id"] === "string" && normalized["id"].length > 0
-      ? `chatcmpl_${normalized["id"]}`
-      : `chatcmpl_${Date.now()}`,
+    id:
+      typeof normalized["id"] === "string" && normalized["id"].length > 0
+        ? `chatcmpl_${normalized["id"]}`
+        : `chatcmpl_${Date.now()}`,
     object: "chat.completion",
-    created: typeof normalized["created_at"] === "number"
-      ? normalized["created_at"]
-      : Math.floor(Date.now() / 1000),
-    model: (typeof normalized["model"] === "string" && normalized["model"].length > 0
-      ? normalized["model"]
-      : modelName),
+    created:
+      typeof normalized["created_at"] === "number"
+        ? normalized["created_at"]
+        : Math.floor(Date.now() / 1000),
+    model:
+      typeof normalized["model"] === "string" && normalized["model"].length > 0
+        ? normalized["model"]
+        : modelName,
     choices: [
       {
         index: 0,
@@ -424,7 +521,9 @@ function responsesToOpenaiResponse(response: Record<string, unknown>, modelName:
   };
 }
 
-function cachedTokensFromResponsesUsage(usage: Record<string, unknown> | undefined): number | undefined {
+function cachedTokensFromResponsesUsage(
+  usage: Record<string, unknown> | undefined,
+): number | undefined {
   const details = usage?.["input_tokens_details"];
   if (typeof details !== "object" || details === null) return undefined;
   const cached = (details as Record<string, unknown>)["cached_tokens"];
@@ -433,7 +532,7 @@ function cachedTokensFromResponsesUsage(usage: Record<string, unknown> | undefin
 
 function normalizeConvertedResponse(
   response: Record<string, unknown>,
-  targetProtocol: "openai" | "anthropic" | "responses",
+  targetProtocol: ExecProtocol,
   modelName: string,
 ): Record<string, unknown> {
   if (targetProtocol === "anthropic") return response;
@@ -446,7 +545,10 @@ function normalizeConvertedResponse(
     if (typeof normalized["object"] !== "string" || normalized["object"].length === 0) {
       normalized["object"] = "response";
     }
-    if (typeof normalized["created_at"] !== "number" || !Number.isFinite(normalized["created_at"])) {
+    if (
+      typeof normalized["created_at"] !== "number" ||
+      !Number.isFinite(normalized["created_at"])
+    ) {
       normalized["created_at"] = now;
     }
     if (typeof normalized["model"] !== "string" || normalized["model"].length === 0) {
@@ -522,8 +624,9 @@ function hasReasoningText(obj: Record<string, unknown>): boolean {
 
 function normalizeToolCalls(toolCalls: unknown[]): Array<Record<string, unknown>> {
   return toolCalls
-    .filter((toolCall): toolCall is Record<string, unknown> =>
-      typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
+    .filter(
+      (toolCall): toolCall is Record<string, unknown> =>
+        typeof toolCall === "object" && toolCall !== null && !Array.isArray(toolCall),
     )
     .map((toolCall, index) => {
       const normalized: Record<string, unknown> = { ...toolCall };
@@ -561,7 +664,7 @@ function stringifyArguments(value: unknown): string {
 
 function validateConvertedResponse(
   response: Record<string, unknown>,
-  targetProtocol: "openai" | "anthropic" | "responses",
+  targetProtocol: ExecProtocol,
   route: ResolvedRoute,
 ): void {
   if (targetProtocol === "anthropic") return;
@@ -615,52 +718,139 @@ function throwBadResponse(
   );
 }
 
+// -- Subscription pool accounts -------------------------------------------------
+
+interface PoolAttempt {
+  accountId: string;
+  /** Undefined for non-pool legacy accounts: refresh-and-retry only. */
+  family: PoolFamily | undefined;
+  lastHeaders: Headers | undefined;
+}
+
+/**
+ * Swap an `account:<id>` reference for its live access token right before the
+ * upstream call, and observe every response so the pool learns the account's
+ * usage windows. Ordinary API keys pass through untouched.
+ */
+async function preparePoolContext(
+  provider: BaseProvider,
+  ctx: ProviderCallContext,
+  options: { forceRefresh?: boolean } = {},
+): Promise<{ ctx: ProviderCallContext; pool: PoolAttempt | undefined }> {
+  const ref = ctx.accountRef ?? ctx.apiKey;
+  if (!isAccountCredential(ref)) return { ctx, pool: undefined };
+  const accountId = parseAccountRef(ref)!;
+  // Non-pool legacy accounts (e.g. SuperGrok) still get refresh-and-retry,
+  // but no quota bookkeeping.
+  const family = poolFamilyOf(provider.config.type, provider.providerName);
+  const resolved =
+    options.forceRefresh === true
+      ? await forceRefreshAccountContext(ctx)
+      : await resolveAccountContext(ctx);
+  if (resolved === undefined) throw new Error("account is not refreshable");
+  const pool: PoolAttempt = { accountId, family, lastHeaders: undefined };
+  resolved.onUpstreamResponse = (response) => {
+    pool.lastHeaders = response.headers;
+    if (family !== undefined && response.status < 400) {
+      observeResponseHeaders(accountId, family, response.headers);
+    }
+  };
+  return { ctx: resolved, pool };
+}
+
+function poolSucceeded(pool: PoolAttempt | undefined, route: ResolvedRoute): void {
+  if (pool === undefined) return;
+  recordAccountSuccess(pool.accountId);
+  bindSession(route.sessionKey, pool.accountId);
+}
+
+function poolFailed(pool: PoolAttempt | undefined, route: ResolvedRoute, error: unknown): void {
+  if (pool?.family === undefined || !(error instanceof ProviderAPIError)) return;
+  observeUpstreamError(
+    pool.accountId,
+    pool.family,
+    error.status,
+    pool.lastHeaders,
+    error.body,
+    route.model,
+  );
+}
+
+/** Refresh an OAuth account after a 401; undefined when it cannot be refreshed. */
+async function refreshedPoolContext(
+  provider: BaseProvider,
+  ctx: ProviderCallContext,
+): Promise<{ ctx: ProviderCallContext; pool: PoolAttempt | undefined } | undefined> {
+  const id = parseAccountRef(ctx.accountRef ?? ctx.apiKey);
+  const account = id !== undefined ? getAccount(id) : undefined;
+  if (account?.kind !== "oauth" || account.refreshToken === undefined) return undefined;
+  try {
+    return await preparePoolContext(provider, ctx, { forceRefresh: true });
+  } catch (error) {
+    log.warn("subscription account refresh after 401 failed", {
+      accountId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+}
+
+function isAuthFailure(error: unknown): boolean {
+  return error instanceof ProviderAPIError && error.status === 401;
+}
+
 async function callProvider(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   signal: AbortSignal | undefined,
 ): Promise<Record<string, unknown>> {
   const baseContext = buildContext(route, signal);
-  const ctx = await resolveAccountContext(baseContext);
+  if (route.nonstreamTimeoutSeconds !== undefined) {
+    baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
+  }
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
   try {
-    return await callProviderWithContext(provider, protocol, request, route, ctx);
+    const result = await callProviderWithContext(provider, protocol, request, route, ctx);
+    poolSucceeded(pool, route);
+    return result;
   } catch (error) {
-    if (
-      error instanceof ProviderAPIError &&
-      error.status === 401 &&
-      isAccountCredential(ctx.accountRef ?? "")
-    ) {
-      const refreshed = await forceRefreshAccountContext(ctx);
-      if (refreshed !== undefined) {
-        return callProviderWithContext(provider, protocol, request, route, refreshed);
+    if (pool === undefined) throw error;
+    const refreshed = isAuthFailure(error) ? await refreshedPoolContext(provider, ctx) : undefined;
+    if (refreshed !== undefined) {
+      // An expired or revoked access token: refreshed once, retry once.
+      ({ ctx, pool } = refreshed);
+      try {
+        const result = await callProviderWithContext(provider, protocol, request, route, ctx);
+        poolSucceeded(pool, route);
+        return result;
+      } catch (retryError) {
+        poolFailed(pool, route, retryError);
+        throw retryError;
       }
     }
+    poolFailed(pool, route, error);
     throw error;
   }
 }
 
 async function callProviderWithContext(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   ctx: ProviderCallContext,
 ): Promise<Record<string, unknown>> {
   if (protocol === "anthropic") {
     if (provider.callAnthropic === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Anthropic protocol`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Anthropic protocol`);
     }
-    return await provider.callAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
+    return await provider.callAnthropic(anthropicArgsFor(provider, request, route.model), ctx);
   }
   if (protocol === "responses") {
     if (provider.callResponses === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Responses protocol`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Responses protocol`);
     }
     return await provider.callResponses(
       { ...request, model: route.model } as ResponsesCallArgs,
@@ -668,79 +858,84 @@ async function callProviderWithContext(
     );
   }
   if (provider.callOpenAI === undefined) {
-    throw new Error(
-      `Provider '${provider.providerName}' does not support OpenAI protocol`,
-    );
+    throw new Error(`Provider '${provider.providerName}' does not support OpenAI protocol`);
   }
-  return await provider.callOpenAI(openaiArgsFromRequest(request, route.model), ctx);
+  return await provider.callOpenAI(
+    openaiArgsFromRequest(request, route.model, route.provider),
+    ctx,
+  );
 }
 
 async function* streamProvider(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void, unknown> {
   const baseContext = buildContext(route, signal);
-  const ctx = await resolveAccountContext(baseContext);
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
+  if (pool === undefined) {
+    yield* streamProviderWithContext(provider, protocol, request, route, ctx);
+    return;
+  }
   let emitted = false;
-  try {
-    for await (const chunk of streamProviderWithContext(provider, protocol, request, route, ctx)) {
-      emitted = true;
-      yield chunk;
-    }
-  } catch (error) {
-    if (
-      !emitted &&
-      error instanceof ProviderAPIError &&
-      error.status === 401 &&
-      isAccountCredential(ctx.accountRef ?? "")
-    ) {
-      const refreshed = await forceRefreshAccountContext(ctx);
-      if (refreshed !== undefined) {
-        yield* streamProviderWithContext(provider, protocol, request, route, refreshed);
-        return;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      for await (const chunk of streamProviderWithContext(
+        provider,
+        protocol,
+        request,
+        route,
+        ctx,
+      )) {
+        if (!emitted) {
+          emitted = true;
+          poolSucceeded(pool, route);
+        }
+        yield chunk;
       }
+      return;
+    } catch (error) {
+      const refreshed =
+        !emitted && attempt === 0 && isAuthFailure(error)
+          ? await refreshedPoolContext(provider, ctx)
+          : undefined;
+      if (refreshed !== undefined) {
+        ({ ctx, pool } = refreshed);
+        continue;
+      }
+      poolFailed(pool, route, error);
+      throw error;
     }
-    throw error;
   }
 }
 
 async function* streamProviderWithContext(
   provider: BaseProvider,
-  protocol: "openai" | "anthropic" | "responses",
+  protocol: ExecProtocol,
   request: Record<string, unknown>,
   route: ResolvedRoute,
   ctx: ProviderCallContext,
 ): AsyncGenerator<string, void, unknown> {
   if (protocol === "anthropic") {
     if (provider.streamAnthropic === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Anthropic streaming`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Anthropic streaming`);
     }
-    yield* provider.streamAnthropic(anthropicArgsFromRequest(request, route.model), ctx);
+    yield* provider.streamAnthropic(anthropicArgsFor(provider, request, route.model), ctx);
     return;
   }
   if (protocol === "responses") {
     if (provider.streamResponses === undefined) {
-      throw new Error(
-        `Provider '${provider.providerName}' does not support Responses streaming`,
-      );
+      throw new Error(`Provider '${provider.providerName}' does not support Responses streaming`);
     }
-    yield* provider.streamResponses(
-      { ...request, model: route.model } as ResponsesCallArgs,
-      ctx,
-    );
+    yield* provider.streamResponses({ ...request, model: route.model } as ResponsesCallArgs, ctx);
     return;
   }
   if (provider.streamOpenAI === undefined) {
-    throw new Error(
-      `Provider '${provider.providerName}' does not support OpenAI streaming`,
-    );
+    throw new Error(`Provider '${provider.providerName}' does not support OpenAI streaming`);
   }
-  yield* provider.streamOpenAI(openaiArgsFromRequest(request, route.model), ctx);
+  yield* provider.streamOpenAI(openaiArgsFromRequest(request, route.model, route.provider), ctx);
 }
 
 export async function execute({
@@ -760,17 +955,14 @@ export async function execute({
 
   try {
     const provider = providerRegistry.getProvider(route.provider);
+    if (targetProtocol === "decisions" || sourceProtocol === "decisions") {
+      return await executeDecisions(provider, route, requestData, targetProtocol, signal);
+    }
     const converted = applyRouteBodyExtensions(
       convertRequest(requestData, targetProtocol, sourceProtocol),
       route,
     );
-    const response = await callProvider(
-      provider,
-      sourceProtocol,
-      converted,
-      route,
-      signal,
-    );
+    const response = await callProvider(provider, sourceProtocol, converted, route, signal);
     const modelName =
       typeof requestData["model"] === "string" ? (requestData["model"] as string) : route.model;
     const convertedResponse = normalizeConvertedResponse(
@@ -779,6 +971,9 @@ export async function execute({
       modelName,
     );
     if (validateResponse) validateConvertedResponse(convertedResponse, targetProtocol, route);
+    if (isEmulatedCompaction(requestData, sourceProtocol, targetProtocol)) {
+      return toCompactionResponse(convertedResponse);
+    }
     return convertedResponse;
   } catch (err) {
     if (err instanceof RouteExecutionError) throw err;
@@ -793,6 +988,15 @@ export async function* executeStream({
   signal,
 }: ExecuteArgs): AsyncGenerator<string, void, unknown> {
   const sourceProtocol = route.wireProtocol;
+  if (targetProtocol === "decisions" || route.wireProtocol === "decisions") {
+    throw new RouteExecutionError(
+      "Decisions models do not stream; call POST /v1/decisions without streaming",
+      {
+        statusCode: 400,
+      },
+    );
+  }
+
   log.debug("executing streaming route", {
     provider: route.provider,
     model: route.model,
@@ -823,13 +1027,33 @@ export async function* executeStream({
         undefined,
         Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
       );
+      // An emulated compaction is answered as one compaction item, so the
+      // summary text is collected rather than streamed.
+      const compacting = isEmulatedCompaction(requestData, sourceProtocol, targetProtocol);
+      const held: string[] = [];
       for await (const chunk of sourceStream) {
-        const events = sourceProtocol === "anthropic"
-          ? anthropicStreamChunkToResponsesEvents(chunk, state)
-          : chatStreamChunkToResponsesEvents(chunk, state);
-        for (const event of events) yield event;
+        const events =
+          sourceProtocol === "anthropic"
+            ? anthropicStreamChunkToResponsesEvents(chunk, state)
+            : chatStreamChunkToResponsesEvents(chunk, state);
+        for (const event of events) {
+          if (compacting) held.push(event);
+          else yield event;
+        }
       }
-      for (const event of finalizeResponsesStream(state)) yield event;
+      for (const event of finalizeResponsesStream(state)) {
+        if (compacting) held.push(event);
+        else yield event;
+      }
+      if (compacting) {
+        const finished = terminalResponseFromSse(held);
+        if (finished === undefined) {
+          throw new ProviderAPIError("compaction stream ended without a response", 502, {
+            provider: route.provider,
+          });
+        }
+        for (const frame of compactionResponseToSse(toCompactionResponse(finished))) yield frame;
+      }
       return;
     }
 
@@ -846,10 +1070,7 @@ export async function* executeStream({
           const payload = trimmed.slice("data:".length).trim();
           if (payload === "" || payload === "[DONE]") continue;
           try {
-            aggregateResponsesSseEvent(
-              aggregate,
-              JSON.parse(payload) as Record<string, unknown>,
-            );
+            aggregateResponsesSseEvent(aggregate, JSON.parse(payload) as Record<string, unknown>);
           } catch {
             // ignore partial / non-JSON frames
           }
@@ -871,10 +1092,7 @@ export async function* executeStream({
           const payload = trimmed.slice("data:".length).trim();
           if (payload === "" || payload === "[DONE]") continue;
           try {
-            aggregateResponsesSseEvent(
-              aggregate,
-              JSON.parse(payload) as Record<string, unknown>,
-            );
+            aggregateResponsesSseEvent(aggregate, JSON.parse(payload) as Record<string, unknown>);
           } catch {
             // ignore
           }
@@ -895,15 +1113,50 @@ export async function* executeStream({
   }
 }
 
+/** Responses client, translated route, and the request asks for a compaction. */
+function isEmulatedCompaction(
+  requestData: Record<string, unknown>,
+  sourceProtocol: ExecProtocol,
+  targetProtocol: ExecProtocol,
+): boolean {
+  return (
+    targetProtocol === "responses" &&
+    sourceProtocol !== "responses" &&
+    hasCompactionTrigger(requestData)
+  );
+}
+
+/** The `response` object of the terminal event among Responses SSE frames. */
+function terminalResponseFromSse(frames: string[]): Record<string, unknown> | undefined {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    for (const line of (frames[i] ?? "").split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
+        if (
+          (event["type"] === "response.completed" || event["type"] === "response.incomplete") &&
+          typeof event["response"] === "object" &&
+          event["response"] !== null
+        ) {
+          return event["response"] as Record<string, unknown>;
+        }
+      } catch {
+        // not JSON
+      }
+    }
+  }
+  return undefined;
+}
 
 async function* synthesizeChatCompletionStream(
   completion: Record<string, unknown>,
 ): AsyncGenerator<string, void, unknown> {
   const model = typeof completion["model"] === "string" ? completion["model"] : "unknown";
   const id = typeof completion["id"] === "string" ? completion["id"] : `chatcmpl_${Date.now()}`;
-  const created = typeof completion["created"] === "number"
-    ? completion["created"]
-    : Math.floor(Date.now() / 1000);
+  const created =
+    typeof completion["created"] === "number"
+      ? completion["created"]
+      : Math.floor(Date.now() / 1000);
   const choices = Array.isArray(completion["choices"]) ? completion["choices"] : [];
   const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
   const message = (first["message"] as Record<string, unknown> | undefined) ?? {};
@@ -982,6 +1235,75 @@ async function* synthesizeAnthropicMessageStream(
   yield `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`;
   void id;
   void model;
+}
+
+/**
+ * Decisions passthrough: only a route configured with wire_protocol
+ * "decisions" can serve a decisions request, and a decisions route only serves
+ * decisions requests. The body is forwarded as sent with only the model
+ * rewritten; the raw upstream response rides back under DECISIONS_RAW_RESPONSE.
+ */
+async function executeDecisions(
+  provider: BaseProvider,
+  route: ResolvedRoute,
+  requestData: Record<string, unknown>,
+  targetProtocol: ExecProtocol,
+  signal: AbortSignal | undefined,
+): Promise<Record<string, unknown>> {
+  if (targetProtocol !== "decisions") {
+    throw new DecisionsProtocolMismatchError(
+      "Model '" +
+        route.sourceLogicalModel +
+        "' is a decisions model; call POST /v1/decisions instead",
+      400,
+      { provider: route.provider },
+    );
+  }
+  if (route.wireProtocol !== "decisions") {
+    throw new DecisionsProtocolMismatchError(
+      "Route " +
+        route.provider +
+        "/" +
+        route.model +
+        " is not a decisions route (wire_protocol '" +
+        route.wireProtocol +
+        "')",
+      400,
+      { provider: route.provider },
+    );
+  }
+  if (provider.callDecisions === undefined) {
+    throw new DecisionsProtocolMismatchError(
+      "Provider '" + provider.providerName + "' does not support the Decisions protocol",
+      400,
+      { provider: route.provider },
+    );
+  }
+  const baseContext = buildContext(route, signal);
+  if (route.nonstreamTimeoutSeconds !== undefined) {
+    baseContext.timeoutSeconds = route.nonstreamTimeoutSeconds;
+  }
+  let { ctx, pool } = await preparePoolContext(provider, baseContext);
+  const args = { ...requestData, model: route.model } as DecisionsCallArgs;
+  try {
+    let raw: DecisionsRawResponse;
+    try {
+      raw = await provider.callDecisions(args, ctx);
+    } catch (error) {
+      const refreshed =
+        pool !== undefined && isAuthFailure(error)
+          ? await refreshedPoolContext(provider, ctx)
+          : undefined;
+      if (refreshed === undefined) throw error;
+      ({ ctx, pool } = refreshed);
+      raw = await provider.callDecisions(args, ctx);
+    }
+    poolSucceeded(pool, route);
+    return { [DECISIONS_RAW_RESPONSE]: raw };
+  } catch (error) {
+    poolFailed(pool, route, error);
+    throw error;
+  }
 }
 
 function wrapExecError(err: unknown, route: ResolvedRoute): RouteExecutionError {

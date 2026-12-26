@@ -6,6 +6,7 @@ import { Panel, PanelBody } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import {
+  getMailOutbox,
   getUserEntitlements,
   getUserLimits,
   listUsersAdmin,
@@ -15,9 +16,7 @@ import {
 } from "@/lib/endpoints";
 
 export default function UsersPage(): React.ReactElement {
-  return (
-        <UsersBody />
-  );
+  return <UsersBody />;
 }
 
 const LIMIT_FIELDS = [
@@ -52,13 +51,58 @@ function UsersBody(): React.ReactElement {
         description="Accounts, roles, per-user model access, and rate limits."
       />
       {error !== undefined ? <div className="text-alert-500">{error}</div> : null}
-      <Panel title="user accounts" bodyClassName="divide-y divide-ink-500">
+      <Panel title="User accounts" bodyClassName="divide-y divide-ink-500">
         {users.map((user) => (
           <UserRow key={user.id} user={user} />
         ))}
         {users.length === 0 ? <PanelBody>No users yet.</PanelBody> : null}
       </Panel>
+      <MailOutbox />
     </div>
+  );
+}
+
+/**
+ * Verification and reset mail. With no SMTP_URL the server cannot send mail,
+ * so the messages (and their links) are kept here for the owner to pass on.
+ */
+function MailOutbox(): React.ReactElement | null {
+  const [outbox, setOutbox] = useState<Awaited<ReturnType<typeof getMailOutbox>> | undefined>();
+  useEffect(() => {
+    getMailOutbox()
+      .then(setOutbox)
+      .catch(() => undefined);
+  }, []);
+  if (outbox === undefined) return null;
+  return (
+    <Panel
+      title="Mail outbox"
+      subtitle={
+        outbox.delivery === "console"
+          ? "No mail server configured: messages are printed to the console and kept here"
+          : "Sent over SMTP"
+      }
+      bodyClassName="divide-y divide-ink-500"
+    >
+      {outbox.messages.length === 0 ? <PanelBody>No mail yet.</PanelBody> : null}
+      {outbox.messages.map((message) => (
+        <details key={message.id} className="group px-5 py-3">
+          <summary className="flex cursor-pointer flex-wrap items-baseline gap-3 text-sm">
+            <span className="text-bone-900">{message.subject}</span>
+            <span className="text-bone-500">to {message.recipient}</span>
+            <span className="text-xs text-bone-300">
+              {new Date(message.created_at).toLocaleString()}
+              {message.error !== null ? ` · failed: ${message.error}` : ""}
+            </span>
+          </summary>
+          {message.body.length > 0 ? (
+            <pre className="mt-3 whitespace-pre-wrap break-all font-mono text-xs text-bone-700">
+              {message.body}
+            </pre>
+          ) : null}
+        </details>
+      ))}
+    </Panel>
   );
 }
 
@@ -135,23 +179,26 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
     <div className="p-5">
       <div className="grid gap-2 md:grid-cols-[1fr_auto_auto] md:items-center">
         <div>
-          <div className="font-mono text-sm text-bone-900">{user.email}</div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-            {user.role} · {user.status} · completions {user.completionLoggingEnabled ? "on" : "off"}
+          <div className="text-sm font-medium text-bone-900">{user.email}</div>
+          <div className="text-xs text-bone-300">
+            {user.role} · {user.status} · completions {user.completionLoggingEnabled ? "On" : "Off"}
           </div>
         </div>
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-          created {new Date(user.createdAt).toLocaleString()}
+        <div className="text-xs text-bone-300">
+          Created {new Date(user.createdAt).toLocaleString()}
         </div>
         <Button variant="outline" size="sm" onClick={toggle}>
-          {open ? "close" : "manage"}
+          {open ? "Close" : "Manage"}
         </Button>
       </div>
 
       {open ? (
         <div className="mt-5 grid gap-5 border-t border-ink-500 pt-5 lg:grid-cols-2">
           <div>
-            <Label htmlFor={`models-${user.id}`} hint="one logical model per line · fusion access included">
+            <Label
+              htmlFor={`models-${user.id}`}
+              hint="One logical model per line · fusion access included"
+            >
               Allowed models
             </Label>
             <Textarea
@@ -171,18 +218,16 @@ function UserRow({ user }: { user: UserRecord }): React.ReactElement {
                   monospace
                   placeholder="unlimited"
                   value={limits[field.key] ?? ""}
-                  onChange={(event) =>
-                    setLimits({ ...limits, [field.key]: event.target.value })
-                  }
+                  onChange={(event) => setLimits({ ...limits, [field.key]: event.target.value })}
                 />
               </div>
             ))}
             <div className="flex items-center gap-3 pt-1">
-              <Button size="sm" onClick={save}>save access + limits</Button>
+              <Button size="sm" onClick={save}>
+                Save access + limits
+              </Button>
               {status !== undefined ? (
-                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-                  {status}
-                </span>
+                <span className="text-xs text-bone-300">{status}</span>
               ) : null}
             </div>
           </div>

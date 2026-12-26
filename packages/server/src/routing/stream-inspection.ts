@@ -1,6 +1,7 @@
 import type { ResolvedRoute } from "@model-proxy/contracts/schemas/index.ts";
 
 import { ProviderAPIError } from "../providers/errors.ts";
+import { streamErrorFromChunk } from "../providers/stream-error.ts";
 
 /**
  * SSE stream inspection helpers for the routing core: decide whether a
@@ -25,6 +26,17 @@ export function shouldIgnoreReasoningForStreamWinner(
   const requestTools = requestData["tools"];
   return Array.isArray(requestTools) && requestTools.length > 0;
 }
+
+/** Responses output items that count as content even without deltas. */
+const WHOLE_ITEM_OUTPUTS = new Set([
+  "compaction",
+  "function_call",
+  "custom_tool_call",
+  "local_shell_call",
+  "web_search_call",
+  "image_generation_call",
+  "tool_search_call",
+]);
 
 export function isMeaningfulStreamChunk(
   chunk: string,
@@ -61,9 +73,21 @@ export function isMeaningfulStreamChunk(
         eventType === "response.output_text.delta" ||
         eventType === "response.function_call_arguments.delta" ||
         eventType === "response.reasoning_text.delta" ||
-        eventType === "response.refusal.delta"
+        eventType === "response.refusal.delta" ||
+        // Codex freeform tools (apply_patch) stream as custom tool calls.
+        eventType === "response.custom_tool_call_input.delta"
       ) {
         return true;
+      }
+      // Some outputs arrive as one finished item with no deltas at all:
+      // server-side compaction, hosted tools, calls sent whole.
+      if (eventType === "response.output_item.done") {
+        const item = obj["item"];
+        const itemType =
+          typeof item === "object" && item !== null
+            ? (item as Record<string, unknown>)["type"]
+            : undefined;
+        if (typeof itemType === "string" && WHOLE_ITEM_OUTPUTS.has(itemType)) return true;
       }
       continue;
     }
@@ -129,6 +153,13 @@ export async function* requireMeaningfulStream(
       yield chunk;
       continue;
     }
+
+    // Nothing has reached the client yet: an upstream error frame inside an
+    // HTTP 200 stream (429/503 JSON, SSE `event: error`) is a failed attempt,
+    // so throw and let the router retry / fall back. Once content has been
+    // sent (branch above) error frames pass through untouched as before.
+    const inStreamError = streamErrorFromChunk(chunk, route.provider);
+    if (inStreamError !== undefined) throw inStreamError;
 
     buffered.push(chunk);
     if (

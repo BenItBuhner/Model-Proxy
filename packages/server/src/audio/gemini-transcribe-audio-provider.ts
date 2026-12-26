@@ -176,11 +176,20 @@ export class GeminiTranscribeAudioProvider implements AudioProviderAdapter {
         audioPart = {
           inlineData: {
             mimeType,
-            data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+            data:
+              ctx.audio !== undefined
+                ? await ctx.audio.base64(file)
+                : Buffer.from(await file.arrayBuffer()).toString("base64"),
           },
         };
       } else {
-        uploaded = await uploadFile(session, file, mimeType, displayName(file), this.filePollIntervalMs);
+        uploaded = await uploadFile(
+          session,
+          file,
+          mimeType,
+          displayName(file),
+          this.filePollIntervalMs,
+        );
         audioPart = { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType } };
       }
 
@@ -237,7 +246,10 @@ function planTranscription(
   };
 }
 
-function renderResponse(transcript: GeminiTranscript, plan: TranscriptionPlan): AudioProviderResponse {
+function renderResponse(
+  transcript: GeminiTranscript,
+  plan: TranscriptionPlan,
+): AudioProviderResponse {
   const headers = new Headers({ "content-type": audioContentType(plan.format) });
   const done = (body: string): AudioProviderResponse => ({
     body,
@@ -268,9 +280,14 @@ function renderResponse(transcript: GeminiTranscript, plan: TranscriptionPlan): 
   }
 }
 
-function assertUsableTranscript(provider: string, transcript: GeminiTranscript, raw: unknown): void {
+function assertUsableTranscript(
+  provider: string,
+  transcript: GeminiTranscript,
+  raw: unknown,
+): void {
   if (transcript.candidateCount === 0) {
-    const reason = transcript.blockReason !== undefined ? ` (blocked: ${transcript.blockReason})` : "";
+    const reason =
+      transcript.blockReason !== undefined ? ` (blocked: ${transcript.blockReason})` : "";
     throw new AudioProviderUpstreamError(
       `${provider} gemini transcription returned no candidates${reason}`,
       502,
@@ -356,7 +373,11 @@ async function uploadFile(
   });
   const finalizeText = await finalize.text();
   if (finalize.status >= 400) throw upstreamError(session.provider, finalize.status, finalizeText);
-  let resource = readFileResource(session.provider, parseJsonBody(session.provider, finalizeText), finalizeText);
+  let resource = readFileResource(
+    session.provider,
+    parseJsonBody(session.provider, finalizeText),
+    finalizeText,
+  );
 
   while (resource.state === "PROCESSING") {
     await sleep(pollIntervalMs, session.signal);
@@ -366,7 +387,11 @@ async function uploadFile(
     });
     const pollText = await poll.text();
     if (poll.status >= 400) throw upstreamError(session.provider, poll.status, pollText);
-    resource = readFileResource(session.provider, parseJsonBody(session.provider, pollText), pollText);
+    resource = readFileResource(
+      session.provider,
+      parseJsonBody(session.provider, pollText),
+      pollText,
+    );
   }
   if (resource.state === "FAILED") {
     throw new AudioProviderUpstreamError(
@@ -422,13 +447,18 @@ async function deleteUploadedFile(session: GeminiSession, file: UploadedFile): P
  * provider base URL. The stock gemini provider points at the OpenAI-compat
  * facade (`.../v1beta/openai/`); the native API is its parent path.
  */
-export function resolveApiBase(routeBaseUrl: string | undefined, providerConfig: ProviderConfig): string {
+export function resolveApiBase(
+  routeBaseUrl: string | undefined,
+  providerConfig: ProviderConfig,
+): string {
   let base = routeBaseUrl ?? providerConfig.endpoints.base_url;
   if (providerConfig.proxy_support?.enabled === true) {
     const override = providerConfig.proxy_support.base_url_override;
     if (typeof override === "string" && override.length > 0) base = override;
   }
-  base = substituteEnvVars(base).replace(/\/+$/, "").replace(/\/openai$/i, "");
+  base = substituteEnvVars(base)
+    .replace(/\/+$/, "")
+    .replace(/\/openai$/i, "");
   return base.length > 0 ? base : DEFAULT_API_BASE;
 }
 
@@ -454,7 +484,11 @@ function displayName(file: Blob): string {
   return typeof name === "string" && name.length > 0 ? name : "audio";
 }
 
-function upstreamError(provider: string, status: number, bodyText: string): AudioProviderUpstreamError {
+function upstreamError(
+  provider: string,
+  status: number,
+  bodyText: string,
+): AudioProviderUpstreamError {
   const detail = extractGeminiErrorMessage(bodyText) ?? bodyText.slice(0, 500);
   return new AudioProviderUpstreamError(
     `${provider} gemini transcription error ${status}: ${detail}`,

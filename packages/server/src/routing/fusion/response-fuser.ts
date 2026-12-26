@@ -5,7 +5,13 @@ import { SYSTEM_DEFAULT_CONTEXT_WINDOW } from "../context-window.ts";
 import { resolvePricing, calculateCosts } from "../../observability/pricing.ts";
 import { resolveDeclaredContextWindow } from "../context-window.ts";
 import { modelConfigLoader } from "../../config/model-loader.ts";
-import type { FusionCostEntry, FusionRequestContext, FusionStep, SubagentResult, FusionResult } from "./types.ts";
+import type {
+  FusionCostEntry,
+  FusionRequestContext,
+  FusionStep,
+  SubagentResult,
+  FusionResult,
+} from "./types.ts";
 import {
   ReasoningSummarizer,
   formatReasoningChunk,
@@ -15,6 +21,7 @@ import {
   stripToolCallArtifacts,
 } from "./reasoning-summarizer.ts";
 import { emitFusion, nowIso } from "./fusion-events.ts";
+import { ImagePreprocessor } from "./image-preprocessor.ts";
 
 const log = createLogger("routing.fusion.fuser");
 
@@ -60,7 +67,6 @@ function estimateMessageTokens(messages: unknown[]): number {
   }
   return total;
 }
-
 
 /**
  * ResponseFuser (Layer 5)
@@ -126,7 +132,7 @@ export class ResponseFuser {
         messages: synthesisMessages,
         max_tokens: synthesisBudget.outputBudgetTokens,
       };
-      const tools = (ctx.requestData?.["tools"] as unknown[] | undefined);
+      const tools = ctx.requestData?.["tools"] as unknown[] | undefined;
       const toolChoice = ctx.requestData?.["tool_choice"];
       if (tools && tools.length > 0) {
         fusionRequestData["tools"] = tools;
@@ -173,7 +179,7 @@ export class ResponseFuser {
           contentLength: content?.length ?? 0,
           hasToolCalls: !!(toolCalls && toolCalls.length > 0),
           subagentCount: subagentResults.length,
-          successfulSubagents: subagentResults.filter(r => r.success).length,
+          successfulSubagents: subagentResults.filter((r) => r.success).length,
           usage,
         },
       });
@@ -277,7 +283,7 @@ export class ResponseFuser {
         max_tokens: synthesisBudget.outputBudgetTokens,
         stream: true,
       };
-      const tools = (ctx.requestData?.["tools"] as unknown[] | undefined);
+      const tools = ctx.requestData?.["tools"] as unknown[] | undefined;
       const toolChoice = ctx.requestData?.["tool_choice"];
       if (tools && tools.length > 0) {
         fusionRequestData["tools"] = tools;
@@ -286,9 +292,10 @@ export class ResponseFuser {
         }
       }
 
-      const targetProtocol = wireProtocol === "anthropic"
-        ? this.resolveAnthropicSynthesisStreamTarget(fusionModel)
-        : "openai";
+      const targetProtocol =
+        wireProtocol === "anthropic"
+          ? this.resolveAnthropicSynthesisStreamTarget(fusionModel)
+          : "openai";
       const streamGen = this.fallbackRouter.streamWithFallback({
         logicalModel: fusionModel,
         requestData: fusionRequestData,
@@ -327,18 +334,25 @@ export class ResponseFuser {
         detail: { error: String(err) },
       });
       if (wireProtocol === "anthropic") {
-        yield* this.anthropicTextStream(ctx, fusionModel, appendedContent || "[Fusion synthesis failed]", "end_turn");
+        yield* this.anthropicTextStream(
+          ctx,
+          fusionModel,
+          appendedContent || "[Fusion synthesis failed]",
+          "end_turn",
+        );
       } else {
         const fallbackChunk = {
           id: `chatcmpl-fallback-${Date.now()}`,
           object: "chat.completion.chunk",
           created: Math.floor(Date.now() / 1000),
           model: fusionModel,
-          choices: [{
-            index: 0,
-            delta: { role: "assistant", content: appendedContent || "[Fusion synthesis failed]" },
-            finish_reason: "stop",
-          }],
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: appendedContent || "[Fusion synthesis failed]" },
+              finish_reason: "stop",
+            },
+          ],
         };
         yield `data: ${JSON.stringify(fallbackChunk)}\n\n`;
       }
@@ -355,7 +369,8 @@ export class ResponseFuser {
     let blockIndex = 0;
     const toolBlockIndexes = new Map<number, number>();
     let stopped = false;
-    const formatEvent = (event: string, payload: Record<string, unknown>) => this.anthropicEvent(event, payload);
+    const formatEvent = (event: string, payload: Record<string, unknown>) =>
+      this.anthropicEvent(event, payload);
 
     yield this.anthropicEvent("message_start", {
       type: "message_start",
@@ -403,7 +418,8 @@ export class ResponseFuser {
         }
 
         for (const toolDelta of parsed.toolCallDeltas) {
-          const toolIndex = typeof toolDelta["index"] === "number" ? toolDelta["index"] as number : 0;
+          const toolIndex =
+            typeof toolDelta["index"] === "number" ? (toolDelta["index"] as number) : 0;
           let toolBlockIndex = toolBlockIndexes.get(toolIndex);
           if (toolBlockIndex === undefined) {
             yield* stopTextBlock();
@@ -440,7 +456,10 @@ export class ResponseFuser {
           stopped = true;
           yield this.anthropicEvent("message_delta", {
             type: "message_delta",
-            delta: { stop_reason: this.openAIFinishReasonToAnthropic(parsed.finishReason), stop_sequence: null },
+            delta: {
+              stop_reason: this.openAIFinishReasonToAnthropic(parsed.finishReason),
+              stop_sequence: null,
+            },
             usage: { output_tokens: 0 },
           });
           yield this.anthropicEvent("message_stop", { type: "message_stop" });
@@ -542,12 +561,12 @@ export class ResponseFuser {
     let reasoningBuf = "";
     let previousSummary: string | undefined;
 
-    const self = this;
+    const summarizer = this.summarizer;
     async function* summarizeText(text: string): AsyncGenerator<string, void, unknown> {
       if (text.trim().length === 0) return;
       let summaryText = "";
       for await (const piece of streamSummaryPieces(
-        self.summarizer,
+        summarizer,
         ctx,
         { label: "synthesis", text },
         previousSummary,
@@ -559,7 +578,12 @@ export class ResponseFuser {
       if (trimmed.length > 0) {
         yield formatReasoningChunk(ctx, "\n\n");
         previousSummary = trimmed;
-        emitFusion(ctx, { type: "fusion.summary", at: nowIso(), label: "synthesis", text: trimmed });
+        emitFusion(ctx, {
+          type: "fusion.summary",
+          at: nowIso(),
+          label: "synthesis",
+          text: trimmed,
+        });
       }
     }
 
@@ -599,7 +623,8 @@ export class ResponseFuser {
           reasoningBuf += parsed.reasoning;
         }
 
-        const meaningful = parsed.content.length > 0 || parsed.hasToolCalls || parsed.finishReason !== undefined;
+        const meaningful =
+          parsed.content.length > 0 || parsed.hasToolCalls || parsed.finishReason !== undefined;
         if (meaningful) {
           // Flush any pending reasoning summary before real output continues
           yield* flushReasoning();
@@ -666,14 +691,14 @@ export class ResponseFuser {
   }
 
   private cleanAdvisoryField(value: string): string {
-    const cleaned = stripToolCallArtifacts(value)
-      .replace(/\s+/g, " ")
-      .trim();
+    const cleaned = stripToolCallArtifacts(value).replace(/\s+/g, " ").trim();
     if (cleaned.length <= 240) return cleaned;
     return `${cleaned.slice(0, 237).trimEnd()}...`;
   }
 
-  private formatContextPackForAdvisory(contextPack: SubagentResult["contextPack"]): string | undefined {
+  private formatContextPackForAdvisory(
+    contextPack: SubagentResult["contextPack"],
+  ): string | undefined {
     if (contextPack === undefined) return undefined;
     return `${contextPack.coveragePercent}% of conversation messages supplied; selected ranges ${contextPack.selectedRanges}; ${contextPack.relevantHitCount} relevance hit(s)`;
   }
@@ -720,30 +745,44 @@ Your job:
     // Image context
     const hadImgsFromCtx = !!ctx?.hadImages;
     const descsFromCtx = ctx?.imageDescriptions ?? [];
-    const hadImgs = hadImgsFromCtx || (originalMessages as Array<Record<string, unknown>>).some(m => Array.isArray(m.content) && (m.content as Array<Record<string, unknown>>).some(p => (p as Record<string, unknown>)["type"] === "image_url"));
+    const hadImgs =
+      hadImgsFromCtx ||
+      (originalMessages as Array<Record<string, unknown>>).some(
+        (m) =>
+          Array.isArray(m.content) &&
+          (m.content as Array<Record<string, unknown>>).some(
+            (p) => (p as Record<string, unknown>)["type"] === "image_url",
+          ),
+      );
     const imgDescs = descsFromCtx.length > 0 ? descsFromCtx : [];
 
     const imageContext: unknown[] = [];
     if (hadImgs) {
-      const descText = imgDescs.length > 0
-        ? imgDescs.map((d, i) => `Image ${i + 1} description: ${d}`).join("\n\n")
-        : "(images were present and described by the vision subagent; descriptions have been merged into the conversation)";
+      const descText =
+        imgDescs.length > 0
+          ? imgDescs.map((d, i) => `Image ${i + 1} description: ${d}`).join("\n\n")
+          : "(images were present and described by the vision subagent; descriptions have been merged into the conversation)";
       imageContext.push({
         role: "user",
-        content: `The user provided image(s) in the original request. The images were described by a dedicated vision subagent (kimi-k2.7-code). Use the descriptions below when synthesizing the answer:\n\n${descText}`,
+        content: `The user provided image(s) in the original request. The images were described by a dedicated vision subagent (${ImagePreprocessor.IMAGE_DESCRIPTION_MODEL}). Use the descriptions below when synthesizing the answer:\n\n${descText}`,
       });
     }
 
-    const activeBudget = budget ?? (ctx !== undefined
-      ? this.synthesisContextBudget(ctx, ctx.fusionConfig.fusion.model_routing)
-      : {
-          contextWindow: SYSTEM_DEFAULT_CONTEXT_WINDOW,
-          inputBudgetTokens: Math.max(
-            MIN_SYNTHESIS_INPUT_TOKENS,
-            SYSTEM_DEFAULT_CONTEXT_WINDOW - Math.floor(SYSTEM_DEFAULT_CONTEXT_WINDOW * MAX_OUTPUT_RESERVE_RATIO),
-          ),
-          outputBudgetTokens: Math.floor(SYSTEM_DEFAULT_CONTEXT_WINDOW * MAX_OUTPUT_RESERVE_RATIO),
-        });
+    const activeBudget =
+      budget ??
+      (ctx !== undefined
+        ? this.synthesisContextBudget(ctx, ctx.fusionConfig.fusion.model_routing)
+        : {
+            contextWindow: SYSTEM_DEFAULT_CONTEXT_WINDOW,
+            inputBudgetTokens: Math.max(
+              MIN_SYNTHESIS_INPUT_TOKENS,
+              SYSTEM_DEFAULT_CONTEXT_WINDOW -
+                Math.floor(SYSTEM_DEFAULT_CONTEXT_WINDOW * MAX_OUTPUT_RESERVE_RATIO),
+            ),
+            outputBudgetTokens: Math.floor(
+              SYSTEM_DEFAULT_CONTEXT_WINDOW * MAX_OUTPUT_RESERVE_RATIO,
+            ),
+          });
     const imageTokens = estimateTokens(JSON.stringify(imageContext));
     const maxAdvisoryTokens = this.maxAdvisoryAppendTokens(activeBudget.inputBudgetTokens);
     const boundedAppendedContent = hasSubagentOutputs
@@ -775,12 +814,7 @@ Your job:
       rawAppendedContentLength: appendedContent.length,
     });
 
-    return [
-      systemPrompt,
-      ...pack.messages,
-      ...imageContext,
-      fusionPrompt,
-    ];
+    return [systemPrompt, ...pack.messages, ...imageContext, fusionPrompt];
   }
 
   private maxAdvisoryAppendTokens(inputBudgetTokens: number): number {
@@ -794,8 +828,14 @@ Your job:
     const omittedChars = content.length - maxChars;
     const headChars = Math.floor(maxChars * 0.7);
     const tailChars = Math.max(0, maxChars - headChars);
-    const head = content.slice(0, headChars).replace(/\s+\S*$/, "").trimEnd();
-    const tail = content.slice(content.length - tailChars).replace(/^\S*\s+/, "").trimStart();
+    const head = content
+      .slice(0, headChars)
+      .replace(/\s+\S*$/, "")
+      .trimEnd();
+    const tail = content
+      .slice(content.length - tailChars)
+      .replace(/^\S*\s+/, "")
+      .trimStart();
     return [
       head,
       "",
@@ -805,7 +845,10 @@ Your job:
     ].join("\n");
   }
 
-  private synthesisContextBudget(ctx: FusionRequestContext, modelRouting: string): SynthesisContextBudget {
+  private synthesisContextBudget(
+    ctx: FusionRequestContext,
+    modelRouting: string,
+  ): SynthesisContextBudget {
     const contextWindow = Math.max(
       4096,
       Math.min(ctx.fusionConfig.context_window, resolveDeclaredContextWindow(modelRouting)),
@@ -820,7 +863,6 @@ Your job:
       outputBudgetTokens,
     };
   }
-
 
   private buildSynthesisContextPack(
     originalMessages: unknown[],
@@ -850,15 +892,24 @@ Your job:
     const relevantHits = this.scoreMessages(originalMessages, query).slice(0, relevantTarget);
     for (const hit of relevantHits) add(hit.index, 1);
 
-    for (const index of this.sampleMiddleIndexes(originalMessages.length, firstCount, recentTarget, anchorTarget)) {
+    for (const index of this.sampleMiddleIndexes(
+      originalMessages.length,
+      firstCount,
+      recentTarget,
+      anchorTarget,
+    )) {
       add(index, 3);
     }
 
-    for (let i = Math.max(firstCount, originalMessages.length - recentTarget); i < originalMessages.length; i++) {
+    for (
+      let i = Math.max(firstCount, originalMessages.length - recentTarget);
+      i < originalMessages.length;
+      i++
+    ) {
       add(i, 2);
     }
 
-    let candidates = [...selected.values()];
+    const candidates = [...selected.values()];
     let messages = this.materializeCandidates(candidates);
     let estimatedTokens = estimateMessageTokens(messages);
 
@@ -934,14 +985,22 @@ Your job:
       if (content.length <= maxContentChars) return message;
       return {
         ...msg,
-        content: this.truncateMiddleText(content, maxContentChars, "synthesis context message truncated to fit route budget"),
+        content: this.truncateMiddleText(
+          content,
+          maxContentChars,
+          "synthesis context message truncated to fit route budget",
+        ),
       };
     }
     const serialized = JSON.stringify(content ?? "");
     if (serialized.length <= maxContentChars) return message;
     return {
       ...msg,
-      content: this.truncateMiddleText(serialized, maxContentChars, "synthesis context message truncated to fit route budget"),
+      content: this.truncateMiddleText(
+        serialized,
+        maxContentChars,
+        "synthesis context message truncated to fit route budget",
+      ),
     };
   }
 
@@ -951,12 +1010,21 @@ Your job:
     if (available <= 0) return marker.trim();
     const headChars = Math.max(1, Math.floor(available * 0.65));
     const tailChars = Math.max(1, available - headChars);
-    const head = text.slice(0, headChars).replace(/\s+\S*$/, "").trimEnd();
-    const tail = text.slice(text.length - tailChars).replace(/^\S*\s+/, "").trimStart();
+    const head = text
+      .slice(0, headChars)
+      .replace(/\s+\S*$/, "")
+      .trimEnd();
+    const tail = text
+      .slice(text.length - tailChars)
+      .replace(/^\S*\s+/, "")
+      .trimStart();
     return `${head}${marker}${tail}`;
   }
 
-  private scoreMessages(messages: unknown[], query: string): Array<{ index: number; score: number }> {
+  private scoreMessages(
+    messages: unknown[],
+    query: string,
+  ): Array<{ index: number; score: number }> {
     const terms = query
       .toLowerCase()
       .split(/\W+/)
@@ -1011,7 +1079,9 @@ Your job:
     return choices[0]?.["finish_reason"] as string | undefined;
   }
 
-  private extractUsage(response: Record<string, unknown>): { promptTokens: number; completionTokens: number; totalTokens: number } | undefined {
+  private extractUsage(
+    response: Record<string, unknown>,
+  ): { promptTokens: number; completionTokens: number; totalTokens: number } | undefined {
     const usageObj = response["usage"] as Record<string, unknown> | undefined;
     if (!usageObj) return undefined;
     return {
@@ -1048,7 +1118,10 @@ Your job:
     return hasToolCalls ? null : "";
   }
 
-  private extractStringField(response: Record<string, unknown>, field: "reasoning" | "reasoning_content"): string | undefined {
+  private extractStringField(
+    response: Record<string, unknown>,
+    field: "reasoning" | "reasoning_content",
+  ): string | undefined {
     const choices = response["choices"] as Array<Record<string, unknown>> | undefined;
     if (choices && choices.length > 0) {
       const message = choices[0]?.["message"] as Record<string, unknown> | undefined;

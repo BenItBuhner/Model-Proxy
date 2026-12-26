@@ -1,14 +1,8 @@
 import type { ConfigBundle } from "@model-proxy/contracts/schemas/config-bundle.ts";
 import { matchEnvKeys } from "../providers/env-matcher.ts";
 import { readConfigValues } from "./config-store.ts";
-import {
-  getRawProviderConfig,
-  listProviderConfigs,
-} from "./provider-writer.ts";
-import {
-  getRawModelConfig,
-  listModelConfigs,
-} from "./model-writer.ts";
+import { getRawProviderConfig, listProviderConfigs } from "./provider-writer.ts";
+import { getRawModelConfig, listModelConfigs } from "./model-writer.ts";
 import { privacyConfigLoader, readCustomRulesFile } from "../privacy/config.ts";
 
 /**
@@ -44,12 +38,9 @@ export function exportBundle(): ConfigBundle {
   const apiKeys: Record<string, Array<{ env_var: string; value: string }>> = {};
   let totalApiKeys = 0;
   for (const provider of providers) {
-    const providerName =
-      typeof provider.name === "string" ? provider.name : undefined;
+    const providerName = typeof provider.name === "string" ? provider.name : undefined;
     if (providerName === undefined) continue;
-    const apiKeysCfg = (provider.api_keys as
-      | { env_var_patterns?: unknown }
-      | undefined) ?? {};
+    const apiKeysCfg = (provider.api_keys as { env_var_patterns?: unknown } | undefined) ?? {};
     const patterns = Array.isArray(apiKeysCfg.env_var_patterns)
       ? (apiKeysCfg.env_var_patterns as string[])
       : [];

@@ -50,10 +50,7 @@ export function getProviderConfigContextWindow(
     const entry = (models as Record<string, unknown>)[upstreamModelId];
     if (entry === null || typeof entry !== "object") return undefined;
     const record = entry as Record<string, unknown>;
-    return (
-      asPositiveInt(record["context_length"]) ??
-      asPositiveInt(record["context_window"])
-    );
+    return asPositiveInt(record["context_length"]) ?? asPositiveInt(record["context_window"]);
   } catch {
     return undefined;
   }
@@ -81,10 +78,7 @@ export async function resolveContextWindow(logicalModel: string): Promise<number
   const upstream = await getUpstreamContextWindow(primary.provider, primary.model);
   if (upstream !== undefined) return upstream;
 
-  const providerCatalog = getProviderConfigContextWindow(
-    primary.provider,
-    primary.model,
-  );
+  const providerCatalog = getProviderConfigContextWindow(primary.provider, primary.model);
   if (providerCatalog !== undefined) return providerCatalog;
 
   const routeOverride = routeConfigContextWindow(primary, cfg);

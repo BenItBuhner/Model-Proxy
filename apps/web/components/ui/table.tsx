@@ -11,18 +11,14 @@ export function Table({
   className?: string;
 }): React.ReactElement {
   return (
-    <div className={cn("overflow-x-auto font-mono text-[12px]", className)}>
+    <div className={cn("overflow-x-auto text-[13px]", className)}>
       <table className="w-full border-collapse">{children}</table>
     </div>
   );
 }
 
 export function Thead({ children }: { children: ReactNode }): React.ReactElement {
-  return (
-    <thead className="bg-ink-700 text-bone-500">
-      {children}
-    </thead>
-  );
+  return <thead className="text-bone-500">{children}</thead>;
 }
 
 export function Th({
@@ -37,7 +33,7 @@ export function Th({
   return (
     <th
       className={cn(
-        "border-b border-ink-500 px-4 py-2 text-[10px] uppercase tracking-[0.14em] font-normal",
+        "border-b border-ink-500 px-4 py-2.5 text-xs font-medium",
         align === "right" && "text-right",
         align === "center" && "text-center",
         align === "left" && "text-left",
@@ -63,8 +59,8 @@ export function Tr({
   return (
     <tr
       className={cn(
-        "border-b border-ink-500 transition-colors",
-        onClick !== undefined && "cursor-pointer hover:bg-ink-700/60",
+        "border-b border-ink-500 transition-colors last:border-b-0",
+        onClick !== undefined && "cursor-pointer hover:bg-ink-700/70",
         className,
       )}
       onClick={onClick}
@@ -78,7 +74,7 @@ export function Tr({
 export function Td({
   children,
   align = "left",
-  mono = true,
+  mono = false,
   className,
   title,
 }: {
@@ -91,10 +87,10 @@ export function Td({
   return (
     <td
       className={cn(
-        "px-4 py-2.5 text-bone-700",
+        "px-4 py-2.5 text-bone-700 tabular-nums",
         align === "right" && "text-right",
         align === "center" && "text-center",
-        mono ? "font-mono" : "font-sans",
+        mono ? "font-mono text-[12px]" : "font-sans",
         className,
       )}
       title={title}
@@ -113,10 +109,7 @@ export function EmptyRow({
 }): React.ReactElement {
   return (
     <tr>
-      <td
-        colSpan={colSpan}
-        className="px-4 py-16 text-center font-mono text-[11px] uppercase tracking-[0.16em] text-bone-300"
-      >
+      <td colSpan={colSpan} className="px-4 py-16 text-center text-[13px] text-bone-300">
         {children}
       </td>
     </tr>

@@ -12,6 +12,7 @@ import { resetKeyState } from "../src/providers/api-key-manager.ts";
 import { createApp } from "../src/server/app.ts";
 import { resetRequestLogForTests } from "../src/server/request-log.ts";
 import { setStorageRootForTests } from "../src/storage/storage-paths.ts";
+import { resetLimitStoreForTests } from "../src/storage/limit-store.ts";
 
 /**
  * End-to-end routing check for the shipped `transcribe-1` configuration. The
@@ -47,7 +48,10 @@ interface UpstreamCall {
 beforeAll(() => {
   mkdirSync(join(tmpRoot, "providers"), { recursive: true });
   mkdirSync(join(tmpRoot, "audio-models"), { recursive: true });
-  copyFileSync(join(repoConfig, "providers", "gemini.json"), join(tmpRoot, "providers", "gemini.json"));
+  copyFileSync(
+    join(repoConfig, "providers", "gemini.json"),
+    join(tmpRoot, "providers", "gemini.json"),
+  );
   copyFileSync(join(repoConfig, "providers", "groq.json"), join(tmpRoot, "providers", "groq.json"));
   copyFileSync(
     join(repoConfig, "audio-models", "transcribe-1.json"),
@@ -74,6 +78,7 @@ afterEach(() => {
   resetKeyState("gemini");
   resetKeyState("groq");
   resetRequestLogForTests();
+  resetLimitStoreForTests();
   rmWithRetry(join(tmpRoot, ".storage"), { recursive: true, force: true });
 });
 
@@ -102,7 +107,9 @@ describe("transcribe-1 shipped configuration", () => {
     // Gemini Transcribe went from ~2 s to 15-30 s (and 503s) in Oct 2026, past Murmur's gateway
     // budget; Groq Whisper answers in well under a second, so it leads and Gemini is the backstop.
     const config = audioModelConfigLoader.loadConfig("transcribe-1");
-    expect(config.audio_routings.map((route) => `${route.provider}/${route.model}/${route.format}`)).toEqual([
+    expect(
+      config.audio_routings.map((route) => `${route.provider}/${route.model}/${route.format}`),
+    ).toEqual([
       "groq/whisper-large-v3/openai_audio",
       "groq/whisper-large-v3-turbo/openai_audio",
       "gemini/gemini-3.5-transcribe/gemini_transcribe",
@@ -124,7 +131,9 @@ describe("transcribe-1 routing order", () => {
 
   test("falls back to whisper-large-v3-turbo when whisper-large-v3 fails", async () => {
     const calls = mockUpstream((_url, form) =>
-      form?.get("model") === "whisper-large-v3" ? new Response("busy", { status: 503 }) : groqOk("hello from turbo"),
+      form?.get("model") === "whisper-large-v3"
+        ? new Response("busy", { status: 503 })
+        : groqOk("hello from turbo"),
     );
     const res = await transcribe({ model: "transcribe-1" });
     expect(res.status).toBe(200);
@@ -196,7 +205,11 @@ describe("transcribe-1 capability routing", () => {
     const fd = new FormData();
     fd.set("model", "transcribe-1");
     fd.set("url", "https://example.com/audio.mp3");
-    const res = await app.request("/v1/audio/transcriptions", { method: "POST", headers: auth(), body: fd });
+    const res = await app.request("/v1/audio/transcriptions", {
+      method: "POST",
+      headers: auth(),
+      body: fd,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ text: "from url" });
     expect(calls.map((call) => call.url)).toEqual([GROQ_URL]);
@@ -246,7 +259,9 @@ function geminiOk(
 ): Response {
   const part: Record<string, unknown> = { text };
   if (words !== undefined) part.audioTranscription = { words };
-  return json({ candidates: [{ content: { parts: [part], role: "model" }, finishReason: "STOP" }] });
+  return json({
+    candidates: [{ content: { parts: [part], role: "model" }, finishReason: "STOP" }],
+  });
 }
 
 function geminiError(status: number, code: string, message: string): Response {
@@ -269,7 +284,8 @@ function mockUpstream(
 ): UpstreamCall[] {
   const calls: UpstreamCall[] = [];
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((value, key) => {
       headers[key.toLowerCase()] = value;

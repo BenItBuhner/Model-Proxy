@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="${MODEL_PROXY_ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.bluegreen.yml"
 ACTIVE_FILE="$ROOT_DIR/deploy/caddy/upstreams/active.caddy"
 STATE_FILE="$ROOT_DIR/deploy/bluegreen-state.env"
@@ -26,6 +26,10 @@ Commands:
 
 Environment:
   MODEL_PROXY_IMAGE_TAG         Override the image tag built during deploy.
+  MODEL_PROXY_ROOT_DIR          Deployment directory (compose file, data, config);
+                                defaults to this script's checkout.
+  MODEL_PROXY_PREBUILT_IMAGE    Deploy this existing image instead of building one
+                                (e.g. built and tested from a clean checkout).
   MODEL_PROXY_READY_TIMEOUT     Seconds to wait for readiness (default: 120).
   MODEL_PROXY_STOP_TIMEOUT      Seconds to let the old color drain (default: 300).
 EOF
@@ -41,6 +45,12 @@ require_tool() {
 require_tools() {
   require_tool docker
   require_tool curl
+}
+
+ensure_active_file() {
+  if [[ ! -f "$ACTIVE_FILE" ]]; then
+    install -m 0644 "$ACTIVE_FILE.example" "$ACTIVE_FILE"
+  fi
 }
 
 read_active_color() {
@@ -99,9 +109,19 @@ EOF
   mv "$tmp" "$ACTIVE_FILE"
 }
 
+# Start the frontdoor only if it is not already running. Recreating a running
+# frontdoor (or one owned by another compose project) would drop traffic.
+ensure_frontdoor() {
+  if ! frontdoor_running; then
+    compose up -d frontdoor
+  fi
+}
+
 reload_frontdoor() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if compose exec -T frontdoor caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+    # docker exec by container name: the frontdoor may have been created by a
+    # different compose project label than the backends.
+    if docker exec model-proxy-frontdoor caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
       return
     fi
     sleep 1
@@ -289,7 +309,7 @@ After that first cutover, future 'deploy' runs switch blue/green without the por
 EOF
     exit 1
   fi
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$active"
   write_state "$active" "$image" "$(other_color "$active")" ""
@@ -301,14 +321,22 @@ cmd_deploy() {
   active="$(read_active_color)"
   inactive="$(other_color "$active")"
   old_image="$(container_image "$active")"
-  id="$(build_id)"
-  new_image="${MODEL_PROXY_IMAGE_TAG:-model-proxy:$id}"
+  id="${MODEL_PROXY_BUILD_ID:-$(build_id)}"
+  new_image="${MODEL_PROXY_PREBUILT_IMAGE:-${MODEL_PROXY_IMAGE_TAG:-model-proxy:$id}}"
   ready_timeout="${MODEL_PROXY_READY_TIMEOUT:-$DEFAULT_READY_TIMEOUT_SECONDS}"
   stop_timeout="${MODEL_PROXY_STOP_TIMEOUT:-$DEFAULT_STOP_TIMEOUT_SECONDS}"
 
   echo "active color: $active"
   echo "deploying new image $new_image to proxy-$inactive"
-  docker build -t "$new_image" "$ROOT_DIR"
+  if [[ -n "${MODEL_PROXY_PREBUILT_IMAGE:-}" ]]; then
+    if ! docker image inspect "$new_image" >/dev/null 2>&1; then
+      echo "prebuilt image $new_image not found" >&2
+      exit 1
+    fi
+    echo "using prebuilt image $new_image (no build)"
+  else
+    docker build -t "$new_image" "$ROOT_DIR"
+  fi
 
   MODEL_PROXY_IMAGE="$new_image" MODEL_PROXY_BUILD_ID="$id" \
     compose up -d --no-deps --force-recreate "proxy-$inactive"
@@ -317,7 +345,7 @@ cmd_deploy() {
 
   echo "switching frontdoor to proxy-$inactive"
   write_active_upstream "$inactive"
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$inactive"
 
@@ -359,7 +387,7 @@ cmd_rollback() {
   wait_ready "$target" "$ready_timeout"
 
   write_active_upstream "$target"
-  compose up -d frontdoor
+  ensure_frontdoor
   reload_frontdoor
   wait_frontdoor_color "$target"
 
@@ -378,8 +406,8 @@ main() {
   require_tools
   case "${1:-}" in
     status) cmd_status ;;
-    bootstrap) cmd_bootstrap ;;
-    deploy) cmd_deploy ;;
+    bootstrap) ensure_active_file; cmd_bootstrap ;;
+    deploy) ensure_active_file; cmd_deploy ;;
     rollback) cmd_rollback ;;
     -h|--help|help|"") usage ;;
     *) echo "unknown command: $1" >&2; usage; exit 1 ;;

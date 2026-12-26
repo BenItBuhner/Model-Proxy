@@ -6,103 +6,125 @@ import { Panel } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, StatusDot } from "@/components/ui/badge";
-import { getEnv, saveEnv, type EnvEntry } from "@/lib/endpoints";
-
-interface RowDraft {
-  key: string;
-  value: string;
-  masked: boolean;
-  touched: boolean;
-}
+import { getEnv, saveEnv } from "@/lib/endpoints";
+import {
+  addEnvRow,
+  applyEnvSnapshot,
+  envDraftFromEntries,
+  envEntriesForSave,
+  removeEnvRow,
+  updateEnvRow,
+  type EnvDraftState,
+} from "./env-draft-state";
 
 export function EnvBody({ embedded = false }: { embedded?: boolean }): React.ReactElement {
-  const [rows, setRows] = useState<RowDraft[]>([]);
-  const [path, setPath] = useState<string>("");
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [status, setStatus] = useState<string | undefined>(undefined);
-  const [revealed, setRevealed] = useState<boolean>(false);
+  const [draft, setDraft] = useState<EnvDraftState>({ rows: [], dirty: false });
+  const [path, setPath] = useState("");
+  const [error, setError] = useState<string | undefined>();
+  const [status, setStatus] = useState<string | undefined>();
+  const [revealed, setRevealed] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const result = await getEnv(revealed);
-      setPath(result.path);
-      setRows(
-        result.entries.map((entry: EnvEntry) => ({
-          key: entry.key,
-          value: entry.value,
-          masked: entry.masked,
-          touched: false,
-        })),
-      );
-      setError(undefined);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [revealed]);
+  const draftRef = useRef(draft);
+  const revealedRef = useRef(revealed);
+  const loadSequenceRef = useRef(0);
 
-  const dirtyRef = useRef(false);
-  useEffect(() => {
-    dirtyRef.current = rows.some((row) => row.touched);
-  }, [rows]);
+  const commitDraft = useCallback((next: EnvDraftState): void => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  const load = useCallback(
+    async (reveal = revealedRef.current, force = false): Promise<void> => {
+      if (!force && draftRef.current.dirty) return;
+      const sequence = ++loadSequenceRef.current;
+      try {
+        const result = await getEnv(reveal);
+        if (sequence !== loadSequenceRef.current) return;
+        const current = draftRef.current;
+        const next = force
+          ? envDraftFromEntries(result.entries, reveal)
+          : applyEnvSnapshot(current, result.entries, reveal);
+        if (next !== current) commitDraft(next);
+        setPath(result.path);
+        setError(undefined);
+      } catch (err) {
+        if (sequence === loadSequenceRef.current) setError((err as Error).message);
+      }
+    },
+    [commitDraft],
+  );
 
   useEffect(() => {
     void load();
-    const id = setInterval(() => {
-      if (!dirtyRef.current) void load();
-    }, 5000);
-    return () => clearInterval(id);
+    const id = setInterval(() => void load(), 5000);
+    return () => {
+      loadSequenceRef.current += 1;
+      clearInterval(id);
+    };
   }, [load]);
 
-  function updateRow(index: number, patch: Partial<RowDraft>): void {
-    setRows((prev) => {
-      const next = [...prev];
-      const prevRow = next[index];
-      if (prevRow === undefined) return prev;
-      next[index] = { ...prevRow, ...patch, touched: true };
-      return next;
-    });
+  function changeRow(index: number, patch: { key?: string; value?: string }): void {
+    commitDraft(updateEnvRow(draftRef.current, index, patch));
+    setStatus(undefined);
   }
 
   function addRow(): void {
-    setRows((prev) => [
-      ...prev,
-      { key: "", value: "", masked: false, touched: true },
-    ]);
+    commitDraft(addEnvRow(draftRef.current));
+    setStatus(undefined);
   }
 
   function removeRow(index: number): void {
-    setRows((prev) => prev.filter((_, i) => i !== index));
+    commitDraft(removeEnvRow(draftRef.current, index));
+    setStatus(undefined);
+  }
+
+  function toggleRevealed(): void {
+    // Revealing needs a fresh snapshot, which would discard local edits; the
+    // button is disabled while the draft is dirty.
+    if (draftRef.current.dirty) return;
+    const next = !revealedRef.current;
+    revealedRef.current = next;
+    setRevealed(next);
+    void load(next, true);
   }
 
   async function persist(): Promise<void> {
+    if (saving) return;
+    setSaving(true);
     setStatus("saving…");
     try {
-      const entries = rows
-        .filter((r) => r.key.trim().length > 0)
-        .map((r) => ({ key: r.key.trim(), value: r.value }));
-      const result = await saveEnv(entries);
+      const result = await saveEnv(envEntriesForSave(draftRef.current));
       setStatus(
         result.skipped.length > 0
           ? `saved · ${result.applied} applied · ${result.skipped.length} skipped`
           : `saved · ${result.applied} applied`,
       );
-      await load();
+      await load(revealedRef.current, true);
     } catch (err) {
       setStatus(`error: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
     }
   }
 
-  const total = rows.length;
-
+  const rows = draft.rows;
   const actions = (
     <>
-      <Button variant="outline" onClick={() => setRevealed((v) => !v)}>
-        {revealed ? "hide secrets" : "reveal secrets"}
+      <Button
+        variant="outline"
+        onClick={toggleRevealed}
+        disabled={saving || draft.dirty}
+        title={draft.dirty ? "save or discard edits before revealing secrets" : undefined}
+      >
+        {revealed ? "Hide secrets" : "Reveal secrets"}
       </Button>
-      <Button variant="outline" onClick={addRow}>
+      <Button variant="outline" onClick={addRow} disabled={saving}>
         + row
       </Button>
-      <Button onClick={persist}>save</Button>
+      <Button onClick={persist} disabled={saving}>
+        {saving ? "Saving…" : "Save"}
+      </Button>
     </>
   );
 
@@ -120,19 +142,19 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
       )}
 
       {error !== undefined ? (
-        <div className="mb-6 flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
 
       <Panel
-        title={`env (${total})`}
+        title={`Variables (${rows.length})${draft.dirty ? " · unsaved" : ""}`}
         accent
         subtitle={path}
         toolbar={
           status !== undefined ? (
-            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
+            <span className="text-xs text-bone-300" role="status">
               {status}
             </span>
           ) : null
@@ -140,44 +162,68 @@ export function EnvBody({ embedded = false }: { embedded?: boolean }): React.Rea
       >
         <div className="divide-y divide-ink-500">
           {rows.length === 0 ? (
-            <div className="p-12 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
-              no entries · click + row to add
+            <div className="p-12 text-center text-xs text-bone-300">
+              {draft.dirty
+                ? "All rows marked for deletion · save to apply"
+                : "No entries · click + row to add"}
             </div>
           ) : (
-            rows.map((row, index) => (
-              <div
-                key={index}
-                className="grid grid-cols-[minmax(0,3fr)_minmax(0,6fr)_auto] items-center gap-3 px-5 py-3"
-              >
-                <Input
-                  value={row.key}
-                  onChange={(event) => updateRow(index, { key: event.target.value.toUpperCase() })}
-                  placeholder="VAR_NAME"
-                  monospace
-                />
-                <div className="relative">
-                  <Input
-                    value={row.value}
-                    onChange={(event) => updateRow(index, { value: event.target.value })}
-                    placeholder={row.masked ? "(value hidden)" : "value"}
-                    monospace
-                    type={row.masked && !revealed ? "password" : "text"}
-                  />
-                  {row.masked && !revealed ? (
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2">
-                      <Badge tone="warning">secret</Badge>
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  onClick={() => removeRow(index)}
-                  className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300 transition-colors hover:text-alert-500"
-                  title="remove row"
+            rows.map((row, index) => {
+              const keyId = `env-key-${index}`;
+              const valueId = `env-value-${index}`;
+              return (
+                <div
+                  key={index}
+                  className="grid grid-cols-[minmax(0,3fr)_minmax(0,6fr)_auto] items-center gap-3 px-5 py-3"
                 >
-                  remove
-                </button>
-              </div>
-            ))
+                  <div>
+                    <label className="sr-only" htmlFor={keyId}>
+                      Environment variable name, row {index + 1}
+                    </label>
+                    <Input
+                      id={keyId}
+                      value={row.key}
+                      disabled={saving}
+                      onChange={(event) =>
+                        changeRow(index, { key: event.target.value.toUpperCase() })
+                      }
+                      placeholder="VAR_NAME"
+                      monospace
+                    />
+                  </div>
+                  <div className="relative">
+                    <label className="sr-only" htmlFor={valueId}>
+                      Environment variable value, row {index + 1}
+                    </label>
+                    <Input
+                      id={valueId}
+                      // A hidden row holds the server's masked display text;
+                      // never let typing append to it.
+                      value={row.hidden ? "" : row.value}
+                      disabled={saving}
+                      onChange={(event) => changeRow(index, { value: event.target.value })}
+                      placeholder={row.hidden ? `${row.value} · unchanged` : "value"}
+                      monospace
+                      type={row.masked && !revealed ? "password" : "text"}
+                    />
+                    {row.masked && !revealed ? (
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2">
+                        <Badge tone="warning">Secret</Badge>
+                      </span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => removeRow(index)}
+                    className="text-xs text-bone-300 transition-colors hover:text-alert-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40 disabled:opacity-40"
+                    title="Remove row"
+                  >
+                    remove<span className="sr-only"> row {index + 1}</span>
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </Panel>

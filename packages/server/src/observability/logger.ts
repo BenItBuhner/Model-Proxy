@@ -32,7 +32,12 @@ export function getLogLevel(): LogLevel {
   return currentLevel;
 }
 
-function emit(level: LogLevel, scope: string, message: string, fields?: Record<string, unknown>): void {
+function emit(
+  level: LogLevel,
+  scope: string,
+  message: string,
+  fields?: Record<string, unknown>,
+): void {
   if (LEVELS[level] < LEVELS[currentLevel]) return;
   const line = {
     ts: new Date().toISOString(),

@@ -7,11 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Badge, StatusDot } from "@/components/ui/badge";
-import {
-  listAudioModels,
-  transcribeAudio,
-  type AudioTranscriptionResult,
-} from "@/lib/audio-api";
+import { listAudioModels, transcribeAudio, type AudioTranscriptionResult } from "@/lib/audio-api";
 import { generateRequestId, openEventStream } from "@/lib/test-dispatch";
 import type { RequestEvent } from "@model-proxy/contracts/api/events.ts";
 
@@ -19,11 +15,7 @@ const FORMATS = ["json", "text", "verbose_json", "srt", "vtt"] as const;
 const LEVEL_BAR_COUNT = 28;
 const IDLE_LEVELS: number[] = Array.from({ length: LEVEL_BAR_COUNT }, () => 0);
 
-export function AudioBody({
-  embedded = false,
-}: {
-  embedded?: boolean;
-}): React.ReactElement {
+export function AudioBody({ embedded = false }: { embedded?: boolean }): React.ReactElement {
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState("transcribe-1");
   const [responseFormat, setResponseFormat] = useState("json");
@@ -50,9 +42,7 @@ export function AudioBody({
   const audioProcessorRef = useRef<ScriptProcessorNode | undefined>(undefined);
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const recordingSampleRateRef = useRef(16000);
-  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(
-    undefined,
-  );
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const levelsRef = useRef<number[]>(IDLE_LEVELS.slice());
   const levelFrameRef = useRef<number | undefined>(undefined);
   const [levels, setLevels] = useState<number[]>(IDLE_LEVELS);
@@ -95,7 +85,7 @@ export function AudioBody({
         const ids = res.data.map((item) => item.id);
         setModels(ids);
         setModel((current) =>
-          ids.length > 0 && !ids.includes(current) ? ids[0] ?? current : current,
+          ids.length > 0 && !ids.includes(current) ? (ids[0] ?? current) : current,
         );
       })
       .catch((err) => setStatus(`model load failed: ${(err as Error).message}`));
@@ -212,11 +202,9 @@ export function AudioBody({
     } catch (err) {
       cleanupRecorder();
       setRecordingState("error");
-      setRecordingStatus(
-        err instanceof Error ? err.message : "microphone permission failed",
-      );
+      setRecordingStatus(err instanceof Error ? err.message : "microphone permission failed");
     }
-  }, [cleanupRecorder, stopRecordingTimer]);
+  }, [cleanupRecorder]);
 
   const stopRecording = useCallback(() => {
     if (recordingState === "recording") {
@@ -272,7 +260,7 @@ export function AudioBody({
 
       <div className="grid gap-6 xl:grid-cols-[minmax(280px,0.75fr)_minmax(0,1.25fr)]">
         <Panel
-          title="transcription request"
+          title="Transcription request"
           subtitle="OpenAI-compatible multipart input"
           className="overflow-hidden"
         >
@@ -280,7 +268,7 @@ export function AudioBody({
             <div className="overflow-hidden bg-ink-900 shadow-edge">
               <div className="flex items-center justify-between gap-4 border-b border-ink-500 px-4 py-3">
                 <div>
-                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-bone-500">
+                  <div className="flex items-center gap-2 text-xs text-bone-500">
                     <StatusDot
                       tone={
                         recordingState === "recording"
@@ -295,8 +283,8 @@ export function AudioBody({
                     Voice recorder
                   </div>
                   <p className="mt-1 text-sm text-bone-500">
-                    Record directly from your microphone, preview it, then send it
-                    through the selected transcription route.
+                    Record directly from your microphone, preview it, then send it through the
+                    selected transcription route.
                   </p>
                 </div>
                 <Badge
@@ -322,9 +310,7 @@ export function AudioBody({
                   {levels.map((level, index) => {
                     const scaled = Math.min(1, Math.sqrt(level) * 2.6);
                     const isActive = recordingState === "recording";
-                    const pixels = isActive
-                      ? Math.max(3, Math.round(scaled * 52))
-                      : 3;
+                    const pixels = isActive ? Math.max(3, Math.round(scaled * 52)) : 3;
                     return (
                       <span
                         key={index}
@@ -345,7 +331,9 @@ export function AudioBody({
                   <Button
                     type="button"
                     onClick={startRecording}
-                    disabled={busy || recordingState === "requesting" || recordingState === "recording"}
+                    disabled={
+                      busy || recordingState === "requesting" || recordingState === "recording"
+                    }
                     variant={recordingState === "ready" ? "outline" : "primary"}
                   >
                     {recordingState === "requesting" ? "Requesting" : "Record voice"}
@@ -366,17 +354,11 @@ export function AudioBody({
                   >
                     Clear audio
                   </Button>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-bone-300">
-                    {recordingStatus}
-                  </span>
+                  <span className="text-xs text-bone-300">{recordingStatus}</span>
                 </div>
 
                 {recordedUrl !== undefined ? (
-                  <audio
-                    controls
-                    src={recordedUrl}
-                    className="w-full accent-phosphor-500"
-                  >
+                  <audio controls src={recordedUrl} className="w-full accent-bone-900">
                     <track kind="captions" />
                   </audio>
                 ) : null}
@@ -403,7 +385,7 @@ export function AudioBody({
                 }}
               />
               {file !== undefined ? (
-                <p className="mt-2 font-mono text-[11px] text-bone-300">
+                <p className="mt-2 text-xs text-bone-300">
                   {file.name} · {Math.ceil(file.size / 1024)} KB
                 </p>
               ) : null}
@@ -418,7 +400,7 @@ export function AudioBody({
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
                 disabled={models.length === 0}
-                className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 rounded-lg"
               >
                 {models.map((id) => (
                   <option key={id} value={id}>
@@ -435,7 +417,7 @@ export function AudioBody({
                   id="audio-format"
                   value={responseFormat}
                   onChange={(event) => setResponseFormat(event.target.value)}
-                  className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none"
+                  className="h-9 w-full bg-ink-700 px-3 font-mono text-[12px] text-bone-900 shadow-edge focus:shadow-edge-phosphor focus:outline-none rounded-lg"
                 >
                   {FORMATS.map((format) => (
                     <option key={format} value={format}>
@@ -478,7 +460,7 @@ export function AudioBody({
                   monospace
                 />
               </div>
-              <label className="flex min-w-36 cursor-pointer items-end gap-3 pb-2 font-mono text-[11px] uppercase tracking-[0.14em] text-bone-500">
+              <label className="flex min-w-36 cursor-pointer items-end gap-3 pb-2 text-xs text-bone-500">
                 <input
                   type="checkbox"
                   checked={stream}
@@ -495,8 +477,10 @@ export function AudioBody({
               <Button type="button" variant="outline" onClick={stop} disabled={!busy}>
                 Stop
               </Button>
-              <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-bone-300">
-                <StatusDot tone={busy ? "phosphor" : status.startsWith("error") ? "danger" : "muted"} />
+              <span className="flex items-center gap-2 text-xs text-bone-300">
+                <StatusDot
+                  tone={busy ? "phosphor" : status.startsWith("error") ? "danger" : "muted"}
+                />
                 {status}
               </span>
             </div>
@@ -505,7 +489,7 @@ export function AudioBody({
 
         <div className="grid min-h-[620px] gap-6 xl:grid-rows-[minmax(320px,1fr)_260px]">
           <Panel
-            title="transcript"
+            title="Transcript"
             subtitle="Response body from the selected audio route"
             className="min-h-0"
             bodyClassName="min-h-0"
@@ -513,7 +497,7 @@ export function AudioBody({
             <div className="flex h-full min-h-0 flex-col gap-3">
               <div className="flex flex-wrap gap-2">
                 <Badge tone={result !== undefined && result.status < 400 ? "phosphor" : "muted"}>
-                  status {result?.status ?? "-"}
+                  Status {result?.status ?? "-"}
                 </Badge>
                 <Badge tone="muted">{result?.contentType || "no response yet"}</Badge>
               </div>
@@ -523,13 +507,8 @@ export function AudioBody({
             </div>
           </Panel>
 
-          <Panel title="events" className="min-h-0" bodyClassName="h-full p-0">
-            <EventTimeline
-              events={events}
-              live={busy}
-              onClear={() => setEvents([])}
-              compact
-            />
+          <Panel title="Events" className="min-h-0" bodyClassName="h-full p-0">
+            <EventTimeline events={events} live={busy} onClear={() => setEvents([])} compact />
           </Panel>
         </div>
       </div>
@@ -545,7 +524,9 @@ function renderResult(body: unknown, streamText: string): string {
 }
 
 function formatSeconds(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+  const minutes = Math.floor(totalSeconds / 60)
+    .toString()
+    .padStart(2, "0");
   const seconds = (totalSeconds % 60).toString().padStart(2, "0");
   return `${minutes}:${seconds}`;
 }
@@ -585,5 +566,3 @@ function writeAscii(view: DataView, offset: number, text: string): void {
     view.setUint8(offset + index, text.charCodeAt(index));
   }
 }
-
-

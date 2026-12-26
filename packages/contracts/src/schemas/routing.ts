@@ -9,6 +9,9 @@ export const RouteCapabilitiesSchema = z
   .object({
     /** Whether this route can accept image/multimodal chat content. */
     multimodal: z.boolean().optional(),
+    /** Optional deployment metadata advertised to MP Connect peers. */
+    tools: z.boolean().optional(),
+    streaming: z.boolean().optional(),
   })
   .strict();
 
@@ -20,7 +23,7 @@ export type RouteCapabilities = z.infer<typeof RouteCapabilitiesSchema>;
  */
 export const RouteConfigSchema = z
   .object({
-    wire_protocol: z.enum(["openai", "anthropic", "responses"]).optional(),
+    wire_protocol: z.enum(["openai", "anthropic", "responses", "decisions"]).optional(),
     route_id: z.string().min(1).optional(),
     access_tags: z.array(z.string().min(1)).optional(),
     provider: z.string().min(1),
@@ -30,7 +33,16 @@ export const RouteConfigSchema = z
     timeout_seconds: z.number().int().positive().optional(),
     /** Optional override for non-streaming calls, where the upstream header wait covers the whole generation. `timeout_seconds` then acts as a streaming time-to-first-byte budget. */
     nonstream_timeout_seconds: z.number().int().positive().optional(),
+    /**
+     * Streaming only: max silence (seconds) between upstream SSE payloads after
+     * the first payload has arrived. `timeout_seconds` stays the first-token /
+     * response-header budget. Omitted = legacy mid-stream window
+     * max(120 s, `timeout_seconds`).
+     */
+    stream_idle_timeout_seconds: z.number().int().positive().optional(),
     cooldown_seconds: z.number().int().nonnegative().optional(),
+    /** Per-key in-flight cap for this route; overrides the provider's `concurrency.max_concurrent_requests_per_key`. */
+    max_concurrent_requests_per_key: z.number().int().positive().optional(),
     /** Override context window (tokens) when upstream catalog lacks this route's model. */
     context_window: z.number().int().positive().optional(),
     /** Declared route capabilities used for request-aware preflight routing. */
@@ -40,9 +52,9 @@ export const RouteConfigSchema = z
     /** Auth mode override for providers like OpenCode Zen (`public` = Bearer public). */
     auth_mode: z.enum(["public", "key"]).optional(),
     /** Route-level body fields used only when the request omits that OpenAI field. */
-    openai_body_defaults: z.record(z.unknown()).optional(),
+    openai_body_defaults: z.record(z.string(), z.unknown()).optional(),
     /** Route-level body fields merged into OpenAI-compatible chat requests. */
-    openai_body_extensions: z.record(z.unknown()).optional(),
+    openai_body_extensions: z.record(z.string(), z.unknown()).optional(),
     /** Optional cost assumptions for analytics. */
     pricing: PricingConfigSchema.optional(),
     /**
@@ -58,6 +70,36 @@ export const RouteConfigSchema = z
         base_delay_seconds: z.number().positive().default(2),
         max_delay_seconds: z.number().positive().default(20),
         max_total_seconds: z.number().positive().default(50),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Retry THIS route (rotating keys, exponential backoff with jitter) on
+     * transient upstream failures: overload / queue-full 503s, 502/504/529,
+     * 429, timeouts, and streams that stalled or closed before the first byte
+     * reached the client. No new attempt starts once `max_total_seconds` have
+     * elapsed since the first attempt; then the next route (if any) or a clean
+     * error. Never retries after streamed output was sent to the client.
+     */
+    overload_retry: z
+      .object({
+        max_total_seconds: z.number().positive().max(1800).default(300),
+        base_delay_seconds: z.number().positive().default(2),
+        max_delay_seconds: z.number().positive().default(15),
+        max_passes: z.number().int().min(1).max(500).default(100),
+        /**
+         * Extra passes allowed after a first-token / no-response timeout on
+         * this route within one request (0 = never retry a timeout). Other
+         * transient failures (429 / 503 / 502 ...) are unaffected. The first
+         * attempt always gets the full configured timeout.
+         */
+        max_timeout_retries: z.number().int().min(0).max(20).default(1),
+        /**
+         * No new retry attempt starts unless at least this much of
+         * `max_total_seconds` remains; retry attempts are also capped to the
+         * remaining budget. Default: min(30, max_total_seconds / 10).
+         */
+        min_attempt_seconds: z.number().positive().optional(),
       })
       .strict()
       .optional(),
@@ -106,7 +148,7 @@ export type ModelRoutingConfig = z.infer<typeof ModelRoutingConfigSchema>;
  */
 export interface ResolvedRoute {
   sourceLogicalModel: string;
-  wireProtocol: "openai" | "anthropic" | "responses";
+  wireProtocol: "openai" | "anthropic" | "responses" | "decisions";
   provider: string;
   model: string;
   baseUrl: string | undefined;
@@ -115,6 +157,8 @@ export interface ResolvedRoute {
   timeoutSeconds: number;
   /** Non-streaming override for `timeoutSeconds` (route `nonstream_timeout_seconds`). */
   nonstreamTimeoutSeconds?: number;
+  /** Mid-stream idle window for streaming (route `stream_idle_timeout_seconds`). */
+  streamIdleTimeoutSeconds?: number;
   cooldownSeconds: number;
   /** HTTP(S) egress proxy URL for this attempt (Bun fetch `proxy` option). */
   egressProxyUrl?: string;
@@ -122,6 +166,10 @@ export interface ResolvedRoute {
   egressProxyEnvVar?: string;
   /** Extra headers forwarded to the upstream provider (e.g. x-opencode-*). */
   extraHeaders?: Record<string, string>;
+  /** Inbound client headers (credentials stripped), for passthrough transports. */
+  clientHeaders?: Record<string, string>;
+  /** Conversation identity for subscription-pool session affinity. */
+  sessionKey?: string;
   /** Route-level OpenAI body defaults applied before the client request. */
   openaiBodyDefaults?: Record<string, unknown>;
   /** Route-level body fields merged into OpenAI-compatible chat requests. */
@@ -153,6 +201,17 @@ export class RoutingError extends Error {
   readonly logicalModel: string;
   readonly attemptedRoutes: Attempt[];
   readonly errors: Array<Record<string, unknown>>;
+  /**
+   * Decisions requests only: the raw upstream HTTP error (status + body) of the
+   * last route attempt that got an HTTP error response, so the decisions route
+   * can relay the provider's error body untouched.
+   */
+  upstreamHttpError?: { status: number; body: string; contentType?: string };
+  /**
+   * Seconds after which a retry may succeed (open circuit, every key cooling
+   * down, retry budget exhausted). Surfaced to clients as `Retry-After`.
+   */
+  retryAfterSeconds?: number;
 
   constructor(
     logicalModel: string,
@@ -186,12 +245,16 @@ export class RoutingError extends Error {
    * carry no specific status.
    */
   dominantError():
-    | { message: string; status: number; code: string | undefined; type: string | undefined; retryAfterSeconds?: number }
+    | {
+        message: string;
+        status: number;
+        code: string | undefined;
+        type: string | undefined;
+        retryAfterSeconds?: number;
+      }
     | undefined {
     if (this.errors.length === 0) return undefined;
-    const withStatus = this.errors.filter(
-      (e) => typeof e["status_code"] === "number",
-    );
+    const withStatus = this.errors.filter((e) => typeof e["status_code"] === "number");
     if (withStatus.length !== this.errors.length) return undefined;
     const statuses = new Set(withStatus.map((e) => e["status_code"] as number));
     if (statuses.size !== 1) return undefined;
@@ -209,12 +272,20 @@ export class RoutingError extends Error {
     const code = codes.size === 1 ? [...codes][0] : undefined;
     const last = withStatus[withStatus.length - 1]!;
     const message = typeof last["error"] === "string" ? (last["error"] as string) : this.message;
-    const type = typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    const type =
+      typeof last["error_type"] === "string" ? (last["error_type"] as string) : undefined;
+    // Every route was throttled: hint the longest retry-after any route asked for.
     const ras = withStatus
       .map((e) => e["retry_after_seconds"])
       .filter((v): v is number => typeof v === "number" && v > 0);
     const retryAfterSeconds = status === 429 && ras.length > 0 ? Math.max(...ras) : undefined;
-    return { message, status, code, type, ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}) };
+    return {
+      message,
+      status,
+      code,
+      type,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    };
   }
 
   toJSON(): Record<string, unknown> {

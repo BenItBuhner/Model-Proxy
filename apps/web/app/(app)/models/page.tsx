@@ -6,7 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Badge, StatusDot } from "@/components/ui/badge";
+import { StatusDot } from "@/components/ui/badge";
 import { Table, Thead, Tr, Th, Td, EmptyRow } from "@/components/ui/table";
 import {
   createModel,
@@ -17,11 +17,10 @@ import {
   type ModelListItem,
 } from "@/lib/endpoints";
 import { formatRelativeTime } from "@/lib/utils";
+import { planModelPersist, stateAfterModelCreate } from "@/components/models/model-editor-state";
 
 export default function ModelsPage(): React.ReactElement {
-  return (
-        <ModelsBody />
-  );
+  return <ModelsBody />;
 }
 
 interface EnforceConfig {
@@ -95,7 +94,10 @@ function ModelsBody(): React.ReactElement {
       const result = await getModel(name);
       const payload = result.model as Record<string, unknown>;
       setActive(name);
-      setDraft({ logical_name: String(payload["logical_name"] ?? name), raw: JSON.stringify(payload, null, 2) });
+      setDraft({
+        logical_name: String(payload["logical_name"] ?? name),
+        raw: JSON.stringify(payload, null, 2),
+      });
       setCreatingNew(false);
       setStatus(undefined);
     } catch (err) {
@@ -123,18 +125,29 @@ function ModelsBody(): React.ReactElement {
   }
 
   async function persist(): Promise<void> {
-    if (draft === undefined) return;
-    setStatus("saving…");
+    if (draft === undefined) {
+      setStatus("error: No model draft is open; nothing was saved.");
+      return;
+    }
     try {
-      const parsed = JSON.parse(draft.raw) as Record<string, unknown>;
-      if (creatingNew) {
-        await createModel(String(parsed["logical_name"]), parsed);
-      } else if (active !== undefined) {
-        await saveModel(active, parsed);
+      const operation = planModelPersist({ active, creatingNew }, draft.raw);
+      if (operation.kind === "none") {
+        setStatus(`error: ${operation.reason}`);
+        return;
+      }
+
+      setStatus("saving…");
+      if (operation.kind === "create") {
+        await createModel(operation.name, operation.config);
+        const created = stateAfterModelCreate(operation);
+        setActive(created.active);
+        setCreatingNew(created.creatingNew);
+        setDraft({ logical_name: created.logicalName, raw: created.raw });
+      } else {
+        await saveModel(operation.name, operation.config);
       }
       setStatus("saved");
       await reload();
-      setCreatingNew(false);
     } catch (err) {
       setStatus(`error: ${(err as Error).message}`);
     }
@@ -170,8 +183,7 @@ function ModelsBody(): React.ReactElement {
       const existing = (parsed["enforce_tool_call"] as EnforceConfig | undefined) ?? {};
       parsed["enforce_tool_call"] = {
         enabled: true,
-        termination_flag:
-          existing.termination_flag ?? '{"tool_loop":"completed"}',
+        termination_flag: existing.termination_flag ?? '{"tool_loop":"completed"}',
         max_retries: existing.max_retries ?? 10,
         empty_response_policy: existing.empty_response_policy ?? "strict",
         ...(existing.guidance !== undefined ? { guidance: existing.guidance } : {}),
@@ -201,8 +213,7 @@ function ModelsBody(): React.ReactElement {
           stagger_ms: existing.stagger_ms ?? 250,
           stagger_jitter_ms: existing.stagger_jitter_ms ?? 0,
           primary_bias: existing.primary_bias ?? 0.65,
-          include_fallback_model_routings:
-            existing.include_fallback_model_routings ?? true,
+          include_fallback_model_routings: existing.include_fallback_model_routings ?? true,
           winner_policy: "first_meaningful_event",
           stream_min_content_chars: existing.stream_min_content_chars ?? 1,
           cancel_losers: existing.cancel_losers ?? true,
@@ -251,46 +262,60 @@ function ModelsBody(): React.ReactElement {
         actions={
           <>
             <Button variant="outline" onClick={reload}>
-              refresh
+              Refresh
             </Button>
-            <Button onClick={beginCreate}>+ new model</Button>
+            <Button onClick={beginCreate}>New model</Button>
           </>
         }
       />
 
       {error !== undefined ? (
-        <div className="mb-6 flex items-center gap-3 bg-[rgba(255,59,48,0.08)] px-4 py-3 font-mono text-[11px] shadow-[inset_0_0_0_1px_rgba(255,59,48,0.3)]">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-alert-500/30 bg-alert-500/10 px-4 py-3 text-sm">
           <StatusDot tone="danger" />
           <span className="text-alert-500">{error}</span>
         </div>
       ) : null}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Panel title={`models (${models.length})`} accent>
+        <Panel title={`Models (${models.length})`} accent>
           <Table>
             <Thead>
               <Tr>
                 <Th>Logical name</Th>
-                <Th align="right" width="18ch">Modified</Th>
+                <Th align="right" width="18ch">
+                  Modified
+                </Th>
               </Tr>
             </Thead>
             <tbody>
               {loading ? (
                 <EmptyRow colSpan={2}>…loading</EmptyRow>
               ) : models.length === 0 ? (
-                <EmptyRow colSpan={2}>no models configured</EmptyRow>
+                <EmptyRow colSpan={2}>No models configured</EmptyRow>
               ) : (
                 models.map((m) => (
                   <Tr
                     key={m.logical_name}
-                    onClick={() => openModel(m.logical_name)}
+                    onClick={() => void openModel(m.logical_name)}
                     className={
                       m.logical_name === active
-                        ? "bg-phosphor-50/50 shadow-[inset_2px_0_0_0_#CDFF00]"
+                        ? "bg-ink-700/60 shadow-[inset_2px_0_0_0_rgb(var(--color-bone-900))]"
                         : undefined
                     }
                   >
-                    <Td className="text-bone-900">{m.logical_name}</Td>
+                    <Td className="text-bone-900">
+                      <button
+                        type="button"
+                        aria-label={`Edit model ${m.logical_name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void openModel(m.logical_name);
+                        }}
+                        className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-phosphor-500/40"
+                      >
+                        {m.logical_name}
+                      </button>
+                    </Td>
                     <Td align="right" className="text-bone-300">
                       {formatRelativeTime(m.modified_at)}
                     </Td>
@@ -303,21 +328,19 @@ function ModelsBody(): React.ReactElement {
 
         {activeDraft !== undefined ? (
           <Panel
-            title={creatingNew ? "new model" : `editing · ${active ?? ""}`}
+            title={creatingNew ? "New model" : `Editing ${active ?? ""}`}
             accent
             toolbar={
               <>
                 {status !== undefined ? (
-                  <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-bone-300">
-                    {status}
-                  </span>
+                  <span className="text-xs text-bone-300">{status}</span>
                 ) : null}
                 <Button variant="outline" onClick={persist}>
-                  save
+                  Save
                 </Button>
                 {!creatingNew ? (
                   <Button variant="danger" onClick={remove}>
-                    delete
+                    Delete
                   </Button>
                 ) : null}
               </>
@@ -327,27 +350,36 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Tool-call enforcement
-                    </div>
+                    <div className="text-xs text-bone-900">Tool-call enforcement</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[56ch]">
-                      Validates that the model either emits a real tool call or the
-                      termination flag. Fixes empty/whitespace responses and strips
-                      the flag before returning. Per-model. Env defaults apply when
-                      unset.
+                      Validates that the model either emits a real tool call or the termination
+                      flag. Fixes empty/whitespace responses and strips the flag before returning.
+                      Per-model. Env defaults apply when unset.
                     </p>
                   </div>
                   <Switch
                     checked={enforceConfig?.enabled === true}
                     onChange={toggleEnforce}
-                    label={enforceConfig?.enabled === true ? "on" : "off"}
+                    label={enforceConfig?.enabled === true ? "On" : "Off"}
                   />
                 </div>
                 {enforceConfig?.enabled === true ? (
-                  <div className="grid gap-2 text-[11px] font-mono text-bone-500">
-                    <KV tone label="termination" value={enforceConfig.termination_flag ?? "(env)"} />
-                    <KV tone label="max_retries" value={String(enforceConfig.max_retries ?? "(env)")} />
-                    <KV tone label="empty_policy" value={enforceConfig.empty_response_policy ?? "(env)"} />
+                  <div className="grid gap-2 text-xs text-bone-500">
+                    <KV
+                      tone
+                      label="Termination"
+                      value={enforceConfig.termination_flag ?? "(env)"}
+                    />
+                    <KV
+                      tone
+                      label="max_retries"
+                      value={String(enforceConfig.max_retries ?? "(env)")}
+                    />
+                    <KV
+                      tone
+                      label="empty_policy"
+                      value={enforceConfig.empty_response_policy ?? "(env)"}
+                    />
                   </div>
                 ) : null}
               </div>
@@ -355,19 +387,17 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Partial tool-call buffering
-                    </div>
+                    <div className="text-xs text-bone-900">Partial tool-call buffering</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
-                      Buffers streamed tool-call deltas until the provider emits
-                      a completed tool call. Keep this off for normal models and
-                      enable only for strict-client compatibility problems.
+                      Buffers streamed tool-call deltas until the provider emits a completed tool
+                      call. Keep this off for normal models and enable only for strict-client
+                      compatibility problems.
                     </p>
                   </div>
                   <Switch
                     checked={bufferPartialToolCalls}
                     onChange={togglePartialToolCallBuffering}
-                    label={bufferPartialToolCalls ? "on" : "off"}
+                    label={bufferPartialToolCalls ? "On" : "Off"}
                   />
                 </div>
               </div>
@@ -375,19 +405,17 @@ function ModelsBody(): React.ReactElement {
               <div className="corners bg-ink-700 p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-bone-900">
-                      Hedged routing
-                    </div>
+                    <div className="text-xs text-bone-900">Hedged routing</div>
                     <p className="mt-1 text-xs text-bone-500 max-w-[60ch]">
-                      Races a biased random spread of provider/key/proxy attempts
-                      and keeps the first usable response. Earlier model routes are
-                      preferred, while secondary routes can win when faster.
+                      Races a biased random spread of provider/key/proxy attempts and keeps the
+                      first usable response. Earlier model routes are preferred, while secondary
+                      routes can win when faster.
                     </p>
                   </div>
                   <Switch
                     checked={hedgedConfig?.enabled === true}
                     onChange={toggleHedged}
-                    label={hedgedConfig?.enabled === true ? "on" : "off"}
+                    label={hedgedConfig?.enabled === true ? "On" : "Off"}
                   />
                 </div>
                 {hedgedConfig?.enabled === true ? (
@@ -436,15 +464,15 @@ function ModelsBody(): React.ReactElement {
                       onChange={(value) => patchHedged({ primary_bias: value })}
                     />
                     <div className="flex items-center justify-between gap-3 bg-ink-600 px-3 py-2 md:col-span-2">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-300">
-                        include_fallback_model_routings
-                      </span>
+                      <span className="text-xs text-bone-300">include_fallback_model_routings</span>
                       <Switch
                         checked={hedgedConfig.include_fallback_model_routings !== false}
                         onChange={(value) =>
                           patchHedged({ include_fallback_model_routings: value })
                         }
-                        label={hedgedConfig.include_fallback_model_routings !== false ? "yes" : "no"}
+                        label={
+                          hedgedConfig.include_fallback_model_routings !== false ? "Yes" : "No"
+                        }
                       />
                     </div>
                   </div>
@@ -452,7 +480,7 @@ function ModelsBody(): React.ReactElement {
               </div>
 
               <div>
-                <Label htmlFor="model-json" hint="direct JSON · validated on save">
+                <Label htmlFor="model-json" hint="Direct JSON · validated on save">
                   Model JSON
                 </Label>
                 <Textarea
@@ -465,11 +493,9 @@ function ModelsBody(): React.ReactElement {
             </div>
           </Panel>
         ) : (
-          <Panel title="editor" accent>
-            <div className="flex h-[420px] items-center justify-center p-8 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-bone-300">
-              select a model to edit
-              <br />
-              or create a new one
+          <Panel title="Editor" accent>
+            <div className="flex h-[420px] items-center justify-center p-8 text-center text-sm text-bone-500">
+              Select a model to edit, or create a new one.
             </div>
           </Panel>
         )}
@@ -555,7 +581,7 @@ function KV({
 }): React.ReactElement {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-ink-500 py-1.5 last:border-b-0">
-      <span className="text-bone-300 uppercase tracking-[0.16em] text-[10px]">{label}</span>
+      <span className="text-bone-300 text-xs">{label}</span>
       <span className={tone ? "text-bone-700" : "text-bone-900"}>{value}</span>
     </div>
   );

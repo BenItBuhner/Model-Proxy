@@ -23,7 +23,7 @@ export function emptyUsageSnapshot(): UsageSnapshot {
 }
 
 export function normalizeUsageFromResponse(
-  protocol: "openai" | "anthropic" | "audio" | "responses" | undefined,
+  protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions" | undefined,
   response: unknown,
 ): UsageSnapshot {
   if (typeof response !== "object" || response === null) return emptyUsageSnapshot();
@@ -34,10 +34,12 @@ export function normalizeUsageFromResponse(
 }
 
 export function normalizeUsageObject(
-  protocol: "openai" | "anthropic" | "audio" | "responses" | undefined,
+  protocol: "openai" | "anthropic" | "audio" | "responses" | "decisions" | undefined,
   usage: Record<string, unknown>,
 ): UsageSnapshot {
   const out = emptyUsageSnapshot();
+  // A usage block a provider marks as estimated is not real upstream usage.
+  if (usage["estimated"] === true) return out;
   if (protocol === "anthropic") {
     // Anthropic reports uncached input separately from cache reads/writes;
     // promptTokens is normalized to the full prompt (OpenAI semantics) so
@@ -51,7 +53,7 @@ export function normalizeUsageObject(
         ? undefined
         : inputTokens + (out.cacheReadTokens ?? 0) + (out.cacheCreationTokens ?? 0);
     out.completionTokens = numberField(usage, "output_tokens");
-  } else if (protocol === "responses") {
+  } else if (protocol === "responses" || protocol === "decisions") {
     out.promptTokens = numberField(usage, "input_tokens");
     out.completionTokens = numberField(usage, "output_tokens");
     out.totalTokens = numberField(usage, "total_tokens");
@@ -78,10 +80,7 @@ export function normalizeUsageObject(
   return out;
 }
 
-export function mergeUsage(
-  base: UsageSnapshot,
-  override: Partial<UsageSnapshot>,
-): UsageSnapshot {
+export function mergeUsage(base: UsageSnapshot, override: Partial<UsageSnapshot>): UsageSnapshot {
   const defined = Object.fromEntries(
     Object.entries(override).filter(([, value]) => value !== undefined),
   ) as Partial<UsageSnapshot>;

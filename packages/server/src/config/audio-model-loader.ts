@@ -29,9 +29,7 @@ export class AudioModelConfigLoader {
    * overrides and data-dir changes apply to the shared singleton immediately.
    */
   private get searchPaths(): string[] {
-    return this.configDirOverride !== undefined
-      ? [this.configDirOverride]
-      : getConfigSearchPaths();
+    return this.configDirOverride !== undefined ? [this.configDirOverride] : getConfigSearchPaths();
   }
 
   private findConfigPath(logicalModel: string): string | undefined {
@@ -160,4 +158,3 @@ export class AudioConfigValidationError extends Error {
 }
 
 export const audioModelConfigLoader = new AudioModelConfigLoader();
-

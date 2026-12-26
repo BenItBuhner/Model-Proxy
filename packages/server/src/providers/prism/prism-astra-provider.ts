@@ -13,7 +13,6 @@
  * a bounded number of repair turns before the request fails closed.
  */
 
-import { estimateContextUsage, estimateTokensFromText, XHIGH_REASONING_RESERVE_PER_TURN } from "../../observability/context-estimate.ts";
 import { createLogger } from "../../observability/logger.ts";
 import { substituteEnvVars } from "../../shared/utils.ts";
 import { AbstractProvider, type OpenAICallArgs, type ProviderCallContext } from "../base.ts";
@@ -42,11 +41,7 @@ import {
   PrismError,
   type InterpretedWorkerResult,
 } from "./envelope.ts";
-import {
-  getPrismJobBroker,
-  type PrismJob,
-  type PrismJobEndpoints,
-} from "./job-broker.ts";
+import { getPrismJobBroker, type PrismJob, type PrismJobEndpoints } from "./job-broker.ts";
 import {
   assistantContentFingerprint,
   collapseForFreshConversation,
@@ -71,10 +66,23 @@ const log = createLogger("provider.prism-astra");
 export const DEFAULT_PRISM_BASE_URL = "https://prism.openai.com/api/llm";
 export const DEFAULT_PRISM_REASONING_EFFORT = "medium";
 /** Prism models removed from the allowlist; requests fail fast with a clear 400. */
-export const PRISM_BLOCKED_MODELS: ReadonlySet<string> = new Set(["gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra"]);
+export const PRISM_BLOCKED_MODELS: ReadonlySet<string> = new Set([
+  "gpt-6.1-sol",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-astra",
+]);
 
 /** Efforts recognised as a `-<effort>` model id suffix (e.g. `gpt-6-astra-max`). */
-export const PRISM_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const PRISM_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
 export type PrismReasoningEffort = (typeof PRISM_REASONING_EFFORTS)[number];
 
 const DEFAULT_MAX_REPAIRS = 2;
@@ -102,7 +110,10 @@ export interface PrismTurnTransport {
 
 export class WorkerJobTransport implements PrismTurnTransport {
   runTurn(job: PrismJob, options: PrismTurnOptions): Promise<unknown> {
-    return getPrismJobBroker().enqueue(job, { signal: options.signal, timeoutMs: options.timeoutMs });
+    return getPrismJobBroker().enqueue(job, {
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
+    });
   }
 
   liveSandbox(): { sandbox_url?: string; sandbox_token?: string } {
@@ -159,7 +170,9 @@ export function parseResumeSystemMode(value: unknown): ResumeSystemMode | undefi
   if (typeof value !== "string") return undefined;
   const normalized = value.trim().toLowerCase();
   if (normalized === "hybrid") return "once";
-  return (RESUME_SYSTEM_MODES as readonly string[]).includes(normalized) ? (normalized as ResumeSystemMode) : undefined;
+  return (RESUME_SYSTEM_MODES as readonly string[]).includes(normalized)
+    ? (normalized as ResumeSystemMode)
+    : undefined;
 }
 
 function parseBooleanFlag(value: unknown): boolean | undefined {
@@ -172,11 +185,18 @@ function parseBooleanFlag(value: unknown): boolean | undefined {
 }
 
 /** Per-request experiment knobs: `prism.resume_system` / `prism.resume_ledger` (or flat `prism_*`). */
-function requestResumeOverrides(args: OpenAICallArgs): { system?: ResumeSystemMode; ledger?: boolean } {
+function requestResumeOverrides(args: OpenAICallArgs): {
+  system?: ResumeSystemMode;
+  ledger?: boolean;
+} {
   const prismMeta = isRecord(args["prism"]) ? args["prism"] : undefined;
   return {
-    system: parseResumeSystemMode(args["prism_resume_system"]) ?? parseResumeSystemMode(prismMeta?.["resume_system"]),
-    ledger: parseBooleanFlag(args["prism_resume_ledger"]) ?? parseBooleanFlag(prismMeta?.["resume_ledger"]),
+    system:
+      parseResumeSystemMode(args["prism_resume_system"]) ??
+      parseResumeSystemMode(prismMeta?.["resume_system"]),
+    ledger:
+      parseBooleanFlag(args["prism_resume_ledger"]) ??
+      parseBooleanFlag(prismMeta?.["resume_ledger"]),
   };
 }
 
@@ -199,7 +219,6 @@ function redactListenSnapshotForClient(snapshot: unknown): unknown {
   return out;
 }
 
-
 function normalizeEffort(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim().toLowerCase();
@@ -207,7 +226,10 @@ function normalizeEffort(value: unknown): string | undefined {
 }
 
 /** `gpt-6-astra-max` -> `{ model: "gpt-6-astra", effort: "max" }`. */
-export function splitModelEffortSuffix(model: string): { model: string; effort: PrismReasoningEffort | undefined } {
+export function splitModelEffortSuffix(model: string): {
+  model: string;
+  effort: PrismReasoningEffort | undefined;
+} {
   const idx = model.lastIndexOf("-");
   if (idx > 0) {
     const suffix = model.slice(idx + 1).toLowerCase();
@@ -259,7 +281,9 @@ export function clampEffortToSupported(
   fallback: string,
 ): { applied: string; clamped: boolean } {
   const normalized = normalizeEffort(effort) ?? DEFAULT_PRISM_REASONING_EFFORT;
-  const listed = (supported ?? []).map((value) => normalizeEffort(value)).filter((v): v is string => v !== undefined);
+  const listed = (supported ?? [])
+    .map((value) => normalizeEffort(value))
+    .filter((v): v is string => v !== undefined);
   // "max" is not in the Prism page allowlist; the API rewrites it to low.
   const allowed = listed.filter((value) => value !== "max");
   if (allowed.length === 0) {
@@ -275,7 +299,8 @@ export function clampEffortToSupported(
     .sort((a, b) => a.rank - b.rank);
   if (rank === -1 || ranked.length === 0) {
     const preferred = normalizeEffort(fallback);
-    if (preferred !== undefined && allowed.includes(preferred)) return { applied: preferred, clamped: true };
+    if (preferred !== undefined && allowed.includes(preferred))
+      return { applied: preferred, clamped: true };
     return { applied: ranked[0]?.value ?? allowed[0]!, clamped: true };
   }
   let chosen = ranked[0]!.value;
@@ -285,7 +310,6 @@ export function clampEffortToSupported(
   }
   return { applied: chosen, clamped: true };
 }
-
 
 /**
  * In-memory Prism conversation continuity (SAME upstream conversation across
@@ -369,7 +393,11 @@ export interface ResumePlan {
  * first (agent loop), then our previous final answer (plain chat turn), then
  * client-supplied ids. Returns undefined when nothing new follows the anchor.
  */
-export function planResume(args: OpenAICallArgs, messages: unknown[], model: string): ResumePlan | undefined {
+export function planResume(
+  args: OpenAICallArgs,
+  messages: unknown[],
+  model: string,
+): ResumePlan | undefined {
   pruneContinuity(Date.now());
   const sameModel = (c: PrismContinuity): boolean => c.model === undefined || c.model === model;
 
@@ -390,14 +418,17 @@ export function planResume(args: OpenAICallArgs, messages: unknown[], model: str
     const hit = fingerprint ? continuityByFingerprint.get(fingerprint) : undefined;
     if (hit !== undefined && hit.conversationId && sameModel(hit)) {
       const newMessages = messages.slice(lastText + 1);
-      if (newMessages.length > 0) return { continuity: hit, newMessages, source: "assistant_fingerprint" };
+      if (newMessages.length > 0)
+        return { continuity: hit, newMessages, source: "assistant_fingerprint" };
     }
   }
 
   const fromArgs = continuityFromArgs(args);
   if (fromArgs !== undefined) {
     // Prefer the server's unredacted record for this conversation when we have it.
-    const stored = fromArgs.conversationId ? continuityByConversationId.get(fromArgs.conversationId) : undefined;
+    const stored = fromArgs.conversationId
+      ? continuityByConversationId.get(fromArgs.conversationId)
+      : undefined;
     const continuity = stored && sameModel(stored) ? stored : fromArgs;
     // Everything after the last assistant message is new to Prism.
     let lastAssistant = -1;
@@ -408,7 +439,9 @@ export function planResume(args: OpenAICallArgs, messages: unknown[], model: str
         break;
       }
     }
-    const newMessages = messages.slice(lastAssistant + 1).filter((raw) => isRecord(raw) && raw["role"] !== "system" && raw["role"] !== "developer");
+    const newMessages = messages
+      .slice(lastAssistant + 1)
+      .filter((raw) => isRecord(raw) && raw["role"] !== "system" && raw["role"] !== "developer");
     if (newMessages.length > 0) return { continuity, newMessages, source: "client_ids" };
   }
   return undefined;
@@ -419,12 +452,17 @@ function continuityFromArgs(args: OpenAICallArgs): PrismContinuity | undefined {
   const conversationId =
     (typeof args["conversation_id"] === "string" && args["conversation_id"]) ||
     (typeof args["prism_conversation_id"] === "string" && args["prism_conversation_id"]) ||
-    (prismMeta && typeof prismMeta["conversation_id"] === "string" && prismMeta["conversation_id"]) ||
+    (prismMeta &&
+      typeof prismMeta["conversation_id"] === "string" &&
+      prismMeta["conversation_id"]) ||
     null;
   const previousResponseId =
     (typeof args["previous_response_id"] === "string" && args["previous_response_id"]) ||
-    (typeof args["prism_previous_response_id"] === "string" && args["prism_previous_response_id"]) ||
-    (prismMeta && typeof prismMeta["previous_response_id"] === "string" && prismMeta["previous_response_id"]) ||
+    (typeof args["prism_previous_response_id"] === "string" &&
+      args["prism_previous_response_id"]) ||
+    (prismMeta &&
+      typeof prismMeta["previous_response_id"] === "string" &&
+      prismMeta["previous_response_id"]) ||
     (prismMeta && typeof prismMeta["request_id"] === "string" && prismMeta["request_id"]) ||
     null;
   const listenSnapshot =
@@ -462,7 +500,8 @@ export function resumeFallbackWorthwhile(error: PrismError): boolean {
       break;
   }
   // crixet model gate / request rejections ride on prism_worker_error text.
-  if (/unsupported assistant model|prism_backend_400|prism_unsupported_model/i.test(error.message)) return false;
+  if (/unsupported assistant model|prism_backend_400|prism_unsupported_model/i.test(error.message))
+    return false;
   return true;
 }
 
@@ -488,7 +527,8 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
     const envelope = interpreted.envelope;
     const turnState = isRecord(envelope["turn_state"]) ? envelope["turn_state"] : undefined;
     const responseObj = isRecord(envelope["response"]) ? envelope["response"] : undefined;
-    const payloadObj = responseObj && isRecord(responseObj["payload"]) ? responseObj["payload"] : undefined;
+    const payloadObj =
+      responseObj && isRecord(responseObj["payload"]) ? responseObj["payload"] : undefined;
     // Prism continues a conversation from `response.payload.id` of the
     // COMPLETED turn (what the UI stores as previousResponseId). The agent
     // surfaces it as `previous_response_id`; `request_id` is only a last
@@ -507,12 +547,17 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
       requestId: typeof envelope["request_id"] === "string" ? envelope["request_id"] : undefined,
       conversationId:
         (typeof envelope["conversation_id"] === "string" && envelope["conversation_id"]) ||
-        (payloadObj && typeof payloadObj["conversationId"] === "string" && payloadObj["conversationId"]) ||
+        (payloadObj &&
+          typeof payloadObj["conversationId"] === "string" &&
+          payloadObj["conversationId"]) ||
         undefined,
       previousResponseId: responseId,
       // Prefer the completed payload's snapshot (post-turn cursor) when a
       // worker hands the raw envelope through without merging it.
-      listenSnapshot: (isRecord(completedSnapshot) ? completedSnapshot : undefined) ?? envelope["codex_listen_snapshot"] ?? null,
+      listenSnapshot:
+        (isRecord(completedSnapshot) ? completedSnapshot : undefined) ??
+        envelope["codex_listen_snapshot"] ??
+        null,
       appliedEffort: normalizeEffort(turnState?.["reasoning_effort"]),
       workerShape: "envelope",
     };
@@ -529,8 +574,18 @@ function readTurn(interpreted: InterpretedWorkerResult): TurnReading {
   for (const raw of rawCalls) {
     if (!isRecord(raw)) continue;
     const fn = isRecord(raw["function"]) ? raw["function"] : {};
-    const name = typeof fn["name"] === "string" ? fn["name"] : typeof raw["name"] === "string" ? raw["name"] : "";
-    const id = typeof raw["id"] === "string" ? raw["id"] : typeof raw["call_id"] === "string" ? raw["call_id"] : "";
+    const name =
+      typeof fn["name"] === "string"
+        ? fn["name"]
+        : typeof raw["name"] === "string"
+          ? raw["name"]
+          : "";
+    const id =
+      typeof raw["id"] === "string"
+        ? raw["id"]
+        : typeof raw["call_id"] === "string"
+          ? raw["call_id"]
+          : "";
     const args = stringifyToolArguments(fn["arguments"] ?? raw["arguments"]);
     if (name === "exec_command" || name === "exec") {
       nativeCalls.push({ call_id: id, name, arguments: args });
@@ -586,14 +641,25 @@ export class PrismAstraProvider extends AbstractProvider {
     super(providerName);
     this.transport = options.transport ?? new WorkerJobTransport();
     this.env = options.env ?? process.env;
-    this.resumeEnabled = options.resume ?? !/^(0|false|off|no)$/i.test((this.env["PRISM_RESUME"] ?? "").trim());
+    this.resumeEnabled =
+      options.resume ?? !/^(0|false|off|no)$/i.test((this.env["PRISM_RESUME"] ?? "").trim());
     this.resumeSystemMode =
-      options.resumeSystem ?? parseResumeSystemMode(this.env["PRISM_RESUME_SYSTEM"]) ?? DEFAULT_RESUME_SYSTEM_MODE;
-    this.resumeLedgerEnabled = options.resumeLedger ?? parseBooleanFlag(this.env["PRISM_RESUME_LEDGER"]) ?? DEFAULT_RESUME_LEDGER;
-    this.maxRepairs = Math.max(0, options.maxRepairs ?? envInt(this.env["PRISM_TOOL_REPAIR_MAX"]) ?? DEFAULT_MAX_REPAIRS);
+      options.resumeSystem ??
+      parseResumeSystemMode(this.env["PRISM_RESUME_SYSTEM"]) ??
+      DEFAULT_RESUME_SYSTEM_MODE;
+    this.resumeLedgerEnabled =
+      options.resumeLedger ??
+      parseBooleanFlag(this.env["PRISM_RESUME_LEDGER"]) ??
+      DEFAULT_RESUME_LEDGER;
+    this.maxRepairs = Math.max(
+      0,
+      options.maxRepairs ?? envInt(this.env["PRISM_TOOL_REPAIR_MAX"]) ?? DEFAULT_MAX_REPAIRS,
+    );
     this.maxInputBytes = Math.max(
       10_000,
-      options.maxInputBytes ?? envInt(this.env["PRISM_MAX_INPUT_BYTES"]) ?? DEFAULT_PRISM_MAX_INPUT_BYTES,
+      options.maxInputBytes ??
+        envInt(this.env["PRISM_MAX_INPUT_BYTES"]) ??
+        DEFAULT_PRISM_MAX_INPUT_BYTES,
     );
     this.now = options.now ?? (() => Date.now());
   }
@@ -623,8 +689,14 @@ export class PrismAstraProvider extends AbstractProvider {
   }
 
   defaultReasoningEffort(): string {
-    const fromConfig = normalizeEffort(this.config.request_config.default_parameters["reasoning_effort"]);
-    return fromConfig ?? normalizeEffort(this.env["PRISM_REASONING_EFFORT"]) ?? DEFAULT_PRISM_REASONING_EFFORT;
+    const fromConfig = normalizeEffort(
+      this.config.request_config.default_parameters["reasoning_effort"],
+    );
+    return (
+      fromConfig ??
+      normalizeEffort(this.env["PRISM_REASONING_EFFORT"]) ??
+      DEFAULT_PRISM_REASONING_EFFORT
+    );
   }
 
   /** `models.<prismModel>.reasoning_efforts` from the provider JSON, if declared. */
@@ -637,7 +709,10 @@ export class PrismAstraProvider extends AbstractProvider {
     const entry = this.config.models[prismModel];
     const configBlocked = isRecord(entry) && entry["blocked"] === true;
     if (!configBlocked && !PRISM_BLOCKED_MODELS.has(prismModel)) return undefined;
-    const custom = isRecord(entry) && typeof entry["blocked_reason"] === "string" ? entry["blocked_reason"] : undefined;
+    const custom =
+      isRecord(entry) && typeof entry["blocked_reason"] === "string"
+        ? entry["blocked_reason"]
+        : undefined;
     return (
       custom ??
       `Model ${prismModel} is blocked: it is not on the current Prism allowlist (only gpt-6-luna is allowlisted). No fallback or substitute model was attempted.`
@@ -683,7 +758,8 @@ export class PrismAstraProvider extends AbstractProvider {
     const sandboxUrl = this.env["PRISM_SANDBOX_URL"]?.trim() || live.sandbox_url;
     const sandboxToken = this.env["PRISM_SANDBOX_TOKEN"]?.trim() || live.sandbox_token;
     if (sandboxUrl !== undefined && sandboxUrl.length > 0) metadata["sandbox_url"] = sandboxUrl;
-    if (sandboxToken !== undefined && sandboxToken.length > 0) metadata["sandbox_token"] = sandboxToken;
+    if (sandboxToken !== undefined && sandboxToken.length > 0)
+      metadata["sandbox_token"] = sandboxToken;
     return metadata;
   }
 
@@ -717,7 +793,10 @@ export class PrismAstraProvider extends AbstractProvider {
 
   // ── OpenAI chat completions ────────────────────────────────────────
 
-  async callOpenAI(args: OpenAICallArgs, ctx: ProviderCallContext): Promise<Record<string, unknown>> {
+  async callOpenAI(
+    args: OpenAICallArgs,
+    ctx: ProviderCallContext,
+  ): Promise<Record<string, unknown>> {
     const startedAt = this.now();
     const timeoutMs = Math.max(1_000, ctx.timeoutSeconds * 1_000);
     const deadlineAt = startedAt + timeoutMs;
@@ -727,7 +806,11 @@ export class PrismAstraProvider extends AbstractProvider {
     if (blocked !== undefined) {
       throw new PrismError(blocked, 400, "prism_unsupported_model");
     }
-    const requestedEffort = resolveReasoningEffort(args, suffixEffort, this.defaultReasoningEffort());
+    const requestedEffort = resolveReasoningEffort(
+      args,
+      suffixEffort,
+      this.defaultReasoningEffort(),
+    );
     const { applied: effort, clamped: effortClamped } = clampEffortToSupported(
       requestedEffort,
       this.supportedReasoningEfforts(prismModel),
@@ -795,7 +878,8 @@ export class PrismAstraProvider extends AbstractProvider {
     // the continuity record) — or on a resumed repair turn (drift signal).
     // `always` is the T21:00Z checkpoint behaviour; `never` is pure once-only.
     const clientSystemText = extractClientSystemText(messages);
-    const clientSystemFingerprint = clientSystemText.length > 0 ? assistantContentFingerprint(clientSystemText) : undefined;
+    const clientSystemFingerprint =
+      clientSystemText.length > 0 ? assistantContentFingerprint(clientSystemText) : undefined;
     const resumeClientSystem = fitClientSystemForResume(clientSystemText);
     const decideReanchor = (repairTurn: boolean): { reanchor: boolean; reason: string } => {
       if (resumeClientSystem.length === 0) return { reanchor: false, reason: "no_client_system" };
@@ -807,8 +891,10 @@ export class PrismAstraProvider extends AbstractProvider {
         case "once":
         default:
           if (repairTurn) return { reanchor: true, reason: "repair_turn" };
-          if (continuity?.systemFingerprint === undefined) return { reanchor: true, reason: "anchor_unknown" };
-          if (continuity.systemFingerprint !== clientSystemFingerprint) return { reanchor: true, reason: "client_system_changed" };
+          if (continuity?.systemFingerprint === undefined)
+            return { reanchor: true, reason: "anchor_unknown" };
+          if (continuity.systemFingerprint !== clientSystemFingerprint)
+            return { reanchor: true, reason: "client_system_changed" };
           return { reanchor: false, reason: "anchored_once" };
       }
     };
@@ -820,7 +906,14 @@ export class PrismAstraProvider extends AbstractProvider {
       ? [
           ...(initialReanchor.reanchor ? [textMessage("system", resumeClientSystem)] : []),
           ...(clientToolsMode
-            ? [textMessage("system", buildClientToolResumeReminder(tools, args.tool_choice, { clientSystemReanchored: initialReanchor.reanchor }))]
+            ? [
+                textMessage(
+                  "system",
+                  buildClientToolResumeReminder(tools, args.tool_choice, {
+                    clientSystemReanchored: initialReanchor.reanchor,
+                  }),
+                ),
+              ]
             : []),
           ...(continuityLedger ? [textMessage("user", continuityLedger)] : []),
           ...mapChatMessagesToPrismInput(plan.newMessages),
@@ -830,9 +923,6 @@ export class PrismAstraProvider extends AbstractProvider {
     /** True when THIS attempt carries the continuity ledger (resume deltas only). */
     let ledgerSentThisTurn = plan !== undefined && continuityLedger !== undefined;
     const metadata = this.buildMetadata(prismModel, effort, { clientTools: clientToolsMode });
-    // OpenCode treats usage.prompt_tokens as the whole history. Count the full
-    // client body (same estimator as the route skip), never the resume delta.
-    const contextUsage = estimateContextUsage(args);
     if (plan) {
       log.info("prism continuity restored", {
         provider: this.providerName,
@@ -894,8 +984,12 @@ export class PrismAstraProvider extends AbstractProvider {
           timeoutMs,
         );
       }
-      const resumeConversationId = resumed ? continuity?.conversationId ?? null : null;
-      if (resumeConversationId && continuity?.listenSnapshot !== undefined && continuity.listenSnapshot !== null) {
+      const resumeConversationId = resumed ? (continuity?.conversationId ?? null) : null;
+      if (
+        resumeConversationId &&
+        continuity?.listenSnapshot !== undefined &&
+        continuity.listenSnapshot !== null
+      ) {
         metadata["codex_listen_snapshot"] = continuity.listenSnapshot;
       } else {
         delete metadata["codex_listen_snapshot"];
@@ -911,7 +1005,9 @@ export class PrismAstraProvider extends AbstractProvider {
       // "Failed to launch Codex in sandbox" 502 (never transient, never fixed
       // by re-provisioning). Compact the transcript against the REAL wire
       // shape so long OpenCode sessions keep working instead of storming.
-      const fitted = compactItemsToBudget(turnItems, this.maxInputBytes, (its) => serializedInputBytes(render(its)));
+      const fitted = compactItemsToBudget(turnItems, this.maxInputBytes, (its) =>
+        serializedInputBytes(render(its)),
+      );
       const wireItems = render(fitted.items);
       const wireBytes = fitted.report.afterBytes;
       if (fitted.report.compacted) {
@@ -934,7 +1030,7 @@ export class PrismAstraProvider extends AbstractProvider {
         toolMode,
         attempt: repairs + 1,
         budgetMs,
-        previousResponseId: resumeConversationId ? continuity?.previousResponseId ?? null : null,
+        previousResponseId: resumeConversationId ? (continuity?.previousResponseId ?? null) : null,
         conversationId: resumeConversationId,
       });
       log.info("prism turn queued", {
@@ -945,7 +1041,7 @@ export class PrismAstraProvider extends AbstractProvider {
         toolMode,
         repairs,
         resumed: !!resumeConversationId,
-        resumeSource: resumeConversationId ? resumeSource ?? null : null,
+        resumeSource: resumeConversationId ? (resumeSource ?? null) : null,
         inputItems: turnItems.length,
         wireItems: wireItems.length,
         wireBytes,
@@ -983,7 +1079,11 @@ export class PrismAstraProvider extends AbstractProvider {
         }
         // Prism itself asks for a resubmit ("please submit prompt again") when
         // a turn dies server-side; honour that once, on a fresh conversation.
-        if (error instanceof PrismError && error.code === "prism_transient" && transientRetries < MAX_TRANSIENT_RETRIES) {
+        if (
+          error instanceof PrismError &&
+          error.code === "prism_transient" &&
+          transientRetries < MAX_TRANSIENT_RETRIES
+        ) {
           transientRetries += 1;
           log.warn("prism transient error; resubmitting turn", {
             provider: this.providerName,
@@ -1013,9 +1113,13 @@ export class PrismAstraProvider extends AbstractProvider {
             ? continuity?.systemFingerprint
             : undefined;
         continuity = {
-          conversationId: reading.conversationId ?? (resumeConversationId ? continuity?.conversationId ?? null : null),
+          conversationId:
+            reading.conversationId ??
+            (resumeConversationId ? (continuity?.conversationId ?? null) : null),
           previousResponseId: reading.previousResponseId ?? null,
-          listenSnapshot: reading.listenSnapshot ?? (resumeConversationId ? continuity?.listenSnapshot ?? null : null),
+          listenSnapshot:
+            reading.listenSnapshot ??
+            (resumeConversationId ? (continuity?.listenSnapshot ?? null) : null),
           savedAt: Date.now(),
           model: prismModel,
           ...(anchoredSystem !== undefined ? { systemFingerprint: anchoredSystem } : {}),
@@ -1026,8 +1130,8 @@ export class PrismAstraProvider extends AbstractProvider {
         jobId: job.id,
         attempt: repairs + 1,
         requestId: reading.requestId,
-        conversationId: cleanTurn ? continuity?.conversationId ?? undefined : undefined,
-        previousResponseId: cleanTurn ? continuity?.previousResponseId ?? undefined : undefined,
+        conversationId: cleanTurn ? (continuity?.conversationId ?? undefined) : undefined,
+        previousResponseId: cleanTurn ? (continuity?.previousResponseId ?? undefined) : undefined,
         listenSnapshot: cleanTurn ? continuity?.listenSnapshot : undefined,
         resumeSafe: cleanTurn,
         resumed: !!resumeConversationId,
@@ -1036,7 +1140,6 @@ export class PrismAstraProvider extends AbstractProvider {
         systemSent: systemSentThisTurn,
         systemReanchorReason,
         ledgerSent: ledgerSentThisTurn,
-        promptTokens: contextUsage.promptTokens,
         inputBytes: wireBytes,
         transcriptCompacted: fitted.report.compacted,
         startedAt,
@@ -1049,13 +1152,25 @@ export class PrismAstraProvider extends AbstractProvider {
 
       if (!clientToolsMode) {
         if (cleanTurn && continuity) {
-          rememberContinuity({ fingerprint: assistantContentFingerprint(reading.text) }, continuity);
+          rememberContinuity(
+            { fingerprint: assistantContentFingerprint(reading.text) },
+            continuity,
+          );
         }
-        return this.completion(args.model, { content: reading.text, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning }, {
-          ...base,
-          toolMode,
-          source: reading.text.length > 0 ? "text" : "empty",
-        });
+        return this.completion(
+          args.model,
+          {
+            content: reading.text,
+            toolCalls: [],
+            finishReason: "stop",
+            reasoning: reading.reasoning,
+          },
+          {
+            ...base,
+            toolMode,
+            source: reading.text.length > 0 ? "text" : "empty",
+          },
+        );
       }
 
       const classification = classifyClientToolReply({
@@ -1067,21 +1182,37 @@ export class PrismAstraProvider extends AbstractProvider {
       });
       if (classification.kind === "tool_calls") {
         if (cleanTurn && continuity) {
-          rememberContinuity({ toolCallIds: classification.calls.map((call) => call.id) }, continuity);
+          rememberContinuity(
+            { toolCallIds: classification.calls.map((call) => call.id) },
+            continuity,
+          );
         }
         return this.completion(
           args.model,
-          { content: null, toolCalls: classification.calls, finishReason: "tool_calls", reasoning: reading.reasoning },
+          {
+            content: null,
+            toolCalls: classification.calls,
+            finishReason: "tool_calls",
+            reasoning: reading.reasoning,
+          },
           { ...base, toolMode, source: classification.source },
         );
       }
       if (classification.kind === "final") {
         if (cleanTurn && continuity) {
-          rememberContinuity({ fingerprint: assistantContentFingerprint(classification.content) }, continuity);
+          rememberContinuity(
+            { fingerprint: assistantContentFingerprint(classification.content) },
+            continuity,
+          );
         }
         return this.completion(
           args.model,
-          { content: classification.content, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning },
+          {
+            content: classification.content,
+            toolCalls: [],
+            finishReason: "stop",
+            reasoning: reading.reasoning,
+          },
           { ...base, toolMode, source: classification.source },
         );
       }
@@ -1124,11 +1255,19 @@ export class PrismAstraProvider extends AbstractProvider {
               repairs: repairs - 1,
             });
             if (cleanTurn && continuity) {
-              rememberContinuity({ fingerprint: assistantContentFingerprint(softened.content) }, continuity);
+              rememberContinuity(
+                { fingerprint: assistantContentFingerprint(softened.content) },
+                continuity,
+              );
             }
             return this.completion(
               args.model,
-              { content: softened.content, toolCalls: [], finishReason: "stop", reasoning: reading.reasoning },
+              {
+                content: softened.content,
+                toolCalls: [],
+                finishReason: "stop",
+                reasoning: reading.reasoning,
+              },
               { ...base, toolMode, source: softened.source },
             );
           }
@@ -1141,11 +1280,19 @@ export class PrismAstraProvider extends AbstractProvider {
               repairs: repairs - 1,
             });
             if (cleanTurn && continuity) {
-              rememberContinuity({ toolCallIds: softened.calls.map((call) => call.id) }, continuity);
+              rememberContinuity(
+                { toolCallIds: softened.calls.map((call) => call.id) },
+                continuity,
+              );
             }
             return this.completion(
               args.model,
-              { content: null, toolCalls: softened.calls, finishReason: "tool_calls", reasoning: reading.reasoning },
+              {
+                content: null,
+                toolCalls: softened.calls,
+                finishReason: "tool_calls",
+                reasoning: reading.reasoning,
+              },
               { ...base, toolMode, source: softened.source },
             );
           }
@@ -1158,7 +1305,9 @@ export class PrismAstraProvider extends AbstractProvider {
       );
       const repairPrompt = textMessage(
         "user",
-        buildRepairPrompt(classification.reason, tools, classification.badText, repairs, { echoBadReply: false }),
+        buildRepairPrompt(classification.reason, tools, classification.badText, repairs, {
+          echoBadReply: false,
+        }),
       );
       repairTail.push(badReply, repairPrompt);
       if (earlyStopped || !continuity?.conversationId) {
@@ -1186,7 +1335,14 @@ export class PrismAstraProvider extends AbstractProvider {
         turnItems = [
           ...(repairReanchor.reanchor ? [textMessage("system", resumeClientSystem)] : []),
           ...(clientToolsMode
-            ? [textMessage("system", buildClientToolResumeReminder(tools, args.tool_choice, { clientSystemReanchored: repairReanchor.reanchor }))]
+            ? [
+                textMessage(
+                  "system",
+                  buildClientToolResumeReminder(tools, args.tool_choice, {
+                    clientSystemReanchored: repairReanchor.reanchor,
+                  }),
+                ),
+              ]
             : []),
           textMessage(
             "user",
@@ -1200,7 +1356,10 @@ export class PrismAstraProvider extends AbstractProvider {
     }
   }
 
-  async *streamOpenAI(args: OpenAICallArgs, ctx: ProviderCallContext): AsyncGenerator<string, void, unknown> {
+  async *streamOpenAI(
+    args: OpenAICallArgs,
+    ctx: ProviderCallContext,
+  ): AsyncGenerator<string, void, unknown> {
     const completion = await this.callOpenAI({ ...args, stream: false }, ctx);
     yield* synthesizeChatCompletionStream(completion, args.model);
   }
@@ -1213,7 +1372,10 @@ export class PrismAstraProvider extends AbstractProvider {
     return note === undefined ? prompt : `${prompt}\n\n${note}`;
   }
 
-  private protocolViolation(classification: Extract<ReplyClassification, { kind: "invalid" }>, repairs: number): PrismError {
+  private protocolViolation(
+    classification: Extract<ReplyClassification, { kind: "invalid" }>,
+    repairs: number,
+  ): PrismError {
     const reasonText =
       classification.reason === "side_effect"
         ? "the model kept claiming side effects without emitting tool_calls"
@@ -1233,7 +1395,12 @@ export class PrismAstraProvider extends AbstractProvider {
 
   private completion(
     model: string,
-    body: { content: string | null; toolCalls: ClientToolCall[]; finishReason: "stop" | "tool_calls"; reasoning?: string },
+    body: {
+      content: string | null;
+      toolCalls: ClientToolCall[];
+      finishReason: "stop" | "tool_calls";
+      reasoning?: string;
+    },
     meta: {
       jobId: string;
       attempt: number;
@@ -1253,7 +1420,6 @@ export class PrismAstraProvider extends AbstractProvider {
       systemReanchorReason?: string;
       /** True when this turn's wire carried the continuity ledger. */
       ledgerSent?: boolean;
-      promptTokens: number;
       /** Serialized wire input actually sent to Prism (UTF-8 bytes). */
       inputBytes?: number;
       /** True when the transcript was trimmed to the transport budget. */
@@ -1283,18 +1449,8 @@ export class PrismAstraProvider extends AbstractProvider {
         function: { name: call.name, arguments: call.arguments },
       }));
     }
-    const completionText = [
-      body.content ?? "",
-      body.reasoning ?? "",
-      ...body.toolCalls.flatMap((call) => [call.name, call.arguments]),
-    ].join("");
-    const outputTokens = estimateTokensFromText(completionText);
-    // This turn's xhigh reasoning is not in the request body yet, so the
-    // 25000 reserve is added only to completion_tokens. Historical assistant
-    // turns are not folded into prompt_tokens.
-    const reasoningTokens = meta.effortSent === "xhigh" ? XHIGH_REASONING_RESERVE_PER_TURN : 0;
-    const promptTokens = meta.promptTokens;
-    const completionTokens = outputTokens + reasoningTokens;
+    // Prism exposes no token usage. The completion carries NO usage object
+    // (recorded as null downstream) rather than a chars/4 estimate.
     log.info("prism turn completed", {
       provider: this.providerName,
       jobId: meta.jobId,
@@ -1321,15 +1477,6 @@ export class PrismAstraProvider extends AbstractProvider {
       created: Math.floor(Date.now() / 1000),
       model,
       choices: [{ index: 0, message, finish_reason: body.finishReason }],
-      usage: {
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens,
-        total_tokens: promptTokens + completionTokens,
-        estimated: true,
-        ...(reasoningTokens > 0
-          ? { completion_tokens_details: { reasoning_tokens: reasoningTokens } }
-          : {}),
-      },
       prism: {
         job_id: meta.jobId,
         attempt: meta.attempt,
@@ -1337,8 +1484,12 @@ export class PrismAstraProvider extends AbstractProvider {
         source: meta.source,
         upstream_model: meta.upstreamModel,
         reasoning_effort: meta.effortSent,
-        ...(meta.effortRequested !== meta.effortSent ? { reasoning_effort_requested: meta.effortRequested } : {}),
-        ...(meta.effortApplied !== undefined ? { reasoning_effort_applied: meta.effortApplied } : {}),
+        ...(meta.effortRequested !== meta.effortSent
+          ? { reasoning_effort_requested: meta.effortRequested }
+          : {}),
+        ...(meta.effortApplied !== undefined
+          ? { reasoning_effort_applied: meta.effortApplied }
+          : {}),
         ...(meta.workerId !== undefined ? { worker_id: meta.workerId } : {}),
         ...(meta.requestId !== undefined ? { request_id: meta.requestId } : {}),
         ...(meta.inputBytes !== undefined ? { input_bytes: meta.inputBytes } : {}),
@@ -1349,12 +1500,18 @@ export class PrismAstraProvider extends AbstractProvider {
         // them server-side by tool_call_id / final-answer fingerprint, so
         // plain OpenAI harnesses (OpenCode …) resume without doing anything.
         resumed: meta.resumed ?? false,
-        ...(meta.resumed && meta.resumeSource !== undefined ? { resume_source: meta.resumeSource } : {}),
+        ...(meta.resumed && meta.resumeSource !== undefined
+          ? { resume_source: meta.resumeSource }
+          : {}),
         // System-retention experiment surface (2026-09-18): lets a harness prove
         // per request whether the client system / ledger travelled on the wire.
-        ...(meta.resumeSystemMode !== undefined ? { resume_system_mode: meta.resumeSystemMode } : {}),
+        ...(meta.resumeSystemMode !== undefined
+          ? { resume_system_mode: meta.resumeSystemMode }
+          : {}),
         ...(meta.systemSent !== undefined ? { system_sent: meta.systemSent } : {}),
-        ...(meta.resumed && meta.systemReanchorReason !== undefined ? { system_reanchor_reason: meta.systemReanchorReason } : {}),
+        ...(meta.resumed && meta.systemReanchorReason !== undefined
+          ? { system_reanchor_reason: meta.systemReanchorReason }
+          : {}),
         ...(meta.resumed && meta.ledgerSent !== undefined ? { ledger_sent: meta.ledgerSent } : {}),
         // An early-stopped turn left a pending Prism exec — do not advertise
         // resume ids or clients would continue an interrupted Codex turn.
@@ -1387,8 +1544,12 @@ export function* synthesizeChatCompletionStream(
   completion: Record<string, unknown>,
   model: string,
 ): Generator<string, void, unknown> {
-  const id = typeof completion["id"] === "string" ? completion["id"] : `chatcmpl-prism-${Date.now()}`;
-  const created = typeof completion["created"] === "number" ? completion["created"] : Math.floor(Date.now() / 1000);
+  const id =
+    typeof completion["id"] === "string" ? completion["id"] : `chatcmpl-prism-${Date.now()}`;
+  const created =
+    typeof completion["created"] === "number"
+      ? completion["created"]
+      : Math.floor(Date.now() / 1000);
   const choices = Array.isArray(completion["choices"]) ? completion["choices"] : [];
   const first = isRecord(choices[0]) ? choices[0] : {};
   const message = isRecord(first["message"]) ? first["message"] : {};
