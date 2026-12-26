@@ -19,7 +19,7 @@ export type PrivacyAction = z.infer<typeof PrivacyActionSchema>;
 export const PrivacyFailModeSchema = z.enum(["closed", "open"]);
 export type PrivacyFailMode = z.infer<typeof PrivacyFailModeSchema>;
 
-export const PrivacyVaultBackendSchema = z.enum(["memory", "shared-sqlite"]);
+export const PrivacyVaultBackendSchema = z.enum(["memory", "shared-sqlite", "stateless"]);
 export type PrivacyVaultBackend = z.infer<typeof PrivacyVaultBackendSchema>;
 
 export const PrivacyImagePolicySchema = z.enum(["allow", "block", "ocr"]);
@@ -275,5 +275,6 @@ export const PrivacyFindingSchema = z.object({
   spanLength: z.number().int().nonnegative(),
   confidence: z.number().min(0).max(1).optional(),
   tokenId: z.string().optional(),
+  preview: z.string().optional(),
 });
 export type PrivacyFinding = z.infer<typeof PrivacyFindingSchema>;

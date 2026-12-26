@@ -543,6 +543,18 @@ export class PrivacyContext {
     return { replacement: value };
   }
 
+  private findingPreview(text: string, span: PrivacySpan): string {
+    const start = Math.max(0, span.start - 24);
+    const end = Math.min(text.length, span.end + 24);
+    const raw = `${start > 0 ? "…" : ""}${text.slice(start, span.start)}[REDACTED:${span.kind}]${text.slice(span.end, end)}${end < text.length ? "…" : ""}`;
+    return this.sanitizeText(raw, {
+      direction: "storage",
+      fieldPath: "audit.preview",
+      recordFindings: false,
+      ignoreDirection: true,
+    }).text.slice(0, 160);
+  }
+
   private sanitizeFieldPath(fieldPath: string): string {
     if (this.isOff || fieldPath.length === 0) return fieldPath;
     const spans = this.detect(fieldPath);
@@ -581,6 +593,7 @@ export class PrivacyContext {
       spanLength: safeFinding.spanLength,
       ...(safeFinding.confidence !== undefined ? { confidence: safeFinding.confidence } : {}),
       ...(safeFinding.tokenId !== undefined ? { tokenId: safeFinding.tokenId } : {}),
+      ...(safeFinding.preview !== undefined ? { preview: safeFinding.preview } : {}),
     });
   }
 
@@ -590,6 +603,7 @@ export class PrivacyContext {
     direction: PrivacyDirection,
     fieldPath: string | undefined,
     tokenId?: string,
+    preview?: string,
   ): void {
     this.addFinding({
       ruleId: span.ruleId,
@@ -601,6 +615,7 @@ export class PrivacyContext {
       spanLength: span.end - span.start,
       confidence: span.confidence,
       ...(tokenId !== undefined ? { tokenId } : {}),
+      ...(preview !== undefined ? { preview } : {}),
       at: new Date().toISOString(),
       requestId: this.requestId,
       ...(this.model !== undefined ? { model: this.model } : {}),
@@ -855,7 +870,14 @@ export class PrivacyContext {
         out += value;
         if (options.recordFindings !== false) {
           const before = this.findings.length;
-          this.recordSpan(span, action, options.direction, options.fieldPath);
+          this.recordSpan(
+            span,
+            action,
+            options.direction,
+            options.fieldPath,
+            undefined,
+            this.policy.audit.logPreview ? this.findingPreview(text, span) : undefined,
+          );
           localFindings.push(...this.findings.slice(before));
         }
       } else {
@@ -872,7 +894,14 @@ export class PrivacyContext {
         changed = changed || applied.replacement !== value;
         if (options.recordFindings !== false) {
           const before = this.findings.length;
-          this.recordSpan(span, action, options.direction, options.fieldPath, applied.tokenId);
+          this.recordSpan(
+            span,
+            action,
+            options.direction,
+            options.fieldPath,
+            applied.tokenId,
+            this.policy.audit.logPreview ? this.findingPreview(text, span) : undefined,
+          );
           localFindings.push(...this.findings.slice(before));
         }
       }
@@ -1439,6 +1468,11 @@ export class PrivacyContext {
     return out;
   }
 
+  sanitizeForResponseStore(value: unknown, options: { recordFindings?: boolean } = {}): unknown {
+    if (!this.policy.storage.redactResponseStore) return value;
+    return this.sanitizeForStorage(value, options);
+  }
+
   sanitizeError(message: string): string {
     if (this.isOff || !this.policy.storage.redactErrors) return message;
     return this.sanitizeText(message, {
@@ -1458,6 +1492,7 @@ export class PrivacyContext {
       this.policy.detectors.classifier.enabled ? this.policy.streaming.holdbackCharsClassifier : 0,
       64,
       this.vault.maxSurrogateLength(),
+      this.vault.maxTokenLength(),
     );
     return Math.min(4096, base);
   }

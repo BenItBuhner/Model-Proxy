@@ -7,6 +7,7 @@ interface TextBuffer {
   channel: "content" | "reasoning";
   makeEvent: (sanitized: string) => string;
   codeFenceOpen: boolean;
+  firstBufferedAt: number;
 }
 
 interface OpenAiToolBuffer {
@@ -181,6 +182,7 @@ export class PrivacyStreamProcessor {
       return [];
     }
     const out: string[] = [];
+    out.push(...this.flushDue());
     let boundary = this.nextBlockBoundary();
     while (boundary !== undefined) {
       const block = this.sseBuffer.slice(0, boundary.index);
@@ -199,6 +201,29 @@ export class PrivacyStreamProcessor {
     return out;
   }
 
+  async finishAsync(): Promise<string[]> {
+    if (!this.enabled) return [];
+    if (this.ctx.isEnforce && this.ctx.blocked !== undefined) {
+      if (this.blockedEmitted) return [];
+      this.blockedEmitted = true;
+      return [this.blockedEvent()];
+    }
+    if (this.ctx.policy.detectors.classifier.enabled) {
+      const texts = new Set<string>();
+      for (const buffer of this.textBuffers.values()) {
+        if (buffer.text.length === 0) continue;
+        texts.add(buffer.text);
+        if (!this.ctx.policy.vault.rehydrateInCodeBlocks) {
+          for (const part of buffer.text.split(/(```[\s\S]*?```)/g)) {
+            if (part.length > 0) texts.add(part);
+          }
+        }
+      }
+      if (texts.size > 0) await this.ctx.prepareClassifier(texts);
+    }
+    return this.finish();
+  }
+
   finish(): string[] {
     if (!this.enabled) return [];
     if (this.ctx.isEnforce && this.ctx.blocked !== undefined) {
@@ -207,11 +232,12 @@ export class PrivacyStreamProcessor {
       return [this.blockedEvent()];
     }
     const out: string[] = [];
+    this.flushTextBuffers(out, true);
     if (this.sseBuffer.trim().length > 0) {
       this.processBlock(this.sseBuffer, out);
       this.sseBuffer = "";
     }
-    this.flushTextBuffers(out);
+    this.flushTextBuffers(out, true);
     this.flushOpenAiTools(out);
     this.flushAnthropicTools(out);
     this.flushResponsesTools(out);
@@ -347,12 +373,13 @@ export class PrivacyStreamProcessor {
     }
     let buffer = this.textBuffers.get(key);
     if (buffer === undefined) {
-      buffer = { text: "", channel, makeEvent, codeFenceOpen: false };
+      buffer = { text: "", channel, makeEvent, codeFenceOpen: false, firstBufferedAt: Date.now() };
       this.textBuffers.set(key, buffer);
     } else {
       buffer.makeEvent = makeEvent;
     }
     buffer.text += delta;
+    if (this.ctx.policy.detectors.classifier.enabled) return;
     if (this.ctx.policy.streaming.strictBufferFullResponse) return;
     const holdback = this.ctx.streamingHoldback();
     let safeLen = buffer.text.length - holdback;
@@ -379,8 +406,26 @@ export class PrivacyStreamProcessor {
     if (sanitized.length > 0) out.push(buffer.makeEvent(sanitized));
   }
 
-  private flushTextBuffers(out: string[]): void {
+  flushDue(now = Date.now()): string[] {
+    if (!this.enabled) return [];
+    if (this.ctx.isEnforce && this.ctx.blocked !== undefined) return [];
+    const holdbackMs = this.ctx.policy.streaming.holdbackMs;
+    if (holdbackMs <= 0) return [];
+    const out: string[] = [];
+    for (const [key, buffer] of [...this.textBuffers.entries()]) {
+      if (buffer.text.length === 0) continue;
+      if (now - buffer.firstBufferedAt < holdbackMs) continue;
+      if (this.ctx.policy.detectors.classifier.enabled) continue;
+      this.textBuffers.delete(key);
+      const sanitized = this.sanitizeDeltaWithCodeState(buffer.text, buffer.channel, buffer);
+      if (sanitized.length > 0) out.push(buffer.makeEvent(sanitized));
+    }
+    return out;
+  }
+
+  private flushTextBuffers(out: string[], force = false): void {
     if (!this.outboundEnabled) return;
+    if (this.ctx.policy.detectors.classifier.enabled && !force) return;
     for (const [key, buffer] of [...this.textBuffers.entries()]) {
       this.textBuffers.delete(key);
       if (buffer.text.length === 0) continue;

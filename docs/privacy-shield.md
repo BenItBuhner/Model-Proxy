@@ -41,7 +41,7 @@ Per-model overrides use the optional `privacy` block in a model routing config. 
 - Outbound text: known tokens/surrogates are rehydrated for the client; unknown secrets/PII are redacted. Reasoning channels do not rehydrate by default (`vault.rehydrate_in_reasoning: false`).
 - Tool calls: JSON is parsed and schema-validated; secret tokens are blocked in HTTP/shell/email/write tools; browser/UI fill/type tools are allowlisted for secret rehydration; denied rehydration blocks secrets and keeps PII by default.
 - Shell commands: conservative parser blocks destructive commands (`rm -rf /`, `mkfs`, raw device writes, fork bombs), credential-file reads, env dumps, pipe-to-shell, remote copy, etc.; `ssh` and inline interpreter code are audited.
-- Storage: request logs, completion archive, Responses store, event traces, error messages, and Fusion traces are sanitized. Responses `previous_response_id` chaining stores an encrypted vault snapshot (`vault_blob`) so tokens can be restored on the next turn.
+- Storage: request logs, completion archive, Responses store, event traces, error messages, and Fusion traces are sanitized. Responses `previous_response_id` chaining stores an encrypted vault snapshot (`vault_blob`) so tokens can be restored on the next turn; the stateless backend seals the session seed even though it stores no vault entries. Set `storage.redact_response_store: false` only if you explicitly want raw responses stored.
 
 ## Default actions
 
@@ -53,7 +53,7 @@ Per-model overrides use the optional `privacy` block in a model routing config. 
 | `pii.email`, `pii.phone`, `pii.person`, `pii.address`, `net.ip`, `net.mac`  | `surrogate` |
 | `pii.government_id`, `fin.account`, `fin.card`, `fin.iban`, `net.url`       | `vault`     |
 
-Tokens look like `mpv1_cred_<16 hex>_<4 hex checksum>`; surrogates use reserved ranges (`user_...@example.invalid`, `+1 555 01xx`, TEST-NET IPs, `02:00:00:xx:xx:xx`). Private keys and seeds are redacted and never rehydrated.
+Tokens look like `mpv1_cred_<16 hex>_<4 hex checksum>`; the `stateless` backend uses self-contained `mpv1s_<code>_<base64url ciphertext>_<checksum>` tokens instead. Surrogates use reserved ranges (`user_...@example.invalid`, `+1 555 01xx`, TEST-NET IPs, `02:00:00:xx:xx:xx`). Private keys and seeds are redacted and never rehydrated.
 
 ## Detection packs
 
@@ -63,7 +63,7 @@ The deterministic detectors cover the common secret/PII shapes listed above. Cla
 
 ## Routes covered
 
-Privacy Shield runs on OpenAI Chat, Anthropic Messages, Responses HTTP and WebSocket, Fusion, Decisions (`/v1/decisions` and `/v1/systemone`), and audio transcription (`/v1/audio/transcriptions`). Audio transcription blocks when `audio: "block"` is enforced and otherwise sanitizes text metadata and textual/JSON responses. Gemini Live HTTP and WebSocket interactions are blocked when `audio: "block"` or `images: "block"` is enforced; live media frames themselves are not scanned.
+Privacy Shield runs on OpenAI Chat, Anthropic Messages, Responses HTTP and WebSocket, Fusion, Decisions (`/v1/decisions` and `/v1/systemone`), and audio transcription (`/v1/audio/transcriptions`). Audio transcription blocks when `audio: "block"` is enforced and otherwise sanitizes text metadata and textual/JSON responses. Gemini Live HTTP and WebSocket interactions are blocked when `audio: "block"` or `images: "block"` is enforced; live text and transcript fields in WebSocket JSON frames are sanitized in both directions, while raw media frames are not OCR/STT scanned.
 
 ## Custom rules
 
@@ -125,7 +125,7 @@ The classifier adapter is local-only and disabled by default. Enable it in polic
 }
 ```
 
-Install `@huggingface/transformers` and the model pack locally to use it. In v1 the classifier is applied to non-streaming request/response preparation; streaming text uses the deterministic core. `require_classifier: true` fails closed when the classifier errors or times out.
+Install `@huggingface/transformers` and the model pack locally to use it. The classifier is applied to non-streaming request/response preparation and to streaming text via full-response buffering (`finishAsync`); sliding classifier windows are not implemented. `require_classifier: true` fails closed when the classifier errors or times out.
 
 ## Verification
 
@@ -143,13 +143,13 @@ The wire-leak harness asserts zero canaries in upstream request bodies, request 
 
 - Detection is layered but not perfect; unknown secrets and context-dependent PII can be missed. `secret.crypto_seed` has no deterministic detector, and classifier-only kinds require the optional classifier or a custom rule.
 - The shell parser is a conservative in-repo tokenizer/parser, not tree-sitter-bash WASM yet; parse errors fail closed.
-- Streaming classifier windows are not implemented; streaming text uses the deterministic core. `streaming.holdback_ms` and `streaming.tool_call_buffer` are accepted policy fields but are currently reserved (tool calls are always buffered for the firewall).
+- Streaming classifier windows are not implemented; when the classifier is enabled, streaming text is buffered and classified at finish (`finishAsync`). `streaming.holdback_ms` flushes buffered text after the delay on the next chunk, and `streaming.tool_call_buffer` is always true for the firewall (false is ignored).
 - Blocked tool calls are removed from the response by default; the proxy adds an assistant text notice (`Tool call blocked by privacy policy (rule: ...). No command was executed.`) and sets `finish_reason: "stop"` (or Anthropic `stop_reason: "end_turn"`) when no allowed tool calls remain. Use `tool_policy.block_response: "http_403"` for a hard HTTP block.
-- The `stateless` vault backend is not implemented. `memory` is shared across requests within one process; use `shared-sqlite` for shared/blue-green deployments. `vault.max_sessions` evicts the least-recently-used sessions.
+- The `stateless` vault backend embeds AES-GCM ciphertext in tokens (`mpv1s_...`) and keeps no server-side vault rows. Plaintext values over 64 bytes fall back to `[REDACTED:<kind>]`, tokens are randomized per occurrence (no dedup), and Responses `vault_blob` still seals the session seed for `previous_response_id` chaining. `memory` is shared across requests within one process; use `shared-sqlite` for shared/blue-green deployments. `vault.max_sessions` evicts the least-recently-used sessions.
 - Sealed Responses vault blobs use principal-bound AAD (`privacy-vault-blob-v2`); blobs sealed by older builds are not migrated and will be treated as absent.
 - Without a session header, Chat/Anthropic requests use the request ID as the vault session seed, so tokens are not shared across conversations. Send `x-privacy-session`, `x-opencode-session`, `x-session-id`, `x-conversation-id`, or `x-claude-code-session-id` for multi-turn token rehydration; Responses uses the encrypted `vault_blob` for `previous_response_id` chaining.
-- Images/audio are blocked in strict mode; OCR/STT inspection is not implemented. Audio transcription blocks when `audio: "block"` is enforced; live media frames are not scanned.
+- Images/audio are blocked in strict mode; OCR/STT inspection is not implemented. Audio transcription blocks when `audio: "block"` is enforced. Gemini Live HTTP/WS blocks media when audio/images are blocked and sanitizes live text/transcript fields; raw live media frames are not OCR/STT scanned.
 - Tool execution is client-side; the proxy can block/rewrite tool calls but cannot sandbox the client.
 - Fusion cache is disabled while Privacy Shield is active in the OpenAI route; cache writes from other callers are storage-sanitized when `storage.redact_fusion_cache` is enabled.
-- `audit.log_preview` and `storage.redact_response_store` are accepted policy fields but currently reserved; findings remain metadata-only and response storage is always sanitized when storage direction is enabled.
+- `audit.log_preview` adds a redacted context preview to findings when enabled (default false). `storage.redact_response_store` controls whether Responses store writes are sanitized (default true; set false to store raw responses).
 - Privacy metrics are process-local and reset on restart; there is no external metrics exporter yet.

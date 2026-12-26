@@ -517,7 +517,8 @@ async function handleWsResponseCreateNative(
         if (clientClosed || privacy?.blocked !== undefined) break;
       }
       if (privacyStorageStream !== undefined) {
-        for (const storageChunk of privacyStorageStream.finish()) captureCompleted(storageChunk);
+        for (const storageChunk of await privacyStorageStream.finishAsync())
+          captureCompleted(storageChunk);
       }
       if (clientClosed) {
         responseStatus = 499;
@@ -527,7 +528,7 @@ async function handleWsResponseCreateNative(
         return;
       }
       if (privacyStream !== undefined) {
-        for (const outChunk of privacyStream.finish()) {
+        for (const outChunk of await privacyStream.finishAsync()) {
           if (!sendClientChunk(outChunk)) {
             clientClosed = true;
             break;
@@ -548,28 +549,37 @@ async function handleWsResponseCreateNative(
         return;
       }
       if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
+        const responseStoreResponse =
+          privacy !== undefined
+            ? (privacy.sanitizeForResponseStore(completed, {
+                recordFindings: false,
+              }) as Record<string, unknown>)
+            : completed;
         const chatRequest = responsesRequestToChat(requestDict);
         const messages =
           (chatRequest["messages"] as Array<Record<string, unknown>> | undefined) ?? [];
-        const text = extractResponsesOutputText(completed);
+        const text = extractResponsesOutputText(responseStoreResponse);
         const storedMessages = [...messages, { role: "assistant", content: text || null }];
         const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
         getGlobalResponseStore().set({
-          id: completed["id"] as string,
+          id: responseStoreResponse["id"] as string,
           ownerId: ownerId(state.principal),
           model,
           createdAt:
-            typeof completed["created_at"] === "number"
-              ? completed["created_at"]
+            typeof responseStoreResponse["created_at"] === "number"
+              ? responseStoreResponse["created_at"]
               : Math.floor(Date.now() / 1000),
-          status: typeof completed["status"] === "string" ? completed["status"] : "completed",
+          status:
+            typeof responseStoreResponse["status"] === "string"
+              ? responseStoreResponse["status"]
+              : "completed",
           messages: storedMessages,
-          inputItems: responsesInputItemsForStorage(requestDict, completed),
-          response: completed,
+          inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+          response: responseStoreResponse,
           ...(vaultBlob !== undefined ? { vaultBlob } : {}),
           store: true,
         });
-        state.previousResponseId = completed["id"] as string;
+        state.previousResponseId = responseStoreResponse["id"] as string;
         state.previousMessages = storedMessages;
         state.previousVaultBlob = vaultBlob;
       }

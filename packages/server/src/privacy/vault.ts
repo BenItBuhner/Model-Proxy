@@ -14,7 +14,10 @@ import type {
 } from "./types.ts";
 
 const TOKEN_RE = /^mpv1_([a-z]{2,6})_([0-9a-f]{16})_([0-9a-f]{4})$/i;
-const TOKEN_SCAN_RE = /mpv1_([a-z]{2,6})_([0-9a-f]{16})_([0-9a-f]{4})/gi;
+const STATELESS_TOKEN_RE = /^mpv1s_([a-z]{2,6})_([A-Za-z0-9_-]+)_([0-9a-f]{4})$/i;
+const TOKEN_SCAN_RE = /mpv1s?_[a-z]{2,6}_[A-Za-z0-9_-]+_[0-9a-f]{4}/gi;
+const STATELESS_MAX_VALUE_BYTES = 64;
+const STATELESS_MAX_TOKEN_LENGTH = 512;
 
 const KIND_CODES: Record<string, string> = {
   "secret.credential": "cred",
@@ -551,8 +554,54 @@ export class SqliteVaultBackend implements PrivacyVaultBackend {
   }
 }
 
-export function createVaultBackend(backend: "memory" | "shared-sqlite"): PrivacyVaultBackend {
-  return backend === "shared-sqlite" ? new SqliteVaultBackend() : new MemoryVaultBackend();
+export class StatelessVaultBackend implements PrivacyVaultBackend {
+  get(): PrivacyVaultEntry | undefined {
+    return undefined;
+  }
+
+  getBySurrogate(): PrivacyVaultEntry | undefined {
+    return undefined;
+  }
+
+  listSurrogates(): PrivacyVaultEntry[] {
+    return [];
+  }
+
+  listSession(): PrivacyVaultEntry[] {
+    return [];
+  }
+
+  countSession(): number {
+    return 0;
+  }
+
+  has(): boolean {
+    return false;
+  }
+
+  touch(): void {}
+
+  set(): void {}
+
+  delete(): void {}
+
+  evictOldest(): void {}
+
+  enforceMaxSessions(): void {}
+
+  cleanup(): void {}
+
+  size(): number {
+    return 0;
+  }
+}
+
+export function createVaultBackend(
+  backend: "memory" | "shared-sqlite" | "stateless",
+): PrivacyVaultBackend {
+  if (backend === "shared-sqlite") return new SqliteVaultBackend();
+  if (backend === "stateless") return new StatelessVaultBackend();
+  return new MemoryVaultBackend();
 }
 
 export interface PrivacyVaultOptions {
@@ -562,6 +611,15 @@ export interface PrivacyVaultOptions {
   ttlSeconds: number;
   maxEntriesPerSession: number;
   maxSessions?: number;
+}
+
+interface ParsedToken {
+  stateless: boolean;
+  code: string;
+  tokenId?: string;
+  payload?: string;
+  checksum: string;
+  body: string;
 }
 
 export class PrivacyVault {
@@ -587,7 +645,9 @@ export class PrivacyVault {
   }
 
   get backendKind(): string {
-    return this.backend instanceof SqliteVaultBackend ? "shared-sqlite" : "memory";
+    if (this.backend instanceof SqliteVaultBackend) return "shared-sqlite";
+    if (this.backend instanceof StatelessVaultBackend) return "stateless";
+    return "memory";
   }
 
   private tokenIdFor(kind: string, value: string, counter = 0): string {
@@ -614,16 +674,28 @@ export class PrivacyVault {
     return `${body}_${this.checksumFor(body)}`;
   }
 
-  private parseToken(
-    token: string,
-  ): { code: string; tokenId: string; checksum: string; body: string } | undefined {
-    const match = TOKEN_RE.exec(token);
-    if (match === null) return undefined;
-    const code = match[1]!.toLowerCase();
-    const tokenId = match[2]!.toLowerCase();
-    const checksum = match[3]!.toLowerCase();
-    const body = `mpv1_${code}_${tokenId}`;
-    return { code, tokenId, checksum, body };
+  private parseToken(token: string): ParsedToken | undefined {
+    const stateful = TOKEN_RE.exec(token);
+    if (stateful !== null) {
+      const code = stateful[1]!.toLowerCase();
+      const tokenId = stateful[2]!.toLowerCase();
+      const checksum = stateful[3]!.toLowerCase();
+      return { stateless: false, code, tokenId, checksum, body: `mpv1_${code}_${tokenId}` };
+    }
+    const stateless = STATELESS_TOKEN_RE.exec(token);
+    if (stateless !== null) {
+      const code = stateless[1]!.toLowerCase();
+      const payload = stateless[2]!;
+      const checksum = stateless[3]!.toLowerCase();
+      return {
+        stateless: true,
+        code,
+        payload,
+        checksum,
+        body: `mpv1s_${code}_${payload}`,
+      };
+    }
+    return undefined;
   }
 
   private checksumValid(parsed: { checksum: string; body: string }): boolean {
@@ -641,7 +713,65 @@ export class PrivacyVault {
     }
   }
 
+  private statelessTokenize(value: string, kind: string, action: PrivacyAction): string {
+    if (Buffer.byteLength(value, "utf8") > STATELESS_MAX_VALUE_BYTES) {
+      return `[REDACTED:${kind}]`;
+    }
+    const code = kindCode(kind);
+    const payload = JSON.stringify({
+      v: 1,
+      kind,
+      action,
+      value,
+      exp: Date.now() + this.ttlMs,
+    });
+    const sealed = sealCredentialWithAad(payload, `${this.sessionHash}|${code}`);
+    const ciphertext = sealed.startsWith("enc:v1:") ? sealed.slice("enc:v1:".length) : sealed;
+    const body = `mpv1s_${code}_${ciphertext}`;
+    return `${body}_${this.checksumFor(body)}`;
+  }
+
+  private statelessLookup(parsed: ParsedToken): PrivacyVaultEntry | undefined {
+    if (parsed.payload === undefined) return undefined;
+    try {
+      const raw = openCredentialWithAad(
+        `enc:v1:${parsed.payload}`,
+        `${this.sessionHash}|${parsed.code}`,
+      );
+      const obj = JSON.parse(raw) as unknown;
+      if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return undefined;
+      const record = obj as Record<string, unknown>;
+      if (
+        record["v"] !== 1 ||
+        typeof record["kind"] !== "string" ||
+        typeof record["action"] !== "string" ||
+        typeof record["value"] !== "string" ||
+        typeof record["exp"] !== "number"
+      ) {
+        return undefined;
+      }
+      if (kindCode(record["kind"]) !== parsed.code) return undefined;
+      const now = Date.now();
+      if (record["exp"] <= now) return undefined;
+      return {
+        tokenId: `stateless_${parsed.checksum}`,
+        sessionHash: this.sessionHash,
+        kind: record["kind"],
+        action: record["action"] as PrivacyAction,
+        value: Buffer.from(record["value"], "utf8"),
+        createdAt: now,
+        expiresAt: record["exp"],
+        lastUsedAt: now,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   tokenize(value: string, kind: string, action: PrivacyAction = "vault"): string {
+    if (this.backend instanceof StatelessVaultBackend) {
+      return this.statelessTokenize(value, kind, action);
+    }
     for (let counter = 0; counter < 4; counter++) {
       const tokenId = this.tokenIdFor(kind, value, counter);
       const token = this.makeToken(kind, tokenId);
@@ -668,6 +798,9 @@ export class PrivacyVault {
   }
 
   surrogate(value: string, kind: string): string {
+    if (this.backend instanceof StatelessVaultBackend) {
+      return this.tokenize(value, kind, "vault");
+    }
     for (let counter = 0; counter < 16; counter++) {
       const candidate = this.generateSurrogate(value, kind, counter);
       if (candidate === undefined) return this.tokenize(value, kind, "vault");
@@ -750,6 +883,8 @@ export class PrivacyVault {
   lookupToken(token: string): PrivacyVaultEntry | undefined {
     const parsed = this.parseToken(token);
     if (parsed === undefined || !this.checksumValid(parsed)) return undefined;
+    if (parsed.stateless) return this.statelessLookup(parsed);
+    if (parsed.tokenId === undefined) return undefined;
     const entry = this.backend.get(parsed.tokenId, this.sessionHash);
     if (entry === undefined) return undefined;
     if (kindCode(entry.kind) !== parsed.code) return undefined;
@@ -841,7 +976,7 @@ export class PrivacyVault {
       });
       return { text: out, rehydrated };
     }
-    const tokenPattern = "mpv1_[a-z]{2,6}_[0-9a-f]{16}_[0-9a-f]{4}";
+    const tokenPattern = "mpv1s?_[a-z]{2,6}_[A-Za-z0-9_-]+_[0-9a-f]{4}";
     const surrogatePatterns = surrogates.map((surrogate) => {
       const escaped = surrogate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return `(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`;
@@ -849,7 +984,7 @@ export class PrivacyVault {
     const combined = new RegExp([tokenPattern, ...surrogatePatterns].join("|"), "gi");
     let rehydrated = 0;
     const out = text.replace(combined, (match) => {
-      if (/^mpv1_/i.test(match)) {
+      if (/^mpv1s?_/i.test(match)) {
         const entry = this.lookupToken(match);
         if (entry === undefined) return match;
         rehydrated++;
@@ -867,6 +1002,14 @@ export class PrivacyVault {
     let max = 0;
     for (const surrogate of this.surrogateMap.keys()) max = Math.max(max, surrogate.length);
     return max;
+  }
+
+  usesStatelessBackend(): boolean {
+    return this.backend instanceof StatelessVaultBackend;
+  }
+
+  maxTokenLength(): number {
+    return this.usesStatelessBackend() ? STATELESS_MAX_TOKEN_LENGTH : 0;
   }
 
   /**
@@ -887,21 +1030,24 @@ export class PrivacyVault {
       limit--;
     }
     const prefix = text.slice(0, limit);
-    const partialToken = /(?:^|[^A-Za-z0-9_])(mpv1(?:_[a-z0-9_]*)?|mpv|mp|m)$/i.exec(prefix);
+    const partialToken = /(?:^|[^A-Za-z0-9_])(mpv1s?(?:_[A-Za-z0-9_-]*)?|mpv|mp|m)$/i.exec(prefix);
     if (partialToken !== null) {
       const tokenPart = partialToken[1]!;
       const start = partialToken.index + (partialToken[0].length - tokenPart.length);
       const rest = text.slice(limit);
+      const lower = tokenPart.toLowerCase();
       const expected =
-        tokenPart.length === 1
+        lower === "m"
           ? /^p/i
-          : tokenPart.length === 2
+          : lower === "mp"
             ? /^v/i
-            : tokenPart.length === 3
-              ? /^1/
-              : tokenPart.length === 4
-                ? /^_/
-                : /^[a-z0-9_]/i;
+            : lower === "mpv"
+              ? /^1/i
+              : lower === "mpv1"
+                ? /^[_s]/i
+                : lower === "mpv1s"
+                  ? /^_/i
+                  : /^[A-Za-z0-9_-]/;
       if (this.parseToken(tokenPart) === undefined && expected.test(rest)) {
         limit = Math.min(limit, start);
       }

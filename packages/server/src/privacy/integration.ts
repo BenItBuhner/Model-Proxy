@@ -38,7 +38,7 @@ export interface VaultBlobPayload {
 export function sealVaultBlob(ctx: PrivacyContext): string | undefined {
   if (ctx.isOff) return undefined;
   const snapshot = ctx.vault.snapshot();
-  if (snapshot.entries.length === 0) return undefined;
+  if (snapshot.entries.length === 0 && !ctx.vault.usesStatelessBackend()) return undefined;
   const payload: VaultBlobPayload = {
     version: 1,
     sessionSeed: ctx.sessionSeed ?? ctx.requestId,
@@ -116,9 +116,9 @@ export function privacySessionSeedFromRequest(c: Context): string | undefined {
 let sharedMemoryVaultBackend: MemoryVaultBackend | undefined;
 
 function vaultBackendForPolicy(
-  backend: "memory" | "shared-sqlite",
+  backend: "memory" | "shared-sqlite" | "stateless",
 ): MemoryVaultBackend | ReturnType<typeof createVaultBackend> {
-  if (backend === "shared-sqlite") return createVaultBackend("shared-sqlite");
+  if (backend === "shared-sqlite" || backend === "stateless") return createVaultBackend(backend);
   if (sharedMemoryVaultBackend === undefined) sharedMemoryVaultBackend = new MemoryVaultBackend();
   return sharedMemoryVaultBackend;
 }

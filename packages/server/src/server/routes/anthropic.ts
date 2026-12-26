@@ -319,11 +319,11 @@ export function createAnthropicRoutes(): Hono {
                   if (privacy?.blocked !== undefined) break;
                 }
                 if (privacyStorageStream !== undefined) {
-                  for (const storageChunk of privacyStorageStream.finish())
+                  for (const storageChunk of await privacyStorageStream.finishAsync())
                     streamUsage.ingest(storageChunk);
                 }
                 if (privacyStream !== undefined) {
-                  for (const outChunk of privacyStream.finish()) {
+                  for (const outChunk of await privacyStream.finishAsync()) {
                     if (!safeEnqueue(outChunk)) break;
                     recordRequestProgress({
                       requestId,
@@ -830,7 +830,7 @@ function handleAnthropicFusionStream(
           if (privacy?.blocked !== undefined) break;
         }
         if (privacyStream !== undefined) {
-          for (const outEvent of privacyStream.finish()) {
+          for (const outEvent of await privacyStream.finishAsync()) {
             if (!safeEnqueue(outEvent)) break;
           }
         }

@@ -59,7 +59,7 @@ function makeContext(
     mode?: "off" | "audit" | "enforce";
     actions?: Record<string, string>;
     toolPolicy?: Record<string, unknown>;
-    vaultBackend?: "memory" | "shared-sqlite";
+    vaultBackend?: "memory" | "shared-sqlite" | "stateless";
     sessionSeed?: string;
     requestId?: string;
     policyOverrides?: Record<string, unknown>;
@@ -409,6 +409,35 @@ describe("vault", () => {
       maxEntriesPerSession: 100,
     });
     expect(second.rehydrateText(`x ${token}`).text).toBe("x sqlite-secret-value");
+  });
+
+  test("stateless backend embeds encrypted values in tokens and works across instances", () => {
+    const session = derivePrivacySession("user-3", "seed-stateless", "req-stateless");
+    const vault = new PrivacyVault({
+      sessionKey: session.sessionKey,
+      sessionHash: session.sessionHash,
+      backend: createVaultBackend("stateless"),
+      ttlSeconds: 900,
+      maxEntriesPerSession: 100,
+    });
+    const token = vault.tokenize("stateless-secret-value", "secret.api_key");
+    expect(token).toMatch(/^mpv1s_cred_[A-Za-z0-9_-]+_[0-9a-f]{4}$/);
+    expect(vault.lookupToken(token)?.value.toString("utf8")).toBe("stateless-secret-value");
+    const second = new PrivacyVault({
+      sessionKey: session.sessionKey,
+      sessionHash: session.sessionHash,
+      backend: createVaultBackend("stateless"),
+      ttlSeconds: 900,
+      maxEntriesPerSession: 100,
+    });
+    expect(second.rehydrateText(`x ${token}`).text).toBe("x stateless-secret-value");
+    expect(second.lookupToken(token.replace(/.$/, (c) => (c === "0" ? "1" : "0")))).toBeUndefined();
+    const surrogate = vault.surrogate("alice@corp.example", "pii.email");
+    expect(surrogate).toMatch(/^mpv1s_/);
+    expect(second.rehydrateText(`mail ${surrogate}`).text).toBe("mail alice@corp.example");
+    expect(vault.tokenize("x".repeat(65), "secret.credential")).toBe(
+      "[REDACTED:secret.credential]",
+    );
   });
 });
 
@@ -875,6 +904,102 @@ describe("streaming sanitizer", () => {
     expect(joined).not.toContain("alice@corp.example");
   });
 
+  test("streaming.holdback_ms flushes buffered text after the delay", async () => {
+    const ctx = makeContext({ policyOverrides: { streaming: { holdback_ms: 1 } } });
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "openai" });
+    const chunk = (content: string) =>
+      `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content } }] })}\n\n`;
+    const first = processor.push(chunk("hello"));
+    expect(first.join("")).not.toContain("hello");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = processor.push(chunk(" world"));
+    expect(second.join("")).toContain("hello");
+    const rest = processor.finish();
+    expect([...second, ...rest].join("")).toContain("world");
+  });
+
+  test("stateless tokens survive streaming splits", () => {
+    const ctx = makeContext({ vaultBackend: "stateless" });
+    const token = ctx.vault.tokenize("stateless-stream-secret", "secret.api_key");
+    expect(token.length).toBeGreaterThan(96);
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "openai" });
+    const chunks: string[] = [];
+    for (let offset = 0; offset < token.length; offset += 37) {
+      const piece = token.slice(offset, offset + 37);
+      chunks.push(
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: piece } }] })}\n\n`,
+      );
+    }
+    chunks.push(
+      `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+    );
+    chunks.push("data: [DONE]\n\n");
+    const out: string[] = [];
+    for (const chunk of chunks) out.push(...processor.push(chunk));
+    out.push(...processor.finish());
+    const joined = out.join("");
+    expect(joined).toContain("stateless-stream-secret");
+    expect(joined).not.toContain(token);
+  });
+
+  test("streaming classifier buffers text and applies spans on finishAsync", async () => {
+    const backend: ClassifierBackend = {
+      id: "mock-stream-person",
+      async classify(texts: string[]): Promise<ClassifierSpan[][]> {
+        return texts.map((text) => {
+          const index = text.indexOf("Alice");
+          return index >= 0
+            ? [
+                {
+                  start: index,
+                  end: index + 5,
+                  kind: "pii.person",
+                  confidence: 0.9,
+                  label: "PERSON",
+                },
+              ]
+            : [];
+        });
+      },
+      async health() {
+        return { ok: true, model: "mock-stream-person" };
+      },
+    };
+    const ctx = makeContext({
+      policyOverrides: {
+        detectors: {
+          classifier: {
+            enabled: true,
+            model: "mock-stream-person",
+            threshold: 0.5,
+            max_chars: 8000,
+            timeout_ms: 100,
+            batch_size: 8,
+            require_classifier: false,
+          },
+        },
+      },
+      classifier: new ClassifierService(backend, 100),
+    });
+    const processor = new PrivacyStreamProcessor(ctx, { protocol: "openai" });
+    const chunks = [
+      `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "Hello " } }] })}\n\n`,
+      `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "Alice" } }] })}\n\n`,
+      `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ];
+    const out: string[] = [];
+    for (const chunk of chunks) out.push(...processor.push(chunk));
+    expect(out.join("")).not.toContain("Alice");
+    out.push(...(await processor.finishAsync()));
+    const joined = out.join("");
+    expect(joined).toContain("Hello ");
+    expect(joined).not.toContain("Alice");
+    expect(ctx.findings.some((f) => f.source === "classifier" && f.kind === "pii.person")).toBe(
+      true,
+    );
+  });
+
   test("Responses streaming sanitizes text and function call arguments", () => {
     const ctx = makeContext();
     const token = ctx.vault.tokenize("responses-stream-secret", "secret.credential");
@@ -915,6 +1040,26 @@ describe("integration and classifier", () => {
     });
     restored.restore(opened!.snapshot);
     expect(restored.rehydrateText(token).text).toBe("blob-secret");
+  });
+
+  test("stateless vault seals the session seed for Responses chaining", () => {
+    const ctx = makeContext({ vaultBackend: "stateless", sessionSeed: "stateless-blob-session" });
+    const token = ctx.vault.tokenize("stateless-blob-secret", "secret.api_key");
+    const blob = sealVaultBlob(ctx);
+    expect(blob).toBeDefined();
+    expect(blob).not.toContain("stateless-blob-secret");
+    const opened = openVaultBlob(blob);
+    expect(opened?.sessionSeed).toBe("stateless-blob-session");
+    expect(opened?.snapshot.entries.length).toBe(0);
+    const session = derivePrivacySession("user-test", opened?.sessionSeed, "req-next");
+    const restored = new PrivacyVault({
+      sessionKey: session.sessionKey,
+      sessionHash: session.sessionHash,
+      backend: createVaultBackend("stateless"),
+      ttlSeconds: 900,
+      maxEntriesPerSession: 100,
+    });
+    expect(restored.rehydrateText(`x ${token}`).text).toBe("x stateless-blob-secret");
   });
 
   test("classifier service handles spans, timeout, and errors", async () => {
@@ -1006,6 +1151,27 @@ describe("integration and classifier", () => {
     expect(ctx.findings.some((f) => f.source === "classifier" && f.kind === "pii.person")).toBe(
       true,
     );
+  });
+
+  test("audit.log_preview adds redacted context only when enabled", () => {
+    const enabled = makeContext({ policyOverrides: { audit: { log_preview: true } } });
+    enabled.sanitizeText("contact alice@corp.example now", { direction: "inbound" });
+    const finding = enabled.findings.find((f) => f.kind === "pii.email");
+    expect(finding?.preview).toBeDefined();
+    expect(finding?.preview).toContain("[REDACTED:pii.email]");
+    expect(finding?.preview).not.toContain("alice@corp.example");
+    const disabled = makeContext({ policyOverrides: { audit: { log_preview: false } } });
+    disabled.sanitizeText("contact alice@corp.example now", { direction: "inbound" });
+    expect(disabled.findings.find((f) => f.kind === "pii.email")?.preview).toBeUndefined();
+  });
+
+  test("storage.redact_response_store controls response store sanitization", () => {
+    const redacted = makeContext();
+    const stored = redacted.sanitizeForResponseStore({ content: "alice@corp.example" });
+    expect(JSON.stringify(stored)).not.toContain("alice@corp.example");
+    const raw = makeContext({ policyOverrides: { storage: { redact_response_store: false } } });
+    const storedRaw = raw.sanitizeForResponseStore({ content: "alice@corp.example" });
+    expect(JSON.stringify(storedRaw)).toContain("alice@corp.example");
   });
 
   test("audit ring buffer records findings without raw values", () => {

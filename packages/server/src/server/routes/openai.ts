@@ -851,7 +851,7 @@ async function handleResponsesNative(
               ? createPrivacyStreamProcessor(privacy, "responses", requestTools)
               : undefined;
           const privacyStorageStream =
-            privacy !== undefined
+            privacy !== undefined && privacy.policy.storage.redactResponseStore
               ? createPrivacyStreamProcessor(privacy, "responses", requestTools, {
                   rehydrate: false,
                   recordFindings: false,
@@ -885,11 +885,11 @@ async function handleResponsesNative(
             if (privacy?.blocked !== undefined) break;
           }
           if (privacyStorageStream !== undefined) {
-            for (const storageChunk of privacyStorageStream.finish())
+            for (const storageChunk of await privacyStorageStream.finishAsync())
               foldResponsesSseChunk(aggregate, storageChunk);
           }
           if (privacyStream !== undefined) {
-            for (const outChunk of privacyStream.finish()) {
+            for (const outChunk of await privacyStream.finishAsync()) {
               if (!safeEnqueue(outChunk)) break;
               recordRequestProgress({
                 requestId,
@@ -927,24 +927,33 @@ async function handleResponsesNative(
             completed = finalizeAggregatedResponses(aggregate);
           }
           if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
+            const responseStoreResponse =
+              privacy !== undefined
+                ? (privacy.sanitizeForResponseStore(completed, {
+                    recordFindings: false,
+                  }) as Record<string, unknown>)
+                : completed;
             const chatRequest = responsesRequestToChat(requestDict);
-            const chatResponse = responsesResponseToChatResponse(completed);
+            const chatResponse = responsesResponseToChatResponse(responseStoreResponse);
             const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
             getGlobalResponseStore().set({
-              id: completed["id"] as string,
+              id: responseStoreResponse["id"] as string,
               ownerId: responseOwnerId(p),
               model,
               createdAt:
-                typeof completed["created_at"] === "number"
-                  ? completed["created_at"]
+                typeof responseStoreResponse["created_at"] === "number"
+                  ? responseStoreResponse["created_at"]
                   : Math.floor(Date.now() / 1000),
-              status: typeof completed["status"] === "string" ? completed["status"] : "completed",
+              status:
+                typeof responseStoreResponse["status"] === "string"
+                  ? responseStoreResponse["status"]
+                  : "completed",
               messages: buildStoredMessages(
                 (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
                 chatResponse,
               ),
-              inputItems: responsesInputItemsForStorage(requestDict, completed),
-              response: completed,
+              inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+              response: responseStoreResponse,
               ...(vaultBlob !== undefined ? { vaultBlob } : {}),
               store: true,
             });
@@ -961,7 +970,14 @@ async function handleResponsesNative(
             requestId,
             responseStatus: 200,
             responseTimeMs: totalMs,
-            ...(completed !== undefined ? { responseBody: completed } : {}),
+            ...(completed !== undefined
+              ? {
+                  responseBody:
+                    privacy !== undefined
+                      ? privacy.sanitizeForStorage(completed, { recordFindings: false })
+                      : completed,
+                }
+              : {}),
           });
           emit({ type: "request.finished", at: nowIso(), status: 200, totalMs });
         } catch (err) {
@@ -1058,25 +1074,33 @@ async function handleResponsesNative(
         ? compactEndpointResponse(compactSource, normalizeResponsesResponse(clientResponse))
         : undefined;
     if (storeEnabled && compactBody === undefined && typeof storageResponse["id"] === "string") {
+      const responseStoreResponse =
+        privacy !== undefined
+          ? (privacy.sanitizeForResponseStore(response, {
+              recordFindings: false,
+            }) as Record<string, unknown>)
+          : response;
       const chatRequest = responsesRequestToChat(requestDict);
-      const chatResponse = responsesResponseToChatResponse(storageResponse);
+      const chatResponse = responsesResponseToChatResponse(responseStoreResponse);
       const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
       getGlobalResponseStore().set({
-        id: storageResponse["id"] as string,
+        id: responseStoreResponse["id"] as string,
         ownerId: responseOwnerId(p),
         model,
         createdAt:
-          typeof storageResponse["created_at"] === "number"
-            ? storageResponse["created_at"]
+          typeof responseStoreResponse["created_at"] === "number"
+            ? responseStoreResponse["created_at"]
             : Math.floor(Date.now() / 1000),
         status:
-          typeof storageResponse["status"] === "string" ? storageResponse["status"] : "completed",
+          typeof responseStoreResponse["status"] === "string"
+            ? responseStoreResponse["status"]
+            : "completed",
         messages: buildStoredMessages(
           (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
           chatResponse,
         ),
-        inputItems: responsesInputItemsForStorage(requestDict, storageResponse),
-        response: storageResponse,
+        inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+        response: responseStoreResponse,
         ...(vaultBlob !== undefined ? { vaultBlob } : {}),
         store: true,
       });
@@ -1206,28 +1230,29 @@ async function handleResponsesFusion(
           : undefined,
       requestTools: Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
     });
-    const storageResponse =
+    const responseStoreResponse =
       privacy !== undefined
-        ? (privacy.sanitizeForStorage(response, { recordFindings: false }) as Record<
-            string,
-            unknown
-          >)
+        ? (privacy.sanitizeForResponseStore(response, {
+            recordFindings: false,
+          }) as Record<string, unknown>)
         : response;
-    if (requestData["store"] !== false && typeof storageResponse["id"] === "string") {
+    if (requestData["store"] !== false && typeof responseStoreResponse["id"] === "string") {
       const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
       getGlobalResponseStore().set({
-        id: storageResponse["id"] as string,
+        id: responseStoreResponse["id"] as string,
         ownerId: responseOwnerId(principal(c)),
         model,
         createdAt:
-          typeof storageResponse["created_at"] === "number"
-            ? storageResponse["created_at"]
+          typeof responseStoreResponse["created_at"] === "number"
+            ? responseStoreResponse["created_at"]
             : Math.floor(Date.now() / 1000),
         status:
-          typeof storageResponse["status"] === "string" ? storageResponse["status"] : "completed",
+          typeof responseStoreResponse["status"] === "string"
+            ? responseStoreResponse["status"]
+            : "completed",
         messages:
           privacy !== undefined
-            ? (privacy.sanitizeForStorage(
+            ? (privacy.sanitizeForResponseStore(
                 buildStoredMessages(
                   (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
                   body,
@@ -1240,12 +1265,12 @@ async function handleResponsesFusion(
               ),
         inputItems:
           privacy !== undefined
-            ? (privacy.sanitizeForStorage(
-                responsesInputItemsForStorage(requestData, storageResponse),
+            ? (privacy.sanitizeForResponseStore(
+                responsesInputItemsForStorage(requestData, responseStoreResponse),
                 { recordFindings: false },
               ) as unknown[])
-            : responsesInputItemsForStorage(requestData, storageResponse),
-        response: storageResponse,
+            : responsesInputItemsForStorage(requestData, responseStoreResponse),
+        response: responseStoreResponse,
         ...(vaultBlob !== undefined ? { vaultBlob } : {}),
         store: true,
       });
@@ -1303,30 +1328,29 @@ async function handleResponsesFusion(
           model,
           requestTools: Array.isArray(requestData["tools"]) ? requestData["tools"] : undefined,
         });
-        const storageResponse =
+        const responseStoreResponse =
           privacy !== undefined
-            ? (privacy.sanitizeForStorage(response, { recordFindings: false }) as Record<
-                string,
-                unknown
-              >)
+            ? (privacy.sanitizeForResponseStore(response, {
+                recordFindings: false,
+              }) as Record<string, unknown>)
             : response;
-        if (requestData["store"] !== false && typeof storageResponse["id"] === "string") {
+        if (requestData["store"] !== false && typeof responseStoreResponse["id"] === "string") {
           const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
           getGlobalResponseStore().set({
-            id: storageResponse["id"] as string,
+            id: responseStoreResponse["id"] as string,
             ownerId: responseOwnerId(principal(c)),
             model,
             createdAt:
-              typeof storageResponse["created_at"] === "number"
-                ? storageResponse["created_at"]
+              typeof responseStoreResponse["created_at"] === "number"
+                ? responseStoreResponse["created_at"]
                 : Math.floor(Date.now() / 1000),
             status:
-              typeof storageResponse["status"] === "string"
-                ? storageResponse["status"]
+              typeof responseStoreResponse["status"] === "string"
+                ? responseStoreResponse["status"]
                 : "completed",
             messages:
               privacy !== undefined
-                ? (privacy.sanitizeForStorage(
+                ? (privacy.sanitizeForResponseStore(
                     buildStoredMessages(
                       (chatRequest["messages"] as Array<Record<string, unknown>>) ?? [],
                       responsesStreamStateToChatResponse(state),
@@ -1339,12 +1363,12 @@ async function handleResponsesFusion(
                   ),
             inputItems:
               privacy !== undefined
-                ? (privacy.sanitizeForStorage(
-                    responsesInputItemsForStorage(requestData, storageResponse),
+                ? (privacy.sanitizeForResponseStore(
+                    responsesInputItemsForStorage(requestData, responseStoreResponse),
                     { recordFindings: false },
                   ) as unknown[])
-                : responsesInputItemsForStorage(requestData, storageResponse),
-            response: storageResponse,
+                : responsesInputItemsForStorage(requestData, responseStoreResponse),
+            response: responseStoreResponse,
             ...(vaultBlob !== undefined ? { vaultBlob } : {}),
             store: true,
           });
@@ -1731,11 +1755,11 @@ async function handleChatCompletions(
                 if (privacy?.blocked !== undefined) break;
               }
               if (privacyStorageStream !== undefined) {
-                for (const storageChunk of privacyStorageStream.finish())
+                for (const storageChunk of await privacyStorageStream.finishAsync())
                   streamUsage.ingest(storageChunk);
               }
               if (privacyStream !== undefined) {
-                for (const outChunk of privacyStream.finish()) {
+                for (const outChunk of await privacyStream.finishAsync()) {
                   if (!clientWantsUsageChunks && isUsageOnlySseChunk(outChunk)) continue;
                   if (!safeEnqueue(outChunk)) break;
                   recordRequestProgress({
@@ -2459,7 +2483,7 @@ async function handleFusionStream(
           if (privacy?.blocked !== undefined) break;
         }
         if (privacyStream !== undefined) {
-          for (const outEvent of privacyStream.finish()) {
+          for (const outEvent of await privacyStream.finishAsync()) {
             if (!safeEnqueue(outEvent)) break;
             lastWrite = Date.now();
           }

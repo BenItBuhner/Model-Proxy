@@ -5,6 +5,8 @@ import type { ServerWebSocket } from "bun";
 import { createLogger } from "../../observability/logger.ts";
 import { ConfigNotFoundError, modelConfigLoader } from "../../config/model-loader.ts";
 import { privacyConfigLoader } from "../../privacy/config.ts";
+import type { PrivacyContext } from "../../privacy/context.ts";
+import { createPrivacyContext } from "../../privacy/integration.ts";
 import { boundInteractionId, principalFromLiveRequest } from "../../live/gemini-live-auth.ts";
 import {
   classifyQuotaEvent,
@@ -68,6 +70,7 @@ interface RelayState {
   model: LiveModelId | undefined;
   tried: Set<string>;
   pinnedKey: { envVar: string; key: string } | undefined;
+  privacy: PrivacyContext | undefined;
 }
 
 const relays = new WeakMap<ServerWebSocket<GeminiLiveSocketData>, RelayState>();
@@ -147,6 +150,100 @@ function liveMediaBlocked(model: LiveModelId): boolean {
   }
 }
 
+function attachPrivacy(state: RelayState, model: LiveModelId): void {
+  try {
+    const modelConfig = modelConfigLoader.loadConfig(model);
+    const request = state.client.data.request;
+    const headerMode =
+      request.headers.get("x-privacy-mode") ??
+      request.headers.get("x-model-proxy-privacy-mode") ??
+      undefined;
+    const sessionSeed =
+      request.headers.get("x-privacy-session") ??
+      request.headers.get("x-session-id") ??
+      request.headers.get("x-conversation-id") ??
+      undefined;
+    state.privacy = createPrivacyContext({
+      requestId: randomUUID(),
+      model,
+      modelConfig,
+      requestDict: {},
+      ...(headerMode !== undefined ? { headerMode } : {}),
+      principalId: principalOwnerId(state.principal),
+      ...(sessionSeed !== undefined ? { sessionSeed } : {}),
+      register: false,
+    });
+  } catch {
+    state.privacy = undefined;
+  }
+}
+
+function isLiveTextKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return (
+    lower === "text" ||
+    lower.includes("transcript") ||
+    lower === "systeminstruction" ||
+    lower === "system_instruction"
+  );
+}
+
+function sanitizeLiveValue(
+  value: unknown,
+  privacy: PrivacyContext,
+  direction: "inbound" | "outbound",
+  fieldPath: string,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      sanitizeLiveValue(item, privacy, direction, `${fieldPath}[${index}]`),
+    );
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const childPath = `${fieldPath}.${key}`;
+      if (typeof child === "string" && isLiveTextKey(key)) {
+        out[key] = privacy.sanitizeText(child, { direction, fieldPath: childPath }).text;
+      } else {
+        out[key] = sanitizeLiveValue(child, privacy, direction, childPath);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function blockedOf(privacy: PrivacyContext): PrivacyContext["blocked"] {
+  return privacy.blocked;
+}
+
+function sanitizeLiveFrame(
+  state: RelayState,
+  text: string,
+  direction: "inbound" | "outbound",
+): string | undefined {
+  const privacy = state.privacy;
+  if (privacy === undefined || privacy.isOff) return text;
+  const before = blockedOf(privacy);
+  if (before !== undefined) {
+    failClient(state, 403, before.message, "PERMISSION_DENIED");
+    return undefined;
+  }
+  const record = eventRecord(text);
+  if (record === undefined) return text;
+  const sanitized = sanitizeLiveValue(record, privacy, direction, "live") as Record<
+    string,
+    unknown
+  >;
+  const after = blockedOf(privacy);
+  if (after !== undefined) {
+    failClient(state, 403, after.message, "PERMISSION_DENIED");
+    return undefined;
+  }
+  return JSON.stringify(sanitized);
+}
+
 function eventRecord(text: string): Record<string, unknown> | undefined {
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -224,6 +321,7 @@ export function onGeminiLiveOpen(ws: ServerWebSocket<GeminiLiveSocketData>): voi
     model: undefined,
     tried: new Set(),
     pinnedKey: undefined,
+    privacy: undefined,
   });
 }
 
@@ -236,10 +334,12 @@ export function onGeminiLiveMessage(
   const frame = asFrame(raw);
   if (state.phase === "open") {
     const upstream = state.upstream;
+    const outbound = typeof frame === "string" ? sanitizeLiveFrame(state, frame, "inbound") : frame;
+    if (outbound === undefined) return;
     if (upstream !== undefined && upstream.readyState === WebSocket.OPEN) {
-      sendFrame(upstream, frame);
+      sendFrame(upstream, outbound);
     } else {
-      state.queue.push(frame);
+      state.queue.push(outbound);
     }
     if (state.sessionId !== undefined) touchLiveSession(state.sessionId);
     return;
@@ -249,7 +349,10 @@ export function onGeminiLiveMessage(
     // for the first server event or duplex/VAD streams stall. Sending it also
     // commits the key: a later 429 cannot be replayed cleanly.
     if (state.sentInitial && state.upstream?.readyState === WebSocket.OPEN) {
-      sendFrame(state.upstream, frame);
+      const outbound =
+        typeof frame === "string" ? sanitizeLiveFrame(state, frame, "inbound") : frame;
+      if (outbound === undefined) return;
+      sendFrame(state.upstream, outbound);
       state.established = true;
       state.allowRotate = false;
       state.phase = "open";
@@ -259,7 +362,9 @@ export function onGeminiLiveMessage(
       }
       return;
     }
-    state.queue.push(frame);
+    const outbound = typeof frame === "string" ? sanitizeLiveFrame(state, frame, "inbound") : frame;
+    if (outbound === undefined) return;
+    state.queue.push(outbound);
     return;
   }
   const text = typeof frame === "string" ? frame : asText(frame);
@@ -276,6 +381,7 @@ export function onGeminiLiveClose(ws: ServerWebSocket<GeminiLiveSocketData>): vo
   if (state === undefined) return;
   state.phase = "closed";
   state.generation += 1;
+  state.privacy?.finish();
   const upstream = state.upstream;
   state.upstream = undefined;
   try {
@@ -341,8 +447,11 @@ async function begin(state: RelayState, text: string): Promise<void> {
       return;
     }
     state.model = model;
+    attachPrivacy(state, model);
+    const initial = sanitizeLiveFrame(state, text, "inbound");
+    if (initial === undefined) return;
     state.allowRotate = true;
-    state.initialText = text;
+    state.initialText = initial;
     await dialPooled(state);
     return;
   }
@@ -369,8 +478,11 @@ async function begin(state: RelayState, text: string): Promise<void> {
       return;
     }
     state.model = model;
+    attachPrivacy(state, model);
+    const initial = sanitizeLiveFrame(state, JSON.stringify(forceStoreFalse(record)), "inbound");
+    if (initial === undefined) return;
     state.allowRotate = true;
-    state.initialText = JSON.stringify(forceStoreFalse(record));
+    state.initialText = initial;
     await dialPooled(state);
     return;
   }
@@ -405,10 +517,13 @@ async function begin(state: RelayState, text: string): Promise<void> {
       return;
     }
     state.model = session.model;
+    attachPrivacy(state, session.model);
+    const initial = sanitizeLiveFrame(state, text, "inbound");
+    if (initial === undefined) return;
     state.sessionId = session.id;
     state.allowRotate = false;
     state.pinnedKey = { envVar: session.envVar, key: session.key };
-    state.initialText = text;
+    state.initialText = initial;
     await dialPinned(state);
     return;
   }
@@ -627,7 +742,16 @@ function onUpstreamFrame(state: RelayState, data: unknown, generation: number): 
   state.established = true;
   state.allowRotate = false;
   state.phase = "open";
-  const outbound: Frame = typeof data === "string" || data instanceof Uint8Array ? data : text;
+  const sanitizedText = record !== undefined ? sanitizeLiveFrame(state, text, "outbound") : text;
+  if (sanitizedText === undefined) return;
+  const outbound: Frame =
+    typeof data === "string"
+      ? sanitizedText
+      : data instanceof Uint8Array
+        ? sanitizedText === text
+          ? data
+          : new TextEncoder().encode(sanitizedText)
+        : sanitizedText;
   sendFrame(state.client, outbound);
   flushQueue(state);
 }

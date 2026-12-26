@@ -73,7 +73,7 @@ export interface ResolvedPrivacyPolicy {
     strictBufferFullResponse: boolean;
   };
   vault: {
-    backend: "memory" | "shared-sqlite";
+    backend: "memory" | "shared-sqlite" | "stateless";
     ttlSeconds: number;
     maxEntriesPerSession: number;
     maxSessions: number;
