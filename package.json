@@ -30,6 +30,7 @@
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build && bun run build:web && bun run build:cli"
   },
   "overrides": {
+    "ws": "8.23.4",
     "es-toolkit": "1.53.1",
     "postcss": "8.5.31",
     "postcss-selector-parser": "7.1.8",
