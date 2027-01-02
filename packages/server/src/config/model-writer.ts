@@ -16,6 +16,20 @@ import {
 import { modelConfigLoader } from "./model-loader.ts";
 import { getConfigSearchPaths, getWritableConfigDir } from "./paths.ts";
 
+function assertSafeConfigName(name: string): void {
+  if (
+    name.length === 0 ||
+    name === "." ||
+    name === ".." ||
+    name.includes("/") ||
+    name.includes("\\") ||
+    name.includes("\0") ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+  ) {
+    throw new Error(`Invalid model config name '${name}'`);
+  }
+}
+
 /** Writable destination for model JSON. Created on first use. */
 function modelsRoot(): string {
   const root = getWritableConfigDir();
@@ -73,6 +87,7 @@ export function listModelConfigs(): Array<{
 }
 
 export function readModelConfig(name: string): ModelRoutingConfig {
+  assertSafeConfigName(name);
   return modelConfigLoader.loadConfig(name, true);
 }
 
@@ -85,6 +100,7 @@ export function writeModelConfig(
   raw: unknown,
   options: WriteOptions = {},
 ): ModelRoutingConfig {
+  assertSafeConfigName(name);
   const parsed = ModelRoutingConfigSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`Invalid model config: ${parsed.error.message}`);
@@ -108,6 +124,7 @@ export function patchModelConfig(name: string, patch: Record<string, unknown>): 
 }
 
 export function deleteModelConfig(name: string): boolean {
+  assertSafeConfigName(name);
   const path = findExistingModelPath(name);
   if (path === undefined) return false;
   unlinkSync(path);
@@ -116,6 +133,7 @@ export function deleteModelConfig(name: string): boolean {
 }
 
 export function getRawModelConfig(name: string): Record<string, unknown> {
+  assertSafeConfigName(name);
   const path = findExistingModelPath(name);
   if (path === undefined) {
     throw new Error(`Model config '${name}' not found`);

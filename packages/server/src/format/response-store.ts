@@ -26,6 +26,8 @@ export interface StoredResponseEntry {
   instructions?: string;
   /** Snapshot of the Responses object returned to the client. */
   response: Record<string, unknown>;
+  /** Sealed Privacy Shield vault snapshot for previous_response_id chaining. */
+  vaultBlob?: string;
   store: boolean;
 }
 
@@ -57,20 +59,17 @@ export class ResponseStore {
     if (entry === undefined) {
       const row = getOperationalDb()
         .query(
-          `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json
+          `SELECT id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, vault_blob
          FROM responses WHERE id = $id AND expires_at > $now`,
         )
         .get({ $id: id, $now: new Date().toISOString() }) as ResponseRow | null;
       if (row !== null) {
         const loaded = rowToEntry(row);
-        if (loaded !== undefined) {
-          entry = loaded;
-          this.map.set(id, loaded);
-        }
+        if (loaded !== undefined) entry = loaded;
       }
     }
     if (entry === undefined) return undefined;
-    if (ownerId !== undefined && entry.ownerId !== ownerId) {
+    if (entry.ownerId !== ownerId) {
       return undefined;
     }
     if (Date.now() - entry.createdAt * 1000 > this.ttlMs) {
@@ -80,20 +79,31 @@ export class ResponseStore {
     // LRU touch
     this.map.delete(id);
     this.map.set(id, entry);
+    while (this.map.size > this.maxEntries) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      this.map.delete(oldest);
+    }
     return entry;
   }
 
   set(entry: StoredResponseEntry): void {
     this.evictExpired();
+    const existing = this.map.get(entry.id);
+    if (existing !== undefined && existing.ownerId !== entry.ownerId) return;
+    const existingRow = getOperationalDb()
+      .query("SELECT owner_id FROM responses WHERE id = $id")
+      .get({ $id: entry.id }) as { owner_id: string | null } | null;
+    if (existingRow !== null && (existingRow.owner_id ?? undefined) !== entry.ownerId) return;
     if (this.map.has(entry.id)) this.map.delete(entry.id);
     this.map.set(entry.id, entry);
     const expiresAt = new Date(entry.createdAt * 1000 + this.ttlMs).toISOString();
     getOperationalDb()
       .query(
         `INSERT INTO responses (
-         id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, expires_at
+         id, owner_id, model, created_at, status, messages_json, response_json, store_enabled, input_json, vault_blob, expires_at
        ) VALUES (
-         $id, $owner_id, $model, $created_at, $status, $messages_json, $response_json, $store_enabled, $input_json, $expires_at
+         $id, $owner_id, $model, $created_at, $status, $messages_json, $response_json, $store_enabled, $input_json, $vault_blob, $expires_at
        ) ON CONFLICT(id) DO UPDATE SET
          owner_id = excluded.owner_id,
          model = excluded.model,
@@ -103,6 +113,7 @@ export class ResponseStore {
          response_json = excluded.response_json,
          store_enabled = excluded.store_enabled,
          input_json = excluded.input_json,
+         vault_blob = excluded.vault_blob,
          expires_at = excluded.expires_at`,
       )
       .run({
@@ -115,6 +126,7 @@ export class ResponseStore {
         $response_json: JSON.stringify(entry.response),
         $store_enabled: entry.store ? 1 : 0,
         $input_json: JSON.stringify(entry.inputItems ?? []),
+        $vault_blob: entry.vaultBlob ?? null,
         $expires_at: expiresAt,
       });
     while (this.map.size > this.maxEntries) {
@@ -161,6 +173,7 @@ interface ResponseRow {
   response_json: string;
   store_enabled: number;
   input_json: string;
+  vault_blob: string | null;
 }
 
 function rowToEntry(row: ResponseRow): StoredResponseEntry | undefined {
@@ -186,6 +199,7 @@ function rowToEntry(row: ResponseRow): StoredResponseEntry | undefined {
       messages: messages as Array<Record<string, unknown>>,
       inputItems,
       response: response as Record<string, unknown>,
+      ...(row.vault_blob !== null ? { vaultBlob: row.vault_blob } : {}),
       store: row.store_enabled !== 0,
     };
   } catch {

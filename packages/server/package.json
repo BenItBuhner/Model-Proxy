@@ -17,6 +17,7 @@
     "eval:fusion-scorecard": "bun run benchmarks/fusion-quality-scorecard.ts",
     "test": "bun test --preload ./tests/no-external-network.ts",
     "test:responses-sdk": "bun run scripts/responses-openai-sdk-conformance.ts",
+    "bench:privacy": "bun run scripts/privacy-bench.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "convex": "1.51.1",
     "hono": "^4.13.13",
     "nodemailer": "7.0.13",
+    "re2js": "^2.13.1",
     "tweetnacl": "1.0.3",
     "zod": "^4.6.7"
   },

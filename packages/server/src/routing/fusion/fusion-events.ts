@@ -27,19 +27,27 @@ export function captureFusionEmitter(ctx: FusionRequestContext): void {
 /** Emit a fusion observability event through the captured emitter (or ALS fallback). */
 export function emitFusion(ctx: FusionRequestContext, event: RequestEvent): void {
   try {
-    if (event.type === "fusion.summary") {
+    const safeEvent =
+      ctx.privacy !== undefined
+        ? (ctx.privacy.sanitizeJson(event, {
+            direction: "storage",
+            fieldPath: "fusion.event",
+            recordFindings: false,
+          }) as RequestEvent)
+        : event;
+    if (safeEvent.type === "fusion.summary") {
       const summaries = ctx.fusionSummaries ?? [];
       summaries.push({
-        label: event.label.slice(0, 160),
-        text: event.text.slice(0, MAX_TRACE_SUMMARY_CHARS),
-        at: event.at,
+        label: safeEvent.label.slice(0, 160),
+        text: safeEvent.text.slice(0, MAX_TRACE_SUMMARY_CHARS),
+        at: safeEvent.at,
       });
       ctx.fusionSummaries = summaries.slice(-MAX_TRACE_SUMMARIES);
     }
     if (ctx.obsEmit !== undefined) {
-      ctx.obsEmit(event);
+      ctx.obsEmit(safeEvent);
     } else {
-      emit(event);
+      emit(safeEvent);
     }
   } catch {
     // observability must never break the pipeline

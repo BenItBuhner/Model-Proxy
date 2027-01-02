@@ -18,6 +18,7 @@ import {
   canUseAudioModel,
 } from "../../policy/access-control.ts";
 import { reserveRequest } from "../../storage/limit-store.ts";
+import { privacyBlockedResponse, privacyContextForRequest } from "../../privacy/integration.ts";
 import { recordRequestAbort, recordRequestFinish, recordRequestStart } from "../request-log.ts";
 import { principal, requireAuth } from "../auth.ts";
 
@@ -75,7 +76,7 @@ async function handleTranscription(c: Context, endpointPath: string): Promise<Re
       400,
     );
   }
-  const request = parsed.data;
+  let request = parsed.data;
   const isStream = request.stream === true;
   const p = principal(c);
   try {
@@ -107,6 +108,38 @@ async function handleTranscription(c: Context, endpointPath: string): Promise<Re
       );
     }
     throw err;
+  }
+
+  const privacy = privacyContextForRequest(c, {
+    requestId,
+    model: request.model,
+    requestDict: request as Record<string, unknown>,
+    ...(p !== undefined ? { principalId: p.userId ?? p.id } : {}),
+  });
+  if (privacy !== undefined) {
+    if (privacy.policy.audio === "block") {
+      if (privacy.isEnforce) {
+        privacy.block("Privacy Shield blocked audio input", "media.audio", "media.audio", 403);
+        return privacyBlockedResponse(c, "openai", privacy.blocked!);
+      }
+      privacy.addFinding({
+        ruleId: "media.audio",
+        kind: "media.audio",
+        action: "audit",
+        source: "media",
+        direction: "inbound",
+        fieldPath: "file",
+        spanLength: 0,
+        at: new Date().toISOString(),
+        requestId,
+        model: request.model,
+      });
+    }
+    const sanitizedRequest = privacy.sanitizeRequest(request as Record<string, unknown>, "openai");
+    if (sanitizedRequest.blocked !== undefined) {
+      return privacyBlockedResponse(c, "openai", sanitizedRequest.blocked);
+    }
+    request = sanitizedRequest.request as unknown as typeof request;
   }
 
   const limitDecision = reserveRequest(p, 0, requestId);
@@ -178,19 +211,72 @@ async function handleTranscription(c: Context, endpointPath: string): Promise<Re
           status: response.status,
           headers: response.headers,
         });
-        const responseBytes = await responseForStorage.arrayBuffer();
+        let responseBytes = new Uint8Array(await responseForStorage.arrayBuffer());
         const contentType = response.headers.get("content-type") ?? "";
-        const responseBody =
-          contentType.includes("json") || contentType.startsWith("text/")
-            ? new TextDecoder().decode(responseBytes)
-            : { binary: true, bytes: responseBytes.byteLength, contentType };
+        const isTextual = contentType.includes("json") || contentType.startsWith("text/");
+        let responseBody: unknown = isTextual
+          ? new TextDecoder().decode(responseBytes)
+          : { binary: true, bytes: responseBytes.byteLength, contentType };
+        let storageBody: unknown = responseBody;
+        if (privacy !== undefined && isTextual) {
+          const decoded = new TextDecoder().decode(responseBytes);
+          if (contentType.includes("json")) {
+            let parsedResponse: unknown;
+            try {
+              parsedResponse = JSON.parse(decoded);
+            } catch {
+              parsedResponse = undefined;
+            }
+            if (parsedResponse !== undefined) {
+              await privacy.prepareResponse(parsedResponse);
+              const sanitizedResponse = privacy.sanitizeResponse(parsedResponse, "openai");
+              if (sanitizedResponse.blocked !== undefined) {
+                const blocked = sanitizedResponse.blocked;
+                const totalMs = Math.round(performance.now() - startedAt);
+                emit({
+                  type: "request.finished",
+                  at: nowIso(),
+                  status: blocked.status,
+                  totalMs,
+                });
+                recordRequestFinish({
+                  requestId,
+                  responseStatus: blocked.status,
+                  responseTimeMs: totalMs,
+                  errorMessage: blocked.message,
+                  errorType: "privacy_policy_violation",
+                });
+                return privacyBlockedResponse(c, "openai", blocked);
+              }
+              responseBody = JSON.stringify(sanitizedResponse.response);
+              storageBody = privacy.sanitizeForStorage(sanitizedResponse.response, {
+                recordFindings: false,
+              });
+              responseBytes = new TextEncoder().encode(String(responseBody));
+            } else {
+              responseBody = privacy.sanitizeText(decoded, {
+                direction: "outbound",
+                fieldPath: "response",
+              }).text;
+              storageBody = privacy.sanitizeForStorage(responseBody, { recordFindings: false });
+              responseBytes = new TextEncoder().encode(String(responseBody));
+            }
+          } else {
+            responseBody = privacy.sanitizeText(decoded, {
+              direction: "outbound",
+              fieldPath: "response",
+            }).text;
+            storageBody = privacy.sanitizeForStorage(responseBody, { recordFindings: false });
+            responseBytes = new TextEncoder().encode(String(responseBody));
+          }
+        }
         const totalMs = Math.round(performance.now() - startedAt);
         emit({ type: "request.finished", at: nowIso(), status: response.status, totalMs });
         recordRequestFinish({
           requestId,
           responseStatus: response.status,
           responseTimeMs: totalMs,
-          responseBody,
+          responseBody: storageBody,
         });
         return new Response(responseBytes, {
           status: response.status,
@@ -198,7 +284,8 @@ async function handleTranscription(c: Context, endpointPath: string): Promise<Re
         });
       } catch (err) {
         const status = statusForAudioError(err);
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
         const type =
           status === 422
             ? "unsupported_audio_feature"

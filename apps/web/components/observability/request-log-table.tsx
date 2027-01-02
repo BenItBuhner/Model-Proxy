@@ -75,6 +75,11 @@ export function RequestLogTable({
                 <div className="mt-1 text-xs text-bone-300">
                   {record.method} {record.endpoint.replace(/^\/v1\//, "")}
                 </div>
+                {record.privacyMode !== undefined && record.privacyMode !== "off" ? (
+                  <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-bone-300">
+                    privacy {record.privacyMode} · {record.privacyFindings ?? 0} finding(s)
+                  </div>
+                ) : null}
               </Td>
               <Td>
                 <div className="text-bone-700">

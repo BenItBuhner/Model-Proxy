@@ -34,12 +34,20 @@ export const BundleMetadataSchema = z
   })
   .passthrough();
 
+export const BundlePrivacySchema = z
+  .object({
+    policy: z.record(z.string(), z.unknown()).optional(),
+    rules: z.array(z.record(z.string(), z.unknown())).optional(),
+  })
+  .passthrough();
+
 export const ConfigBundleSchema = z
   .object({
     version: z.string().min(1).default("1.0.0"),
     exported_at: z.string().optional(),
     metadata: BundleMetadataSchema.optional(),
     setup: BundleSetupSchema,
+    privacy: BundlePrivacySchema.optional(),
   })
   .passthrough();
 
@@ -55,6 +63,7 @@ export interface ImportSectionsFlags {
   providers?: boolean;
   models?: boolean;
   env?: boolean;
+  privacy?: boolean;
 }
 
 export type ImportConflictPolicy = "overwrite" | "skip";
@@ -100,7 +109,8 @@ export interface BundleDiff {
 }
 
 export interface ImportReport extends BundleDiff {
-  applied: { providers: number; models: number; env: number };
+  applied: { providers: number; models: number; env: number; privacy?: number };
   paths: { providers_dir: string; models_dir: string; env: string };
   aborted: boolean;
+  privacy?: { policy_applied: boolean; rules_applied: number; errors: string[] };
 }

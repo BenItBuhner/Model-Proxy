@@ -2661,6 +2661,7 @@ export class FallbackRouter {
       const result = await describeRequestImages({
         requestData: args.requestData,
         visionModel,
+        cacheScope: principal?.id ?? "anonymous",
         callModel: async (requestData) =>
           await this.callWithFallback({
             logicalModel: visionModel,

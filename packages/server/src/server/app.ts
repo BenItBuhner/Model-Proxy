@@ -11,11 +11,13 @@ import { createAudioRoutes } from "./routes/audio.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createGeminiLiveRoutes } from "./routes/gemini-live.ts";
 import { createOpenAIRoutes } from "./routes/openai.ts";
+import { createPrivacyAdminRoutes } from "./routes/privacy.ts";
 import { createDecisionsRoutes } from "./routes/decisions.ts";
 import { createKimiWorkerRoutes } from "./routes/kimi-worker.ts";
 import { createPrismWorkerRoutes } from "./routes/prism-worker.ts";
 import { createStaticUIRoutes } from "./routes/static-ui.ts";
 import { isDraining } from "./lifecycle.ts";
+import { getPrivacyContext, unregisterPrivacyContext } from "../privacy/request-registry.ts";
 
 const log = createLogger("server");
 
@@ -23,6 +25,19 @@ export function createApp(): Hono {
   const app = new Hono();
 
   app.use("*", requestContextMiddleware());
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.status >= 400) {
+      const requestId = c.get("requestId");
+      if (requestId !== undefined) {
+        const privacy = getPrivacyContext(requestId);
+        if (privacy !== undefined) {
+          privacy.finish();
+          unregisterPrivacyContext(requestId);
+        }
+      }
+    }
+  });
   app.use("*", corsMiddleware());
   app.use("*", async (c, next) => {
     if (!isDraining() || c.req.path.startsWith("/health")) {
@@ -51,6 +66,7 @@ export function createApp(): Hono {
   const legacy = legacyProvidersEnabled();
   if (legacy) app.route("/", createAccountRoutes());
   app.route("/", createAdminRoutes());
+  app.route("/", createPrivacyAdminRoutes());
   if (legacy) {
     app.route("/", createPrismWorkerRoutes());
     app.route("/", createKimiWorkerRoutes());
@@ -72,16 +88,26 @@ export function createApp(): Hono {
 
   app.onError((err, c) => {
     const requestId = c.get("requestId");
+    const privacy = requestId !== undefined ? getPrivacyContext(requestId) : undefined;
+    const rawMessage = err.message || "Internal server error";
+    const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
     log.error("unhandled error", {
       requestId,
-      err,
+      err:
+        privacy !== undefined
+          ? privacy.sanitizeError(err.stack ?? err.message ?? String(err))
+          : err,
       path: c.req.path,
       method: c.req.method,
     });
+    if (privacy !== undefined && requestId !== undefined) {
+      privacy.finish();
+      unregisterPrivacyContext(requestId);
+    }
     return c.json(
       {
         error: {
-          message: err.message || "Internal server error",
+          message,
           type: "internal_server_error",
           request_id: requestId,
         },

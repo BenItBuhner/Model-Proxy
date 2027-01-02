@@ -381,7 +381,14 @@ export class SubagentExecutor {
           attemptSignal.cleanup();
         }
       } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
+        const rawError = err instanceof Error ? err.message : String(err);
+        lastError =
+          ctx.privacy !== undefined
+            ? ctx.privacy.sanitizeText(rawError, {
+                direction: "storage",
+                fieldPath: "fusion.subagent.error",
+              }).text
+            : rawError;
 
         if (attempt < MAX_SUBAGENT_RETRIES && this.shouldRetry(err, attempt)) {
           log.warn("subagent retrying", {

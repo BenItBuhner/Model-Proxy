@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ServerWebSocket } from "bun";
 import { OpenAIResponsesRequest } from "@model-proxy/contracts/schemas/openai-wire.ts";
+import type { ModelRoutingConfig } from "@model-proxy/contracts/schemas/routing.ts";
 import type { Principal } from "../../storage/identity-store.ts";
 import { reserveRequest } from "../../storage/limit-store.ts";
 import {
@@ -35,6 +36,13 @@ import {
   nowIso,
   runWithRequestContext,
 } from "../../observability/request-context.ts";
+import {
+  createPrivacyContext,
+  createPrivacyStreamProcessor,
+  requestToolsFromRequest,
+  sealVaultBlob,
+} from "../../privacy/integration.ts";
+import { getPrivacyContext, unregisterPrivacyContext } from "../../privacy/request-registry.ts";
 
 export type WsData = { request: Request; principal?: Principal };
 
@@ -49,9 +57,11 @@ interface WsConnectionState {
   inflight: boolean;
   previousResponseId: string | undefined;
   previousMessages: Array<Record<string, unknown>> | undefined;
+  previousVaultBlob: string | undefined;
   timeout: ReturnType<typeof setTimeout> | undefined;
   principal: Principal | undefined;
   closeInflight: (() => void) | undefined;
+  activeRequestId: string | undefined;
 }
 
 const connections = new WeakMap<ServerWebSocket<WsData>, WsConnectionState>();
@@ -63,9 +73,11 @@ function getState(ws: ServerWebSocket<WsData>): WsConnectionState {
       inflight: false,
       previousResponseId: undefined,
       previousMessages: undefined,
+      previousVaultBlob: undefined,
       timeout: undefined,
       principal: undefined,
       closeInflight: undefined,
+      activeRequestId: undefined,
     };
     connections.set(ws, state);
   }
@@ -172,7 +184,12 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
     handleWsResponseCreateNative(ws, state, msg)
       .catch((err) => {
         try {
-          const message = err instanceof Error ? err.message : String(err);
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          const privacy =
+            state.activeRequestId !== undefined
+              ? getPrivacyContext(state.activeRequestId)
+              : undefined;
+          const message = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
           ws.send(JSON.stringify({ type: "error", error: { message } }));
         } catch {
           // socket already closed
@@ -180,6 +197,7 @@ export function onWsMessage(ws: ServerWebSocket<WsData>, raw: string | Buffer): 
       })
       .finally(() => {
         state.inflight = false;
+        state.activeRequestId = undefined;
       });
     return;
   }
@@ -230,6 +248,7 @@ async function handleWsResponseCreateNative(
   msg: Record<string, unknown>,
 ): Promise<void> {
   const requestId = `ws_${randomUUID()}`;
+  state.activeRequestId = requestId;
   const parsed = OpenAIResponsesRequest.safeParse(msg);
   if (!parsed.success) {
     ws.send(
@@ -249,18 +268,21 @@ async function handleWsResponseCreateNative(
   const storeEnabled = rawRequest["store"] !== false;
   const effectiveRequest = { ...rawRequest };
   delete effectiveRequest["type"];
+  let previousVaultBlob: string | undefined;
   const previousId =
     typeof rawRequest["previous_response_id"] === "string"
       ? rawRequest["previous_response_id"]
       : undefined;
   if (previousId !== undefined) {
     let previousMessages: Array<Record<string, unknown>> | undefined;
-    if (state.previousResponseId === previousId) previousMessages = state.previousMessages;
+    if (state.previousResponseId === previousId) {
+      previousMessages = state.previousMessages;
+      previousVaultBlob = state.previousVaultBlob;
+    }
     if (previousMessages === undefined) {
-      previousMessages = getGlobalResponseStore().get(
-        previousId,
-        ownerId(state.principal),
-      )?.messages;
+      const previousEntry = getGlobalResponseStore().get(previousId, ownerId(state.principal));
+      previousMessages = previousEntry?.messages;
+      previousVaultBlob = previousEntry?.vaultBlob;
     }
     if (previousMessages === undefined) {
       ws.send(JSON.stringify({ type: "error", ...previousResponseNotFoundError(previousId) }));
@@ -280,9 +302,10 @@ async function handleWsResponseCreateNative(
     ws.send(JSON.stringify({ type: "error", error: { message: "model is required" } }));
     return;
   }
+  let modelConfig: ModelRoutingConfig;
   try {
     assertCanUseLogicalModel(state.principal, model);
-    const modelConfig = modelConfigLoader.loadConfig(model);
+    modelConfig = modelConfigLoader.loadConfig(model);
     if (modelConfig.fusion?.enabled === true) {
       ws.send(
         JSON.stringify({
@@ -305,8 +328,52 @@ async function handleWsResponseCreateNative(
     throw err;
   }
 
+  let requestDict: Record<string, unknown> = { ...effectiveRequest, stream: true };
+  const wsHeader = (name: string): string | undefined => {
+    const value = ws.data.request.headers.get(name);
+    return value !== null && value.trim().length > 0 ? value.trim() : undefined;
+  };
+  const headerMode = wsHeader("x-privacy-mode") ?? wsHeader("x-model-proxy-privacy-mode");
+  const sessionSeed =
+    wsHeader("x-privacy-session") ??
+    wsHeader("x-opencode-session") ??
+    wsHeader("x-session-id") ??
+    wsHeader("x-conversation-id") ??
+    wsHeader("x-claude-code-session-id");
+  const privacy = createPrivacyContext({
+    requestId,
+    model,
+    modelConfig,
+    requestDict,
+    ...(headerMode !== undefined ? { headerMode } : {}),
+    ...(state.principal !== undefined
+      ? { principalId: state.principal.userId ?? state.principal.id }
+      : {}),
+    ...(previousVaultBlob !== undefined ? { previousVaultBlob } : {}),
+    ...(sessionSeed !== undefined ? { sessionSeed } : {}),
+  });
+  let requestTools: unknown[] | undefined;
+  if (privacy !== undefined) {
+    await privacy.prepareRequest(requestDict);
+    const sanitizedRequest = privacy.sanitizeRequest(requestDict, "responses");
+    if (sanitizedRequest.blocked !== undefined) {
+      privacy.finish();
+      unregisterPrivacyContext(requestId);
+      ws.send(
+        JSON.stringify({ type: "error", error: { message: sanitizedRequest.blocked.message } }),
+      );
+      return;
+    }
+    requestDict = sanitizedRequest.request;
+    requestTools = requestToolsFromRequest(requestDict);
+  }
+
   const limitDecision = reserveRequest(state.principal, 0, requestId);
   if (!limitDecision.allowed) {
+    if (privacy !== undefined) {
+      privacy.finish();
+      unregisterPrivacyContext(requestId);
+    }
     ws.send(
       JSON.stringify({
         type: "error",
@@ -319,8 +386,6 @@ async function handleWsResponseCreateNative(
     );
     return;
   }
-
-  const requestDict: Record<string, unknown> = { ...effectiveRequest, stream: true };
   await runWithRequestContext(requestId, async () => {
     const startedAt = performance.now();
     const requestEmitter = currentEmitter();
@@ -335,7 +400,7 @@ async function handleWsResponseCreateNative(
       wireProtocol: "responses",
       isStreaming: true,
       enforceMode: false,
-      requestBody: rawRequest,
+      requestBody: requestDict,
       persistCompletions: false,
       userId: state.principal?.userId,
       apiKeyId: state.principal?.apiKeyId,
@@ -395,6 +460,37 @@ async function handleWsResponseCreateNative(
     };
     state.closeInflight = closeInflight;
     try {
+      const privacyStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "responses", requestTools)
+          : undefined;
+      const privacyStorageStream =
+        privacy !== undefined
+          ? createPrivacyStreamProcessor(privacy, "responses", requestTools, {
+              rehydrate: false,
+              recordFindings: false,
+              direction: "storage",
+            })
+          : undefined;
+      const captureCompleted = (chunk: string): void => {
+        const wsMsg = extractWsJsonFromSse(chunk);
+        if (wsMsg?.["type"] === "response.completed") {
+          const response = wsMsg["response"];
+          if (typeof response === "object" && response !== null && !Array.isArray(response)) {
+            completed = response as Record<string, unknown>;
+          }
+        }
+      };
+      const sendClientChunk = (chunk: string): boolean => {
+        const wsMsg = extractWsJsonFromSse(chunk);
+        if (wsMsg === undefined) return true;
+        try {
+          ws.send(JSON.stringify(wsMsg));
+          return true;
+        } catch {
+          return false;
+        }
+      };
       const fallback = new FallbackRouter({ principal: state.principal });
       const generator = fallback.streamWithFallback({
         logicalModel: model,
@@ -403,53 +499,95 @@ async function handleWsResponseCreateNative(
         signal: abortController.signal,
         principal: state.principal,
       });
+      let clientClosed = false;
       for await (const chunk of generator) {
-        const wsMsg = extractWsJsonFromSse(chunk);
-        if (wsMsg?.["type"] === "response.completed") {
-          const response = wsMsg["response"];
-          if (typeof response === "object" && response !== null && !Array.isArray(response)) {
-            completed = response as Record<string, unknown>;
+        if (privacyStorageStream !== undefined) {
+          for (const storageChunk of privacyStorageStream.push(chunk))
+            captureCompleted(storageChunk);
+        } else {
+          captureCompleted(chunk);
+        }
+        const outChunks = privacyStream !== undefined ? privacyStream.push(chunk) : [chunk];
+        for (const outChunk of outChunks) {
+          if (!sendClientChunk(outChunk)) {
+            clientClosed = true;
+            break;
           }
         }
-        if (wsMsg !== undefined) {
-          try {
-            ws.send(JSON.stringify(wsMsg));
-          } catch {
-            responseStatus = 499;
-            errorMessage = "Client closed WebSocket before completion";
-            errorType = "ClientAbort";
-            abortController.abort();
-            return;
+        if (clientClosed || privacy?.blocked !== undefined) break;
+      }
+      if (privacyStorageStream !== undefined) {
+        for (const storageChunk of await privacyStorageStream.finishAsync())
+          captureCompleted(storageChunk);
+      }
+      if (clientClosed) {
+        responseStatus = 499;
+        errorMessage = "Client closed WebSocket before completion";
+        errorType = "ClientAbort";
+        abortController.abort();
+        return;
+      }
+      if (privacyStream !== undefined) {
+        for (const outChunk of await privacyStream.finishAsync()) {
+          if (!sendClientChunk(outChunk)) {
+            clientClosed = true;
+            break;
           }
         }
       }
+      if (clientClosed) {
+        responseStatus = 499;
+        errorMessage = "Client closed WebSocket before completion";
+        errorType = "ClientAbort";
+        abortController.abort();
+        return;
+      }
+      if (privacy?.blocked !== undefined) {
+        responseStatus = privacy.blocked.status;
+        errorMessage = privacy.blocked.message;
+        errorType = "PrivacyBlocked";
+        return;
+      }
       if (storeEnabled && completed !== undefined && typeof completed["id"] === "string") {
-        const chatRequest = responsesRequestToChat(effectiveRequest);
+        const responseStoreResponse =
+          privacy !== undefined
+            ? (privacy.sanitizeForResponseStore(completed, {
+                recordFindings: false,
+              }) as Record<string, unknown>)
+            : completed;
+        const chatRequest = responsesRequestToChat(requestDict);
         const messages =
           (chatRequest["messages"] as Array<Record<string, unknown>> | undefined) ?? [];
-        const text = extractResponsesOutputText(completed);
+        const text = extractResponsesOutputText(responseStoreResponse);
         const storedMessages = [...messages, { role: "assistant", content: text || null }];
+        const vaultBlob = privacy !== undefined ? sealVaultBlob(privacy) : undefined;
         getGlobalResponseStore().set({
-          id: completed["id"] as string,
+          id: responseStoreResponse["id"] as string,
           ownerId: ownerId(state.principal),
           model,
           createdAt:
-            typeof completed["created_at"] === "number"
-              ? completed["created_at"]
+            typeof responseStoreResponse["created_at"] === "number"
+              ? responseStoreResponse["created_at"]
               : Math.floor(Date.now() / 1000),
-          status: typeof completed["status"] === "string" ? completed["status"] : "completed",
+          status:
+            typeof responseStoreResponse["status"] === "string"
+              ? responseStoreResponse["status"]
+              : "completed",
           messages: storedMessages,
-          inputItems: responsesInputItemsForStorage(requestDict, completed),
-          response: completed,
+          inputItems: responsesInputItemsForStorage(requestDict, responseStoreResponse),
+          response: responseStoreResponse,
+          ...(vaultBlob !== undefined ? { vaultBlob } : {}),
           store: true,
         });
-        state.previousResponseId = completed["id"] as string;
+        state.previousResponseId = responseStoreResponse["id"] as string;
         state.previousMessages = storedMessages;
+        state.previousVaultBlob = vaultBlob;
       }
     } catch (err) {
       if (finalized) return;
       responseStatus = 500;
-      errorMessage = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      errorMessage = privacy !== undefined ? privacy.sanitizeError(rawMessage) : rawMessage;
       errorType = err instanceof Error ? err.name : "Unknown";
       try {
         ws.send(JSON.stringify({ type: "error", error: { message: errorMessage } }));

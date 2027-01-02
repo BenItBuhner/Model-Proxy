@@ -28,6 +28,21 @@ export function closeOperationalDbForTests(): void {
 }
 
 function runMigrations(database: Database): void {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    runMigrationsLocked(database);
+    database.exec("COMMIT");
+  } catch (err) {
+    try {
+      database.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  }
+}
+
+function runMigrationsLocked(database: Database): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -358,14 +373,76 @@ function runMigrations(database: Database): void {
     `);
   }
   if (version < 10) {
-    database.transaction(() => migrateAccountPool(database))();
+    migrateAccountPool(database);
   }
   if (version < 11) {
-    database.transaction(() => migrateEmailAuth(database))();
+    migrateEmailAuth(database);
   }
   if (version < 12) {
-    database.transaction(() => migrateExternalIdentity(database))();
+    migrateExternalIdentity(database);
   }
+  if (version < 13) {
+    migratePrivacyVault(database);
+  }
+  if (version < 14) {
+    migratePrivacyVaultSurrogateIndex(database);
+  }
+}
+
+/**
+ * v13: Privacy Shield vault entries and sealed Responses vault snapshots.
+ */
+function migratePrivacyVault(database: Database): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS privacy_vault (
+      token_id TEXT PRIMARY KEY,
+      session_hash TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      action TEXT NOT NULL,
+      value_ciphertext TEXT NOT NULL,
+      surrogate TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_session ON privacy_vault(session_hash);
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_expires ON privacy_vault(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_privacy_vault_surrogate ON privacy_vault(session_hash, surrogate);
+  `);
+  if (!columnsOf(database, "responses").has("vault_blob")) {
+    database.exec("ALTER TABLE responses ADD COLUMN vault_blob TEXT");
+  }
+  database.exec(
+    "INSERT INTO schema_migrations (version, applied_at) VALUES (13, datetime('now'));",
+  );
+}
+
+/**
+ * v14: enforce one surrogate per session so concurrent vault writes cannot
+ * create ambiguous surrogate lookups.
+ */
+function migratePrivacyVaultSurrogateIndex(database: Database): void {
+  database.exec(`
+    DELETE FROM privacy_vault
+    WHERE surrogate IS NOT NULL
+      AND rowid NOT IN (
+        SELECT rowid FROM (
+          SELECT rowid,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY session_hash, surrogate
+                   ORDER BY last_used_at DESC, rowid DESC
+                 ) AS rn
+          FROM privacy_vault
+          WHERE surrogate IS NOT NULL
+        )
+        WHERE rn = 1
+      );
+    DROP INDEX IF EXISTS idx_privacy_vault_surrogate;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_privacy_vault_surrogate
+      ON privacy_vault(session_hash, surrogate)
+      WHERE surrogate IS NOT NULL;
+    INSERT INTO schema_migrations (version, applied_at) VALUES (14, datetime('now'));
+  `);
 }
 
 /**

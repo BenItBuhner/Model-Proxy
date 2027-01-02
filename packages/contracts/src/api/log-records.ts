@@ -47,4 +47,9 @@ export interface RequestLogRecord {
   savedCostUsd: number | undefined;
   streamChunkCount: number | undefined;
   streamBytes: number | undefined;
+  privacyMode?: "off" | "audit" | "enforce";
+  privacyProfile?: "fast" | "balanced" | "strict";
+  privacyFindings?: number;
+  privacyBlocked?: boolean;
+  privacyLatencyMs?: number;
 }
